@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://diem-hen-crm-api.onrender.com/api/:path*"
+      "destination": "https://crm-billiard.onrender.com/api/:path*"
     },
     {
       "source": "/((?!api/).*)",

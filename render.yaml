@@ -3,7 +3,7 @@
 # Các biến "sync: false" là bí mật: Render sẽ hỏi giá trị khi tạo (chép từ backend/.env, KHÔNG ghi vào đây).
 services:
   - type: web
-    name: diem-hen-crm-api # → https://diem-hen-crm-api.onrender.com (đổi tên thì sửa cả frontend/vercel.json)
+    name: crm-billiard # → https://crm-billiard.onrender.com (đổi tên thì sửa cả frontend/vercel.json)
     runtime: node
     region: singapore # gần Việt Nam nhất
     plan: free # gói free ngủ sau 15 phút không dùng; quán chạy thật nên đổi sang starter
