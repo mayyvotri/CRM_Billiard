@@ -1,0 +1,53 @@
+# Cấu hình Render (Blueprint) cho backend Điểm Hẹn CRM.
+# Render → New → Blueprint → chọn repo này: Render đọc file này và tạo sẵn dịch vụ.
+# Các biến "sync: false" là bí mật: Render sẽ hỏi giá trị khi tạo (chép từ backend/.env, KHÔNG ghi vào đây).
+services:
+  - type: web
+    name: diem-hen-crm-api # → https://diem-hen-crm-api.onrender.com (đổi tên thì sửa cả frontend/vercel.json)
+    runtime: node
+    region: singapore # gần Việt Nam nhất
+    plan: free # gói free ngủ sau 15 phút không dùng; quán chạy thật nên đổi sang starter
+    rootDir: backend
+    buildCommand: npm ci --omit=dev
+    startCommand: npm run start:prod
+    autoDeploy: true # push lên GitHub là tự cập nhật
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "20"
+      - key: APP_TIMEZONE
+        value: Asia/Ho_Chi_Minh
+      - key: JWT_ACCESS_EXPIRES_IN
+        value: 2h
+      - key: JWT_REFRESH_EXPIRES_IN
+        value: 30d
+      - key: BCRYPT_ROUNDS
+        value: "12"
+      # Link frontend trên Vercel, vd https://diem-hen-crm.vercel.app (nhiều link: ngăn cách bằng dấu phẩy)
+      - key: CLIENT_URL
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: GMAIL
+        sync: false
+      - key: APP_PASSWORD_GMAIL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: INTEGRATION_API_KEY
+        sync: false
+      - key: INTEGRATION_HMAC_SECRET
+        sync: false
