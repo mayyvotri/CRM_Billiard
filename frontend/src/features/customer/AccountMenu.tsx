@@ -195,8 +195,8 @@ export default function AccountMenu({ label = 'Mở menu tài khoản', name, su
   )
 }
 
-// iPhone / iPad: Safari không có hộp cài tự động → hướng dẫn thêm vào màn hình chính
-function IosInstallHelp({ onClose }: { onClose: () => void }) {
+// iPhone / iPad: Safari không có hộp cài tự động → hướng dẫn thêm vào màn hình chính (dùng cả ở màn Đăng nhập)
+export function IosInstallHelp({ onClose }: { onClose: () => void }) {
   const okRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     okRef.current?.focus()

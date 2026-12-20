@@ -79,3 +79,47 @@ describe('Nút "Cài ứng dụng" trong menu tài khoản (PWA)', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
+
+describe('Nút "Cài ứng dụng" ở màn Đăng nhập (PWA)', () => {
+  const ua = navigator.userAgent
+  afterEach(() => Object.defineProperty(navigator, 'userAgent', { value: ua, configurable: true }))
+
+  async function loadLogin() {
+    vi.resetModules()
+    const pwa = await import('./installPrompt')
+    const { default: LoginForm } = await import('../features/auth/LoginForm')
+    pwa.initInstallPrompt()
+    return LoginForm
+  }
+
+  it('trình duyệt chưa cho cài (vd npm run dev) → không có nút', async () => {
+    const LoginForm = await loadLogin()
+    render(<LoginForm />)
+    expect(screen.queryByRole('button', { name: 'Cài ứng dụng' })).not.toBeInTheDocument()
+  })
+
+  it('Chrome/Android: có sự kiện cài → hiện nút; bấm → hộp cài; đồng ý → nút biến mất', async () => {
+    const LoginForm = await loadLogin()
+    const user = userEvent.setup()
+    render(<LoginForm />)
+    const ev = fakeInstallEvent('accepted')
+    act(() => {
+      window.dispatchEvent(ev)
+    })
+    await user.click(screen.getByRole('button', { name: 'Cài ứng dụng' }))
+    expect(ev.prompt).toHaveBeenCalledTimes(1)
+    await act(async () => {})
+    expect(screen.queryByRole('button', { name: 'Cài ứng dụng' })).not.toBeInTheDocument()
+  })
+
+  it('iPhone: bấm nút → hướng dẫn Thêm vào MH chính', async () => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1', configurable: true })
+    const LoginForm = await loadLogin()
+    const user = userEvent.setup()
+    render(<LoginForm />)
+    await user.click(screen.getByRole('button', { name: 'Cài ứng dụng' }))
+    const dlg = screen.getByRole('dialog', { name: 'Cài ứng dụng trên iPhone / iPad' })
+    await user.click(within(dlg).getByRole('button', { name: 'Đã hiểu' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})

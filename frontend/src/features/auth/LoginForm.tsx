@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { ApiError, saveTokens } from '../../api/client'
 import { changeTempPassword, login, loginTwoFactor } from '../../api/auth'
 import type { AuthTokens, AuthUser, CodeSent } from '../../api/auth'
@@ -7,6 +8,9 @@ import { GoogleButton } from '../../components/GoogleButton'
 import { mmss } from '../../utils/stitch'
 import { useCountdown } from '../../hooks/useCountdown'
 import { useGoogleSignIn } from '../../hooks/useGoogleSignIn'
+import { Icon } from '../../components/Icon'
+import { promptInstall, useInstallMode } from '../../pwa/installPrompt'
+import { IosInstallHelp } from '../customer/AccountMenu'
 import { EMAIL_RE, PASSWORD_RULES } from '../../utils/validators'
 import { GlassAlert, GlassButton, GlassDivider, GlassField, GlassPage, GlassTitle, glassCardClass, glassLinkClass } from './GlassAuth'
 import RegisterForm from './RegisterForm'
@@ -288,6 +292,31 @@ function LoginFace({ onSuccess, onNeedVerify, onForgotPassword, onRegister }: Lo
           </button>
         </p>
       </div>
+      <InstallAppButton />
+    </>
+  )
+}
+
+// ===== Nút "Cài ứng dụng" (PWA) ngay ở màn Đăng nhập =====
+// Chỉ hiện khi trình duyệt cho cài: Chrome / Edge / Android (bản build có service worker, vd link Vercel)
+// hoặc iPhone / iPad chưa cài. Đã cài / đang mở từ app / npm run dev → ẩn. Logic chung: pwa/installPrompt.ts.
+function InstallAppButton() {
+  const mode = useInstallMode()
+  const [iosHelp, setIosHelp] = useState(false)
+  if (!mode && !iosHelp) return null
+  return (
+    <>
+      {mode && (
+        <button
+          type="button"
+          onClick={() => (mode === 'prompt' ? void promptInstall() : setIosHelp(true))}
+          className="flex h-11 w-full items-center justify-center gap-2 rounded-[12px] border border-white/20 bg-white/5 text-body-sm-medium text-slate-100 transition-colors hover:border-white/35 hover:bg-white/10"
+        >
+          <Icon name="install_mobile" size={20} />
+          Cài ứng dụng
+        </button>
+      )}
+      {iosHelp && createPortal(<IosInstallHelp onClose={() => setIosHelp(false)} />, document.body)}
     </>
   )
 }
