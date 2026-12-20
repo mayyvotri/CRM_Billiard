@@ -151,7 +151,7 @@ export default function AdminLayout({ page, user, onNavigate, onLogout, children
     items: g.items.map((it) => ({ label: it.label, icon: it.icon, page: it.page })),
   }))
   return (
-    <div className="cust-theme flex min-h-screen text-body-regular text-on-surface antialiased">
+    <div className="cust-theme flex min-h-screen pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-body-regular text-on-surface antialiased">
       <LiquidBackground />
       {/* Desktop (≥ lg): menu dọc co giãn — rê chuột thì mở rộng và bóp nội dung lại */}
       <aside aria-label="Menu quản trị" className="relative z-[45] hidden lg:block">
@@ -169,7 +169,7 @@ export default function AdminLayout({ page, user, onNavigate, onLogout, children
       {/* Mobile/tablet: ngăn kéo */}
       {drawerOpen && (
         <>
-          <aside aria-label="Menu quản trị (di động)" className="animate-drawer-in fixed top-0 left-0 z-50 flex h-screen w-[264px] flex-col bg-surface shadow-2xl lg:hidden">
+          <aside aria-label="Menu quản trị (di động)" className="animate-drawer-in fixed top-0 left-0 z-50 flex h-screen w-[264px] flex-col bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] shadow-2xl lg:hidden">
             <Sidebar
               page={page}
               role={user.role}
@@ -308,7 +308,7 @@ function Header({
 
 
   return (
-    <header className="sticky top-0 z-40 flex h-16 items-center justify-between gap-space-sm bg-surface/90 px-space-md shadow-[0_1px_0_rgba(255,255,255,0.08),0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl lg:h-20 lg:px-space-lg">
+    <header className="sticky top-0 z-40 box-content flex h-16 items-center [view-transition-name:app-header] pt-[env(safe-area-inset-top)] justify-between gap-space-sm bg-surface/90 px-space-md shadow-[0_1px_0_rgba(255,255,255,0.08),0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl lg:h-20 lg:px-space-lg">
       <div className="flex max-w-xl flex-1 items-center gap-space-sm">
         <button
           type="button"

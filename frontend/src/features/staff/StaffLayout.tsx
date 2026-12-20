@@ -44,10 +44,10 @@ const initials = (name: string) => {
 export default function StaffLayout({ page, user, position, shiftBadge, onNavigate, onLogout, onSearch, searchMessage, children }: Props) {
   const [drawerOpen, setDrawerOpen] = useState(false)
   return (
-    <div className="min-h-screen bg-surface text-body-regular text-on-surface antialiased">
+    <div className="min-h-screen bg-surface pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-body-regular text-on-surface antialiased">
       <aside
         aria-label="Menu nhân viên"
-        className={`fixed top-0 left-0 z-50 h-screen w-64 flex-col justify-between bg-surface-container-lowest shadow-[0_1px_8px_rgba(0,0,0,0.04)] ${
+        className={`fixed top-0 left-0 z-50 h-screen w-64 flex-col justify-between bg-surface-container-lowest pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-[0_1px_8px_rgba(0,0,0,0.04)] ${
           drawerOpen ? 'flex animate-drawer-in lg:animate-none' : 'hidden lg:flex'
         }`}
       >
@@ -175,7 +175,7 @@ function Header({
   }
 
   return (
-    <header className="sticky top-0 z-30 h-16 bg-surface-container-lowest/90 shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-xl">
+    <header className="sticky top-0 z-30 box-content h-16 [view-transition-name:app-header] bg-surface-container-lowest/90 pt-[env(safe-area-inset-top)] shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-xl">
       <div className="flex h-16 w-full items-center justify-between gap-space-md px-space-md lg:px-space-lg">
         <div className="flex max-w-xl flex-1 items-center gap-space-md">
           <button

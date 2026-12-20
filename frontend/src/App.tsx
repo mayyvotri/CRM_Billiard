@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, useTransition } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useTransition } from 'react'
 import { restoreSession } from './api/auth'
 import type { AuthUser } from './api/auth'
 import { clearTokens, getSavedSession, isAccessTokenFresh, LAST_VIEW_KEY, updateSavedUser } from './api/client'
@@ -112,7 +112,27 @@ export default function App() {
   const [view, setViewNow] = useState<View>(initialView)
   // Chuyển màn trong transition: màn mới chưa tải xong file JS thì vẫn giữ màn cũ (kèm vạch tải trên cùng), không nháy trắng
   const [switching, startTransition] = useTransition()
-  const setView = (next: View) => startTransition(() => setViewNow(next))
+  // Hiệu ứng chuyển màn kiểu app (View Transitions API, Safari 18+ / Chrome / Edge): trình duyệt chụp màn cũ,
+  // đợi React dựng xong màn mới (kể cả tải file JS của màn) rồi trượt + mờ chuyển sang. CSS: styles/animations.css.
+  // Trình duyệt chưa hỗ trợ / bật "giảm chuyển động" → chuyển như cũ (animate-page-in).
+  const committed = useRef<(() => void) | null>(null)
+  const setView = (next: View) => {
+    const go = () => startTransition(() => setViewNow(next))
+    if (!canViewTransition()) return go()
+    committed.current?.() // đang chuyển dở mà bấm tiếp → kết thúc lượt cũ
+    document.startViewTransition(
+      () =>
+        new Promise<void>((resolve) => {
+          committed.current = resolve
+          go()
+        }),
+    )
+  }
+  // Màn mới đã gắn vào DOM → cho trình duyệt chạy hiệu ứng
+  useLayoutEffect(() => {
+    committed.current?.()
+    committed.current = null
+  }, [view])
   // Đăng xuất / hết phiên: xoá token để tải lại trang không tự đăng nhập lại
   const goLogin = () => {
     clearTokens()
@@ -164,7 +184,7 @@ export default function App() {
     : {}
   return (
     <AdminNavContext.Provider value={adminNav}>
-      {switching && <div role="progressbar" aria-label="Đang mở màn" className="animate-pulse fixed top-0 right-0 left-0 z-[200] h-0.5 bg-gradient-to-r from-red-600 via-amber-400 to-red-600" />}
+      {switching && <div role="progressbar" aria-label="Đang mở màn" className="animate-pulse fixed top-[env(safe-area-inset-top)] right-0 left-0 z-[200] h-0.5 bg-gradient-to-r from-red-600 via-amber-400 to-red-600" />}
       <Suspense fallback={<ScreenLoading />}>{renderView()}</Suspense>
     </AdminNavContext.Provider>
   )
@@ -346,6 +366,10 @@ export default function App() {
       )
   }
   }
+}
+
+function canViewTransition() {
+  return typeof document.startViewTransition === 'function' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 }
 
 // Lần đầu mở 1 màn (chưa có màn cũ để giữ): nền tối + vòng xoay trong lúc tải file JS của màn

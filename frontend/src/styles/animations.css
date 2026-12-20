@@ -203,6 +203,37 @@
   }
 }
 
+/* ===== Chuyển màn kiểu app (View Transitions API, gọi trong App.tsx setView) =====
+   Màn cũ mờ + lùi nhẹ sang trái, màn mới trượt từ phải vào (giống app iOS / Android).
+   Header mang view-transition-name: app-header nên đứng yên, chỉ nội dung chuyển. */
+::view-transition-old(root) {
+  animation: vt-out 200ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+::view-transition-new(root) {
+  animation: vt-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+::view-transition-group(app-header) {
+  animation-duration: 260ms;
+}
+@keyframes vt-out {
+  to {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+@keyframes vt-in {
+  from {
+    opacity: 0;
+    transform: translateX(36px);
+  }
+}
+/* Đã có hiệu ứng chuyển màn → bỏ hiệu ứng trượt lên cũ của nội dung để không chạy 2 lần */
+@supports (view-transition-name: none) {
+  .animate-page-in {
+    animation: none;
+  }
+}
+
 /* Giảm chuyển động: tắt mọi animation / transition */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -213,5 +244,10 @@
     animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 }

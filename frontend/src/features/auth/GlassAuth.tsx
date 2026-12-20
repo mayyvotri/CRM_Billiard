@@ -31,7 +31,7 @@ const ORBS = [
 export function GlassPage({ children }: { children: ReactNode }) {
   return (
     <main
-      className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-glass-deep bg-cover bg-center bg-no-repeat p-space-md sm:p-space-lg"
+      className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-glass-deep bg-cover bg-center bg-no-repeat p-space-md pt-[max(var(--spacing-space-md),env(safe-area-inset-top))] pb-[max(var(--spacing-space-md),env(safe-area-inset-bottom))] sm:p-space-lg"
       style={{
         backgroundImage: `radial-gradient(circle, rgba(15,10,12,0.05) 0%, rgba(15,10,12,0.25) 75%, rgba(10,10,14,0.45) 100%), url(${loginBg})`,
       }}

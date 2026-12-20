@@ -49,7 +49,7 @@ export default function CustomerLayout({ page, customer, onNavigate, onLogout, q
   // Popup "Sắp ra mắt" cho mục menu chưa làm (vd "Đặt bàn"): lưu tên tính năng đang mở
   const [comingSoon, setComingSoon] = useState<string | null>(null)
   return (
-    <div className="cust-theme flex min-h-screen text-body-regular text-on-surface antialiased">
+    <div className="cust-theme flex min-h-screen pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-body-regular text-on-surface antialiased">
       <LiquidBackground />
       {/* Desktop (≥ xl): menu dọc co giãn bên trái; màn nhỏ hơn dùng menu ngang trong Header */}
       <div className="hidden xl:block">
@@ -113,7 +113,7 @@ function Header({
   // Ảnh đại diện: lấy từ thông tin đăng nhập đã lưu (Hồ sơ cá nhân cập nhật lại khi đổi ảnh)
   const avatarUrl = getSavedSession<AuthUser>()?.user?.avatarUrl ?? null
   return (
-    <header className="sticky top-0 z-40 bg-surface/90 shadow-[0_1px_0_rgba(255,255,255,0.08),0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl">
+    <header className="sticky top-0 z-40 bg-surface/90 [view-transition-name:app-header] pt-[env(safe-area-inset-top)] shadow-[0_1px_0_rgba(255,255,255,0.08),0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-space-sm px-space-md lg:h-20 lg:px-space-lg">
         {/* Màn rộng: logo đã nằm trên menu dọc → chỗ này hiện lời chào + hạng thẻ */}
         {/* Trang chủ đã có lời chào trong banner → không lặp lại ở header */}
