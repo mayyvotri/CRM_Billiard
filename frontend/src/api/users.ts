@@ -1,0 +1,191 @@
+import { API_BASE, ApiError, apiRequest, getAccessToken } from './client'
+
+// M32 – Tài khoản nhân viên (docs-api/users.yaml). Mọi API cần quyền user.manage (Boss).
+
+export type StaffTemplate = 'BOSS' | 'STAFF' | 'MANAGER'
+export type StaffPresence = 'LOCKED' | 'ON_SHIFT' | 'ONLINE' | 'OFFLINE'
+
+// components.schemas.StaffUser
+export type StaffUser = {
+  id: string
+  employeeCode: string | null
+  fullName: string
+  email: string
+  phone: string | null
+  role: 'BOSS' | 'STAFF'
+  template: StaffTemplate
+  templateLabel: string
+  position: string | null
+  permissions: string[]
+  extraPermissions: string[]
+  revokedPermissions: string[]
+  status: 'ACTIVE' | 'LOCKED' | 'INACTIVE' | 'PENDING_VERIFICATION'
+  presence: StaffPresence
+  lastLoginAt: string | null
+  lastLogin: { ip: string | null; device: string | null } | null
+  lockReason: string | null
+  lockedAt: string | null
+  mustChangePassword: boolean
+  tempPasswordExpiresAt: string | null
+  isSelf: boolean
+  createdAt: string
+}
+
+// components.schemas.StaffSummary
+export type StaffSummary = {
+  total: number
+  active: number
+  locked: number
+  onShift: number
+  newThisMonth: number
+  byTemplate: Record<StaffTemplate, number>
+}
+
+export type SecurityPolicy = { bossTwoFactorRequired: boolean }
+
+export type ListUsersMeta = {
+  page: number
+  limit: number
+  total: number
+  summary: StaffSummary
+  securityPolicy: SecurityPolicy
+}
+
+export type ListUsersQuery = {
+  page?: number
+  limit?: number
+  q?: string
+  template?: StaffTemplate
+  status?: 'ACTIVE' | 'LOCKED'
+  sort?: string
+}
+
+// components.schemas.PermissionCatalog
+export type PermissionFlag = 'SENSITIVE' | 'NEEDS_BOSS' | 'BOSS_ONLY' | null
+export type PermissionCatalog = {
+  groups: { key: string; label: string; permissions: { key: string; label: string; flag: PermissionFlag; bossOnly: boolean }[] }[]
+  templates: { key: StaffTemplate; label: string; role: 'BOSS' | 'STAFF'; permissions: string[] }[]
+  bossExclusive: string[]
+}
+
+// components.schemas.CreateUserRequest
+export type CreateUserRequest = {
+  fullName: string
+  phone: string
+  email: string
+  template: StaffTemplate
+  position?: string
+  permissions?: string[]
+  tempPassword?: string
+  requirePasswordChange: boolean
+  sendCredentials: boolean
+}
+
+export type UserSession = {
+  id: string
+  ip: string | null
+  device: string | null
+  userAgent: string | null
+  createdAt: string
+  expiresAt: string
+  revokedAt: string | null
+  active: boolean
+}
+
+const qs = (query: Record<string, string | number | undefined>) => {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== '') p.set(k, String(v))
+  const s = p.toString()
+  return s ? `?${s}` : ''
+}
+
+// GET /users/permission-catalog (getPermissionCatalog)
+export async function getPermissionCatalog() {
+  return (await apiRequest<PermissionCatalog>('/users/permission-catalog')).body.data
+}
+
+// GET /users (listUsers): meta.summary tính trên toàn bộ nhân sự, không theo bộ lọc
+export async function listUsers(query: ListUsersQuery) {
+  const { body } = await apiRequest<StaffUser[], ListUsersMeta>(`/users${qs(query)}`)
+  return { items: body.data, meta: body.meta as ListUsersMeta }
+}
+
+// POST /users (createUser, UC-08): 201, tempPassword chỉ trả 1 lần
+// Lỗi: 400 VALIDATION_ERROR (field / forbidden), 409 DUPLICATE (field body.email | body.phone)
+export async function createUser(input: CreateUserRequest) {
+  const { body } = await apiRequest<{ user: StaffUser; tempPassword: string }, { credentialsSent: boolean }>('/users', {
+    method: 'POST',
+    body: input,
+  })
+  return { ...body.data, credentialsSent: body.meta?.credentialsSent ?? false }
+}
+
+// PATCH /users/:id (updateUser): sửa họ tên / SĐT / chức danh. 409 DUPLICATE nếu SĐT trùng
+export async function updateUser(id: string, input: { fullName?: string; phone?: string; position?: string | null }) {
+  const { body } = await apiRequest<StaffUser, { changed: boolean }>(`/users/${id}`, { method: 'PATCH', body: input })
+  return { user: body.data, changed: body.meta?.changed ?? true }
+}
+
+// PATCH /users/:id/permissions (updateUserPermissions): gửi danh sách quyền thực tế mong muốn
+// 409 INVALID_STATE (BOSS_FULL_ACCESS), 400 VALIDATION_ERROR (forbidden = quyền CHỈ BOSS)
+export async function updateUserPermissions(id: string, input: { permissions: string[]; template?: 'STAFF' | 'MANAGER' }) {
+  const { body } = await apiRequest<StaffUser, { changed: boolean }>(`/users/${id}/permissions`, { method: 'PATCH', body: input })
+  return { user: body.data, changed: body.meta?.changed ?? true }
+}
+
+// PATCH /users/:id/status (updateUserStatus, UC-09). Khóa bắt buộc reason.
+// 200 + changed=false: đã ở trạng thái đích. 409 SELF_LOCK | CONCURRENT_UPDATE
+export async function updateUserStatus(id: string, input: { status: 'ACTIVE' | 'LOCKED'; reason?: string }) {
+  const { body } = await apiRequest<StaffUser, { changed: boolean; revokedSessions: number }>(`/users/${id}/status`, {
+    method: 'PATCH',
+    body: input,
+  })
+  return { user: body.data, changed: body.meta?.changed ?? true, revokedSessions: body.meta?.revokedSessions ?? 0 }
+}
+
+// POST /users/:id/reset-password (resetUserPassword): mật khẩu tạm mới, trả 1 lần
+export async function resetUserPassword(id: string) {
+  const { body } = await apiRequest<{ user: StaffUser; tempPassword: string }, { credentialsSent: boolean; revokedSessions: number }>(
+    `/users/${id}/reset-password`,
+    { method: 'POST', body: {} },
+  )
+  return { ...body.data, credentialsSent: body.meta?.credentialsSent ?? false }
+}
+
+// GET /users/:id/sessions (listUserSessions): nhật ký truy cập
+export async function listUserSessions(id: string) {
+  return (await apiRequest<UserSession[]>(`/users/${id}/sessions`)).body.data
+}
+
+// GET /users/security-policy (getSecurityPolicy)
+export async function getSecurityPolicy(signal?: AbortSignal) {
+  return (await apiRequest<SecurityPolicy>('/users/security-policy', { signal })).body.data
+}
+
+// POST /users/:id/sessions/:sessionId/revoke · /users/:id/sessions/revoke-all: đăng xuất từ xa
+export async function revokeUserSession(id: string, sessionId?: string) {
+  const path = sessionId ? `/users/${id}/sessions/${sessionId}/revoke` : `/users/${id}/sessions/revoke-all`
+  return (await apiRequest<{ revokedSessions: number }>(path, { method: 'POST' })).body.data
+}
+
+// PATCH /users/security-policy (updateSecurityPolicy)
+export async function updateSecurityPolicy(input: SecurityPolicy) {
+  return (await apiRequest<SecurityPolicy, { changed: boolean }>('/users/security-policy', { method: 'PATCH', body: input })).body.data
+}
+
+// GET /users/export (exportUsers): file xlsx → trả Blob + tên file
+export async function exportUsers(query: Omit<ListUsersQuery, 'page' | 'limit'>) {
+  const token = getAccessToken()
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}/users/export${qs(query)}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+  } catch {
+    throw new ApiError(0, { code: 'NETWORK_ERROR', message: 'Không kết nối được máy chủ' }, null)
+  }
+  if (!res.ok) {
+    const json = await res.json().catch(() => null)
+    throw new ApiError(res.status, json?.error ?? { code: 'INTERNAL_ERROR', message: 'Xuất file thất bại' }, res.headers.get('X-Request-Id'))
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'nhan-vien.xlsx'
+  return { blob: await res.blob(), filename: name }
+}

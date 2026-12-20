@@ -1,0 +1,887 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Campaigns API (chương trình phát voucher)
+  version: 0.5.0
+  description: |
+    API chương trình. Phía khách: danh sách (UC-43), nhận/đổi voucher (UC-44, UC-45, UC-46).
+    Phía Boss (`/campaigns/manage`, quyền `campaign.manage`): danh sách M26 + wizard M27 (UC-40, UC-41, UC-42, UC-51)
+    + chi tiết chiến dịch & quản lý voucher người nhận M28 (UC-49, UC-51, UC-57, UC-59).
+    Chiến dịch tạm dừng → `status = PAUSED`; khách nhận voucher → 422 `CAMPAIGN_NOT_OPEN` reason `PAUSED`.
+    Khung giờ vàng (Flash Drop): ngoài giờ / ngày được chọn, `POST /campaigns/{id}/claim` trả 422 `CAMPAIGN_NOT_OPEN` reason `OUTSIDE_FLASH_WINDOW`.
+
+    **Quy ước chung (áp dụng mọi API):**
+    - Base URL: `http://localhost:5001/api/v1`
+    - Gửi token: header `Authorization: Bearer <accessToken>`
+    - Thành công: `{ "success": true, "data": ..., "meta": ... }`
+    - Lỗi: `{ "success": false, "error": { "code", "message", "details?" } }`.
+      Frontend xử lý theo `error.code`, KHÔNG theo `message`.
+    - Tiền là số nguyên VND, điểm là số nguyên. Thời gian ISO 8601 UTC; hiển thị theo Asia/Ho_Chi_Minh.
+    - Mọi response có header `X-Request-Id` (gửi kèm khi báo lỗi để tra log).
+servers:
+  - url: http://localhost:5001/api/v1
+    description: Local
+
+tags:
+  - name: Campaigns
+    description: Chương trình phát voucher (UC-40..UC-46)
+  - name: CampaignManage
+    description: Quản lý chiến dịch (M26, M27), chỉ Boss
+
+paths:
+  /campaigns:
+    get:
+      tags: [Campaigns]
+      operationId: listCampaigns
+      summary: Chương trình đang/sắp mở cho khách (UC-43)
+      description: |
+        Quyền cần có: role `CUSTOMER`. Boss/Staff hiện nhận 403 (danh sách quản trị làm cùng UC-40).
+
+        - Trả campaign `PUBLISHED` đã tới `announceAt` và **chưa** tới `claimEndAt`; sắp theo `claimEndAt` gần nhất trước.
+        - `displayStatus` tính theo giờ server: trước `claimStartAt` = UPCOMING; hết suất = SOLD_OUT; còn lại = ACTIVE.
+        - `remainingQuantity` / `totalQuantity` = tổng các voucher phân bổ cho campaign, **chỉ để tham khảo**.
+        - `myClaimedCount` = số voucher khách đã nhận từ campaign.
+          `canClaim` = ACTIVE, chưa nhận đủ `maxClaimsPerCustomer` và (FREE hoặc đủ `pointsRequired`).
+          Kết quả nhận thật do API claim quyết định (UC-46).
+        - `meta.serverTime`: frontend đếm ngược theo độ lệch giữa giờ server và giờ máy.
+        - `tab` (màn M12): `active` = đang trong khung nhận (gồm cả SOLD_OUT), `upcoming` = đã công bố nhưng chưa mở,
+          `ended` = đã qua `claimEndAt` (sắp theo kết thúc gần nhất trước, `displayStatus = ENDED`).
+          Không gửi `tab` → như cũ (mọi chương trình đã công bố và chưa kết thúc).
+        - `claimMode` lọc FREE / POINTS. `meta.counts` = số chương trình của từng tab (có áp `claimMode`), dùng cho số trên tab.
+        - `meta.pointBalance` = số dư điểm hiện tại của khách (hiển thị "Ví còn X điểm").
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: tab, in: query, required: false, schema: { type: string, enum: [active, upcoming, ended] } }
+        - { name: claimMode, in: query, required: false, schema: { type: string, enum: [FREE, POINTS] } }
+      responses:
+        '200':
+          description: Thành công (mảng rỗng nếu không có chương trình)
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CampaignListResponse' }
+              example:
+                success: true
+                data:
+                  - id: 6741c2e4a9b3e5d4c2a40001
+                    name: Giải đấu Pocket hè 2026
+                    description: Nhận voucher giảm 50.000đ giờ chơi, số lượng có hạn.
+                    bannerUrl: null
+                    campaignType: GENERAL
+                    claimMode: FREE
+                    pointsRequired: 0
+                    announceAt: '2026-11-18T01:00:00.000Z'
+                    claimStartAt: '2026-11-20T01:00:00.000Z'
+                    claimEndAt: '2026-11-30T16:59:59.000Z'
+                    maxClaimsPerCustomer: 1
+                    displayStatus: ACTIVE
+                    totalQuantity: 100
+                    remainingQuantity: 60
+                    myClaimedCount: 0
+                    canClaim: true
+                meta:
+                  page: 1
+                  limit: 20
+                  total: 1
+                  counts: { active: 1, upcoming: 0, ended: 0 }
+                  pointBalance: 1250
+                  serverTime: '2026-11-22T05:30:00.000Z'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '423':
+          $ref: '#/components/responses/AccountLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /campaigns/{id}/claim:
+    post:
+      tags: [Campaigns]
+      operationId: claimCampaign
+      summary: Nhận voucher miễn phí / đổi điểm lấy voucher (UC-44, UC-45, UC-46)
+      description: |
+        Quyền cần có: role `CUSTOMER` (khách lấy từ JWT). **Bắt buộc header `Idempotency-Key`**
+        (UUID mới cho mỗi lần bấm; thử lại sau lỗi mạng thì gửi lại **cùng** key).
+
+        - FREE: cấp voucher, không trừ điểm. POINTS: trừ `pointsRequired` điểm + ghi giao dịch điểm `CLAIM_VOUCHER`.
+        - Thành công → backend tạo thông báo "Nhận voucher thành công" cho tài khoản khách (UC-52, xem docs-api/notifications.yaml).
+        - Kiểm tra theo giờ server: chương trình đang mở, chưa vượt `maxClaimsPerCustomer` (và giới hạn tháng nếu có),
+          đủ điểm, còn suất. Trừ tồn kho, trừ điểm, tạo voucher nằm trong **một transaction**: lỗi bất kỳ bước nào → không thay đổi gì.
+        - Nhiều khách cùng giành suất cuối: chỉ một người thành công, người còn lại nhận `SOLD_OUT` và không bị trừ điểm.
+        - Gửi lại cùng `Idempotency-Key` → trả lại đúng response cũ (header `Idempotent-Replay: true`), không cấp thêm.
+        - Body: không cần (gửi `{}` hoặc bỏ trống).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: 8–100 ký tự (chữ, số, `-`, `_`), khuyến nghị `crypto.randomUUID()`.
+          schema: { type: string, minLength: 8, maxLength: 100 }
+      responses:
+        '201':
+          description: Nhận thành công
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            Idempotent-Replay: { description: '"true" khi đây là response phát lại', schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimResponse' }
+              example:
+                success: true
+                data:
+                  customerVoucher:
+                    id: 6741c2e4a9b3e5d4c2a50001
+                    voucherCode: VCK7M2Q9XA4P
+                    status: AVAILABLE
+                    claimMode: POINTS
+                    pointsUsed: 200
+                    issuedAt: '2026-11-22T07:30:00.000Z'
+                    expiresAt: '2026-11-29T07:30:00.000Z'
+                    voucher:
+                      id: 6741c2e4a9b3e5d4c2a30001
+                      name: Giảm 50.000đ giờ chơi
+                      description: ''
+                      discountType: FIXED
+                      discountValue: 50000
+                      maxDiscountAmount: null
+                      minInvoiceAmount: 0
+                  pointsUsed: 200
+                  pointBalance: 1050
+                  campaign: { id: 6741c2e4a9b3e5d4c2a40001, remainingQuantity: 59, myClaimedCount: 1 }
+        '400':
+          description: '`params.id` sai định dạng, hoặc thiếu/sai `Idempotency-Key` (field `header.Idempotency-Key`), hoặc key đã dùng cho request khác.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error:
+                  code: VALIDATION_ERROR
+                  message: Thiếu hoặc sai header Idempotency-Key
+                  details:
+                    - { field: header.Idempotency-Key, message: 'Idempotency-Key bắt buộc, 8–100 ký tự (chữ, số, - hoặc _)' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Không tìm thấy chương trình (không tồn tại, nháp, huỷ, chưa công bố) hoặc hồ sơ khách.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: NOT_FOUND, message: Không tìm thấy chương trình }
+        '409':
+          description: |
+            `SOLD_OUT` = hết suất. `INVALID_STATE` = request trước với cùng key đang xử lý, hoặc dữ liệu chương trình lỗi.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: SOLD_OUT, message: Chương trình đã hết voucher }
+        '422':
+          description: |
+            - `CAMPAIGN_NOT_OPEN`: ngoài khung giờ nhận. `details[0]` có `claimStartAt`, `claimEndAt`.
+            - `CLAIM_LIMIT_REACHED`: đã nhận đủ. `details[0]` có `maxClaimsPerCustomer` (hoặc `monthlyCapPerCustomer`); có thể không có details khi bấm trùng.
+            - `INSUFFICIENT_POINTS`: thiếu điểm. `details[0]` có `pointsRequired`, `pointBalance`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error:
+                  code: INSUFFICIENT_POINTS
+                  message: Không đủ điểm (cần 350 điểm, ví hiện có 120 điểm)
+                  details:
+                    - { field: pointBalance, message: Không đủ điểm, pointsRequired: 350, pointBalance: 120 }
+        '423':
+          $ref: '#/components/responses/AccountLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /campaigns/manage:
+    get:
+      tags: [CampaignManage]
+      operationId: listManagedCampaigns
+      summary: M26 – danh sách chiến dịch + KPI
+      description: |
+        `status` hiển thị tính theo giờ server (không lưu): `DRAFT` (nháp), `UPCOMING` (Sắp mở), `ACTIVE` (Đang mở),
+        `SOLD_OUT` (Hết lượt), `ENDED` (Đã kết thúc) → tự chuyển đúng giờ hẹn / khi hết suất.
+        Lọc: `tab`, `q` (tên / mã), `claimMode`, `month` (YYYY-MM giờ VN, chiến dịch có thời gian giao với tháng; bỏ qua bản nháp chưa có ngày).
+        `meta.counts`: số theo trạng thái (áp q / claimMode / month). `meta.kpis`: số đang mở, sắp mở, lượt nhận hôm nay (giờ VN),
+        `burnRate` = % voucher của chiến dịch đã dùng / đã phát (null khi chưa phát).
+        Mỗi item: `stats` (đã phát a/b, tỷ lệ, đã dùng, burn rate, số khách), `canEdit` (nháp / sắp mở), `canAddBudget` (đang mở / hết lượt).
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: tab, in: query, schema: { type: string, enum: [all, DRAFT, ACTIVE, UPCOMING, SOLD_OUT, ENDED], default: all } }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: claimMode, in: query, schema: { type: string, enum: [FREE, POINTS] } }
+        - { name: month, in: query, schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/ManagedCampaign' } }
+                  meta:
+                    type: object
+                    properties:
+                      page: { type: integer }
+                      limit: { type: integer }
+                      total: { type: integer }
+                      counts: { type: object, properties: { all: { type: integer }, DRAFT: { type: integer }, ACTIVE: { type: integer }, UPCOMING: { type: integer }, SOLD_OUT: { type: integer }, ENDED: { type: integer } } }
+                      kpis: { type: object, properties: { activeCount: { type: integer }, upcomingCount: { type: integer }, claimsToday: { type: integer }, burnRate: { type: [number, 'null'] } } }
+                      serverTime: { type: string, format: date-time }
+              example:
+                success: true
+                data:
+                  - { id: 6b033e1e08c4fd55494ff75d, code: CMP-2026-001, name: 'Carom cuối tuần · Đổi điểm lấy ưu đãi', description: '', claimMode: POINTS, pointsRequired: 300, voucherId: 6b033e1e08c4fd55494ff749, voucher: { id: 6b033e1e08c4fd55494ff749, name: 'Giảm 10% hóa đơn Carom', codePrefix: CRM10, discountType: PERCENT, discountValue: 10, maxDiscountAmount: 100000, minInvoiceAmount: 0, validDurationDays: 14, applicableAreas: [CARAM], status: ACTIVE }, totalQuantity: 50, maxClaimsPerCustomer: 2, claimStartAt: '2026-11-22T07:10:22.622Z', claimEndAt: '2026-12-02T19:10:22.622Z', noEndDate: false, flashDrop: { enabled: false, openTime: null, closeTime: null, weekdays: [] }, status: ACTIVE, publishedAt: '2026-11-21T19:10:22.622Z', stats: { totalQuantity: 50, claimedQuantity: 8, remainingQuantity: 42, claimRate: 16, redeemedCount: 0, burnRate: 0, customerCount: 8 }, canEdit: false, canAddBudget: true, createdAt: '2026-11-22T19:10:22.950Z', updatedAt: '2026-11-22T19:10:22.950Z' }
+                meta: { page: 1, limit: 20, total: 6, counts: { all: 6, DRAFT: 1, ACTIVE: 2, UPCOMING: 1, SOLD_OUT: 1, ENDED: 1 }, kpis: { activeCount: 2, upcomingCount: 1, claimsToday: 0, burnRate: null }, serverTime: '2026-11-22T19:10:23.102Z' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+    post:
+      tags: [CampaignManage]
+      operationId: createCampaignDraft
+      summary: M27 – tạo bản nháp (lần tự lưu đầu tiên)
+      description: |
+        Chỉ bắt buộc `name`. `code` bỏ trống → tự sinh `CMP-<năm>-<nnn>`; trùng → 409 `DUPLICATE` field `body.code` (TC-M27-03).
+        `claimMode` mặc định FREE. Trả 201 với `status = DRAFT`.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CampaignInput' }
+            example: { name: 'Giờ Vàng Mùa Hè 2026', code: null, description: 'Săn voucher giờ thấp điểm', claimMode: POINTS, pointsRequired: 200 }
+      responses:
+        '201': { $ref: '#/components/responses/ManagedCampaignOk' }
+        '400': { $ref: '#/components/responses/BodyValidationError' }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '409': { description: Mã trùng (DUPLICATE), content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /campaigns/manage/export:
+    get:
+      tags: [CampaignManage]
+      operationId: exportManagedCampaigns
+      summary: M26 – xuất báo cáo hiệu quả (CSV)
+      description: 'Cùng bộ lọc với danh sách (không phân trang). File `bao-cao-chien-dich-<thời gian>.csv` (UTF-8 có BOM). Cột: Mã chiến dịch, Tên chiến dịch, Trạng thái, Hình thức, Điểm đổi, Mẫu voucher, Bắt đầu, Kết thúc, Tổng phát hành, Đã phát, Tỷ lệ phát (%), Đã sử dụng, Tỷ lệ sử dụng (%), Số khách nhận.'
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: tab, in: query, schema: { type: string, enum: [all, DRAFT, ACTIVE, UPCOMING, SOLD_OUT, ENDED], default: all } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: claimMode, in: query, schema: { type: string, enum: [FREE, POINTS] } }
+        - { name: month, in: query, schema: { type: string } }
+      responses:
+        '200': { description: File CSV, content: { text/csv: { schema: { type: string } } } }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+  /campaigns/manage/{id}:
+    get:
+      tags: [CampaignManage]
+      operationId: getManagedCampaign
+      summary: Chi tiết chiến dịch (mở lại bản nháp trong wizard)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CampaignId' }]
+      responses:
+        '200': { $ref: '#/components/responses/ManagedCampaignOk' }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '404': { $ref: '#/components/responses/CampaignNotFound' }
+    put:
+      tags: [CampaignManage]
+      operationId: updateManagedCampaign
+      summary: M27 lưu nháp / M26 chỉnh sửa chiến dịch sắp mở
+      description: |
+        Chỉ gửi các trường cần đổi (tự lưu theo bước). Bản nháp: lưu tự do (các trường gửi lên vẫn phải hợp lệ, vd `totalQuantity` ≥ 1).
+        Chiến dịch **Sắp mở**: dữ liệu sau khi gộp phải đủ điều kiện công bố (400 như `publish`), đồng bộ lại tồn kho.
+        Đang mở / hết lượt / kết thúc → 409 `INVALID_STATE` reason `NOT_EDITABLE`.
+        `noEndDate = true` → `claimEndAt` trả về null. `claimMode = FREE` → `pointsRequired` về 0.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CampaignId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CampaignInput' }
+            example: { voucherId: 6b033e1e08c4fd55494ff749, totalQuantity: 500, maxClaimsPerCustomer: 1, claimStartAt: '2026-12-01T09:00:00+07:00', claimEndAt: '2026-12-30T23:59:00+07:00', noEndDate: false, flashDrop: { enabled: true, openTime: '14:00', closeTime: '18:00', weekdays: [1, 2, 3, 4, 5] } }
+      responses:
+        '200': { $ref: '#/components/responses/ManagedCampaignOk' }
+        '400': { $ref: '#/components/responses/BodyValidationError' }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '404': { $ref: '#/components/responses/CampaignNotFound' }
+        '409': { description: NOT_EDITABLE / mã trùng, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /campaigns/manage/{id}/publish:
+    post:
+      tags: [CampaignManage]
+      operationId: publishCampaign
+      summary: M27 bước 4 – Công bố
+      description: |
+        Kiểm tra đủ dữ liệu; thiếu / sai → 400 `VALIDATION_ERROR`, `details` theo trường `body.*`:
+        `voucherId` (chưa chọn, hoặc mẫu nháp / tạm dừng), `totalQuantity` (≥ 1), `pointsRequired` (> 0 khi POINTS),
+        `claimStartAt`, `claimEndAt` (sau bắt đầu, ở tương lai, hoặc bật không thời hạn),
+        `flashDrop.openTime` / `flashDrop.closeTime` (HH:mm, đóng > mở), `flashDrop.weekdays` (≥ 1 ngày).
+        Công bố: `announceAt` = bây giờ, sinh tồn kho suất nhận; đã công bố → 409 `ALREADY_PUBLISHED`. Audit `CAMPAIGN_PUBLISH`.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CampaignId' }]
+      responses:
+        '200': { $ref: '#/components/responses/ManagedCampaignOk' }
+        '400':
+          description: Chưa đủ điều kiện công bố
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: VALIDATION_ERROR, message: Chiến dịch chưa đủ thông tin để công bố, details: [{ field: body.claimEndAt, message: Ngày kết thúc phải sau ngày bắt đầu }, { field: body.flashDrop.weekdays, message: Chọn ít nhất 1 ngày trong tuần }] } }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '404': { $ref: '#/components/responses/CampaignNotFound' }
+        '409': { description: ALREADY_PUBLISHED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /campaigns/manage/{id}/budget:
+    post:
+      tags: [CampaignManage]
+      operationId: addCampaignBudget
+      summary: M26 – Tăng thêm ngân sách voucher
+      description: '`quantity` ≥ 1 (≤ 0 → 400). Chỉ chiến dịch Đang mở / Hết lượt (khác → 409 `NOT_RUNNING`). Hết lượt → về Đang mở. Bắt buộc `Idempotency-Key`. Audit `CAMPAIGN_ADD_BUDGET`.'
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/CampaignId' }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [quantity], properties: { quantity: { type: integer, minimum: 1 } } }, example: { quantity: 100 } } } }
+      responses:
+        '200': { $ref: '#/components/responses/ManagedCampaignOk' }
+        '400': { $ref: '#/components/responses/BodyValidationError' }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '409': { description: NOT_RUNNING, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /campaigns/manage/{id}/clone:
+    post:
+      tags: [CampaignManage]
+      operationId: cloneCampaign
+      summary: M26 – Nhân bản chiến dịch
+      description: Tạo bản nháp mới đủ dữ liệu (tên + " (bản sao)", mã mới tự sinh, chưa có tồn kho). Mở bằng wizard để sửa thời gian rồi công bố.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CampaignId' }]
+      responses:
+        '201': { $ref: '#/components/responses/ManagedCampaignOk' }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '404': { $ref: '#/components/responses/CampaignNotFound' }
+
+  /campaigns/manage/{id}/overview:
+    get:
+      tags: [CampaignManage]
+      operationId: getCampaignOverview
+      summary: M28 – tổng quan, KPI, biểu đồ lượt nhận theo khung giờ
+      description: |
+        Chỉ chiến dịch đã công bố (nháp → 404). Trả `ManagedCampaign` + `createdByName`, `kpis`, `chart`.
+        `kpis.lowStock`: còn lại ≤ 10% tổng → "Cảnh báo sắp hết lượt đổi". `estimatedCost` = số voucher đã dùng × giá trị voucher
+        (PERCENT lấy mức giảm tối đa) – ước tính vì chưa có module hóa đơn; `revenue`, `roi` = null.
+        `chart`: lượt nhận theo giờ VN – khung giờ vàng bật → ô 30 phút trong giờ mở–đóng; không → ô 60 phút cả ngày. `peak` = ô nhiều nhất.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CampaignId' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/CampaignOverview' } } }
+              example:
+                success: true
+                data:
+                  id: 6b0311d69187a8ebd88d7b60
+                  code: CMP-2026-001
+                  name: Giờ Vàng Mùa Hè 2026
+                  status: ACTIVE
+                  paused: false
+                  createdByName: Trần Hoàng Long
+                  kpis: { claimedQuantity: 450, totalQuantity: 500, claimRate: 90, remainingQuantity: 50, lowStock: true, redeemedCount: 320, usageRate: 71.1, estimatedCost: 16000000, revenue: null, roi: null, lockedCount: 3, cancelledCount: 1 }
+                  chart: { stepMinutes: 30, slots: [{ slot: '14:00', count: 120 }, { slot: '14:30', count: 90 }], peak: { slot: '14:00', until: '14:30', count: 120 }, outsideCount: 0 }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '404': { $ref: '#/components/responses/CampaignNotFound' }
+  /campaigns/manage/{id}/pause:
+    patch:
+      tags: [CampaignManage]
+      operationId: pauseCampaign
+      summary: M28 – Tạm dừng / tiếp tục phát hành
+      description: '`paused = true` → khách không nhận được, voucher đã nhận vẫn dùng bình thường; `false` → tiếp tục. Đã kết thúc → 409 `ENDED`; trùng trạng thái → 409 `ALREADY_PAUSED` / `NOT_PAUSED`. Trả như `overview`.'
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CampaignId' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [paused], properties: { paused: { type: boolean } } }, example: { paused: true } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/CampaignOverview' } } } } } }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '409': { description: ENDED / ALREADY_PAUSED / NOT_PAUSED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /campaigns/manage/{id}/close:
+    post:
+      tags: [CampaignManage]
+      operationId: closeCampaign
+      summary: M28 – Đóng chiến dịch ngay
+      description: Kết thúc ngay (claimEndAt = bây giờ), thu hồi số voucher chưa phát (tổng = số đã phát). Đã kết thúc → 409 `ENDED`. Audit `CAMPAIGN_CLOSE`.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CampaignId' }]
+      responses:
+        '200':
+          description: Đã đóng
+          content:
+            application/json:
+              example: { success: true, data: { campaign: { id: 6b0311d69187a8ebd88d7b60, status: ENDED }, revokedQuantity: 50, message: 'Chiến dịch CMP-2026-001 đã được đóng thành công.' } }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '409': { description: ENDED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /campaigns/manage/{id}/rules:
+    patch:
+      tags: [CampaignManage]
+      operationId: updateCampaignRules
+      summary: M28 – Sửa quy chế (chiến dịch đang chạy)
+      description: |
+        Chỉ gửi trường cần đổi: `description`, `maxClaimsPerCustomer` (1–100), `totalQuantity` (≥ 1).
+        `totalQuantity` < số đã phát → 400 field `body.totalQuantity` reason `BELOW_CLAIMED`. Đã kết thúc → 409 `ENDED`. Trả như `overview`.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CampaignId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, properties: { description: { type: string, maxLength: 500 }, maxClaimsPerCustomer: { type: integer, minimum: 1, maximum: 100 }, totalQuantity: { type: integer, minimum: 1 } } }
+            example: { totalQuantity: 600, maxClaimsPerCustomer: 1 }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/CampaignOverview' } } } } } }
+        '400':
+          description: Dữ liệu sai / dưới số đã phát
+          content: { application/json: { example: { success: false, error: { code: VALIDATION_ERROR, message: Dữ liệu không hợp lệ, details: [{ field: body.totalQuantity, reason: BELOW_CLAIMED, message: 'Tổng số lượng không được nhỏ hơn số đã phát (450)' }] } } } }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '409': { description: ENDED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /campaigns/manage/{id}/vouchers:
+    get:
+      tags: [CampaignManage]
+      operationId: listCampaignRecipients
+      summary: M28 – Danh sách người nhận voucher
+      description: |
+        Tìm `q`: tên (có/không dấu), SĐT, mã KH, mã voucher (có thể kèm `#`). Lọc `status`: AVAILABLE (Chưa sử dụng, còn hạn),
+        REDEEMED (Đã sử dụng tại POS), LOCKED (Đã khóa), CANCELLED (Hủy bỏ), EXPIRED (Hết hạn, gồm AVAILABLE quá hạn).
+        `meta.counts` theo trạng thái (không áp `q`). `usedInvoice` = null tới khi có module hóa đơn.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/CampaignId' }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: status, in: query, schema: { type: string, enum: [AVAILABLE, REDEEMED, LOCKED, CANCELLED, EXPIRED] } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/CampaignRecipient' } }
+                  meta: { type: object, properties: { page: { type: integer }, limit: { type: integer }, total: { type: integer }, counts: { type: object, properties: { all: { type: integer }, AVAILABLE: { type: integer }, REDEEMED: { type: integer }, LOCKED: { type: integer }, CANCELLED: { type: integer }, EXPIRED: { type: integer } } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '404': { $ref: '#/components/responses/CampaignNotFound' }
+  /campaigns/manage/{id}/vouchers/export:
+    get:
+      tags: [CampaignManage]
+      operationId: exportCampaignRecipients
+      summary: M28 – Xuất Excel người nhận (CSV UTF-8 BOM, theo bộ lọc)
+      description: 'File `nguoi-nhan-<mã>.csv`. Cột: Mã KH, Họ tên, SĐT, Mã voucher, Thời gian nhận, Nguồn, Hạn sử dụng, Trạng thái, Thời gian dùng, Lý do khóa, Người khóa, Điểm hoàn.'
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/CampaignId' }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [AVAILABLE, REDEEMED, LOCKED, CANCELLED, EXPIRED] } }
+      responses:
+        '200': { description: File CSV, content: { text/csv: { schema: { type: string } } } }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+  /campaigns/manage/{id}/claims/export:
+    get:
+      tags: [CampaignManage]
+      operationId: exportCampaignClaimLog
+      summary: M28 – Xuất dữ liệu log lượt nhận (CSV)
+      description: 'File `log-luot-nhan-<mã>.csv`, cũ → mới. Cột: Thời gian nhận (giờ VN), Mã KH, Họ tên, SĐT, Lượt thứ, Mã voucher, Điểm trừ.'
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CampaignId' }]
+      responses:
+        '200': { description: File CSV, content: { text/csv: { schema: { type: string } } } }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+  /campaigns/manage/{id}/vouchers/{voucherId}/lock:
+    post:
+      tags: [CampaignManage]
+      operationId: lockCampaignVoucher
+      summary: M28 – Khóa / hủy voucher của khách (UC-49)
+      description: |
+        `reasonType` bắt buộc: FRAUD | CUSTOMER_REQUEST | WRONG_ISSUANCE | OTHER (OTHER cần `note` ≥ 5 ký tự).
+        `refundPoints = false` → LOCKED (mở khóa lại được). `refundPoints = true` → CANCELLED vĩnh viễn; voucher đổi bằng điểm được
+        hoàn đủ điểm (giao dịch REDEEM_REFUND). Đã dùng → 409 `ALREADY_USED`; đang giữ cho hóa đơn chưa thanh toán → 409 `VOUCHER_RESERVED` (details có `invoiceCode`, phải gỡ voucher khỏi hóa đơn trước); hết hạn / đã khóa / đã hủy → 409 `NOT_LOCKABLE`.
+        Khách nhận thông báo. Bắt buộc `Idempotency-Key`.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/CampaignId' }
+        - { name: voucherId, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reasonType], additionalProperties: false, properties: { reasonType: { type: string, enum: [FRAUD, CUSTOMER_REQUEST, WRONG_ISSUANCE, OTHER] }, note: { type: string, maxLength: 500 }, refundPoints: { type: boolean, default: false } } }
+            example: { reasonType: CUSTOMER_REQUEST, note: Khách yêu cầu hủy, refundPoints: true }
+      responses:
+        '200':
+          description: Đã khóa
+          content: { application/json: { example: { success: true, data: { voucherCode: PKT50-7KQ2MZ, status: CANCELLED, refundedPoints: 200, pointBalance: 1450, transactionCode: PT00000123, message: 'Đã khóa thành công voucher PKT50-7KQ2MZ và hoàn 200 điểm cho khách.' } } } }
+        '400': { $ref: '#/components/responses/BodyValidationError' }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '404': { $ref: '#/components/responses/CampaignNotFound' }
+        '409': { description: ALREADY_USED / VOUCHER_RESERVED / NOT_LOCKABLE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /campaigns/manage/{id}/vouchers/{voucherId}/unlock:
+    post:
+      tags: [CampaignManage]
+      operationId: unlockCampaignVoucher
+      summary: M28 – Mở khóa lại cho khách
+      description: Chỉ LOCKED → AVAILABLE (còn hạn) hoặc EXPIRED. CANCELLED (đã hoàn điểm) → 409 `NOT_LOCKED`.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/CampaignId' }
+        - { name: voucherId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { example: { success: true, data: { voucherCode: PKT50-7KQ2MZ, status: AVAILABLE, message: Đã mở khóa voucher PKT50-7KQ2MZ cho khách. } } } } }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '409': { description: NOT_LOCKED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  headers:
+    X-Request-Id:
+      description: Mã request để tra log
+      schema: { type: string, format: uuid }
+
+  parameters:
+    CampaignId: { name: id, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{24}$' } }
+
+  schemas:
+    CampaignOverview:
+      allOf:
+        - $ref: '#/components/schemas/ManagedCampaign'
+        - type: object
+          properties:
+            createdByName: { type: [string, 'null'] }
+            kpis:
+              type: object
+              properties:
+                claimedQuantity: { type: integer }
+                totalQuantity: { type: integer }
+                claimRate: { type: [number, 'null'] }
+                remainingQuantity: { type: integer }
+                lowStock: { type: boolean }
+                redeemedCount: { type: integer }
+                usageRate: { type: [number, 'null'] }
+                estimatedCost: { type: integer, description: VND, ước tính }
+                revenue: { type: 'null' }
+                roi: { type: 'null' }
+                lockedCount: { type: integer }
+                cancelledCount: { type: integer }
+            chart:
+              type: object
+              properties:
+                stepMinutes: { type: integer, enum: [30, 60] }
+                slots: { type: array, items: { type: object, properties: { slot: { type: string, example: '14:00' }, count: { type: integer } } } }
+                peak: { type: [object, 'null'], properties: { slot: { type: string }, until: { type: string }, count: { type: integer } } }
+                outsideCount: { type: integer, description: Lượt nhận ngoài các ô hiển thị }
+    CampaignRecipient:
+      type: object
+      properties:
+        id: { type: string }
+        voucherCode: { type: string }
+        status: { type: string, enum: [AVAILABLE, RESERVED, REDEEMED, LOCKED, CANCELLED, EXPIRED] }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        claimMode: { type: string, enum: [FREE, POINTS] }
+        pointsUsed: { type: integer }
+        usedAt: { type: [string, 'null'], format: date-time }
+        usedInvoice: { type: 'null', description: Chưa có module hóa đơn }
+        customer: { type: [object, 'null'], properties: { id: { type: string }, customerCode: { type: string }, fullName: { type: string }, phone: { type: [string, 'null'] }, customerTier: { type: string } } }
+        lock:
+          type: [object, 'null']
+          properties:
+            at: { type: string, format: date-time }
+            byName: { type: [string, 'null'] }
+            reasonType: { type: string }
+            reasonLabel: { type: string }
+            note: { type: string }
+            refundedPoints: { type: integer }
+        lockHistory: { type: array, items: { type: object, properties: { action: { type: string, enum: [LOCK, UNLOCK] }, at: { type: string, format: date-time }, byName: { type: [string, 'null'] }, reasonLabel: { type: string }, note: { type: string }, refundedPoints: { type: integer } } } }
+        canLock: { type: boolean }
+        canUnlock: { type: boolean }
+    FlashDrop:
+      type: object
+      description: Khung giờ vàng (giờ VN). weekdays 1 = Thứ 2 … 7 = Chủ nhật
+      properties:
+        enabled: { type: boolean }
+        openTime: { type: [string, 'null'], example: '14:00' }
+        closeTime: { type: [string, 'null'], example: '18:00' }
+        weekdays: { type: array, items: { type: integer, minimum: 1, maximum: 7 } }
+    CampaignInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        code: { type: [string, 'null'], pattern: '^[A-Za-z0-9-]{3,30}$' }
+        description: { type: string, maxLength: 500 }
+        claimMode: { type: string, enum: [FREE, POINTS] }
+        pointsRequired: { type: [integer, 'null'], minimum: 0 }
+        voucherId: { type: [string, 'null'] }
+        totalQuantity: { type: [integer, 'null'], minimum: 1 }
+        maxClaimsPerCustomer: { type: [integer, 'null'], minimum: 1 }
+        claimStartAt: { type: [string, 'null'], format: date-time }
+        claimEndAt: { type: [string, 'null'], format: date-time }
+        noEndDate: { type: boolean }
+        audience: { type: string, enum: [ALL, CUSTOMER_LIST], description: 'CUSTOMER_LIST: chỉ khách trong targetCustomerIds thấy & nhận (M31 kích cầu)' }
+        targetCustomerIds: { type: array, maxItems: 5000, items: { type: string } }
+        flashDrop: { $ref: '#/components/schemas/FlashDrop' }
+    ManagedCampaign:
+      type: object
+      properties:
+        id: { type: string }
+        code: { type: [string, 'null'] }
+        name: { type: string }
+        description: { type: string }
+        claimMode: { type: string, enum: [FREE, POINTS] }
+        pointsRequired: { type: integer }
+        voucherId: { type: [string, 'null'] }
+        voucher:
+          type: [object, 'null']
+          properties:
+            id: { type: string }
+            name: { type: string }
+            codePrefix: { type: [string, 'null'] }
+            discountType: { type: string, enum: [PERCENT, FIXED] }
+            discountValue: { type: integer }
+            maxDiscountAmount: { type: [integer, 'null'] }
+            minInvoiceAmount: { type: integer }
+            validDurationDays: { type: integer }
+            applicableAreas: { type: array, items: { type: string } }
+            status: { type: string }
+        totalQuantity: { type: [integer, 'null'] }
+        maxClaimsPerCustomer: { type: integer }
+        claimStartAt: { type: [string, 'null'], format: date-time }
+        claimEndAt: { type: [string, 'null'], format: date-time, description: null khi nháp chưa chọn hoặc không thời hạn }
+        noEndDate: { type: boolean }
+        flashDrop: { $ref: '#/components/schemas/FlashDrop' }
+        status: { type: string, enum: [DRAFT, UPCOMING, ACTIVE, SOLD_OUT, ENDED, PAUSED, CANCELLED] }
+        paused: { type: boolean }
+        audience: { type: string, enum: [ALL, CUSTOMER_LIST] }
+        targetCustomerCount: { type: integer }
+        closedAt: { type: [string, 'null'], format: date-time }
+        publishedAt: { type: [string, 'null'], format: date-time }
+        stats:
+          type: object
+          properties:
+            totalQuantity: { type: integer }
+            claimedQuantity: { type: integer, description: Đã phát (khách đã nhận) }
+            remainingQuantity: { type: integer }
+            claimRate: { type: [number, 'null'], description: '% đã phát / tổng' }
+            redeemedCount: { type: integer, description: Đã sử dụng tại quầy }
+            burnRate: { type: [number, 'null'], description: '% đã dùng / đã phát' }
+            customerCount: { type: integer }
+        canEdit: { type: boolean }
+        canAddBudget: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Campaign:
+      type: object
+      required: [id, name, description, bannerUrl, campaignType, claimMode, pointsRequired, announceAt, claimStartAt, claimEndAt, maxClaimsPerCustomer, displayStatus, totalQuantity, remainingQuantity, myClaimedCount, canClaim]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        bannerUrl: { type: [string, 'null'] }
+        campaignType: { type: string }
+        claimMode: { type: string, enum: [FREE, POINTS] }
+        pointsRequired: { type: integer, description: Điểm cần để nhận (0 với FREE) }
+        announceAt: { type: string, format: date-time }
+        claimStartAt: { type: string, format: date-time }
+        claimEndAt: { type: string, format: date-time }
+        maxClaimsPerCustomer: { type: integer, minimum: 1 }
+        displayStatus: { type: string, enum: [UPCOMING, ACTIVE, SOLD_OUT, ENDED], description: ENDED chỉ có ở tab=ended }
+        totalQuantity: { type: integer }
+        remainingQuantity: { type: integer, description: Tham khảo }
+        myClaimedCount: { type: integer }
+        canClaim: { type: boolean }
+
+    CampaignListResponse:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Campaign' }
+        meta:
+          type: object
+          required: [page, limit, total, counts, pointBalance, serverTime]
+          properties:
+            page: { type: integer }
+            limit: { type: integer }
+            total: { type: integer }
+            counts:
+              type: object
+              required: [active, upcoming, ended]
+              properties:
+                active: { type: integer }
+                upcoming: { type: integer }
+                ended: { type: integer }
+            pointBalance: { type: integer, description: Số dư điểm hiện tại của khách }
+            serverTime: { type: string, format: date-time, description: Giờ server lúc trả response }
+
+    ClaimResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [customerVoucher, pointsUsed, pointBalance, campaign]
+          properties:
+            customerVoucher:
+              type: object
+              required: [id, voucherCode, status, claimMode, pointsUsed, issuedAt, expiresAt, voucher]
+              properties:
+                id: { type: string }
+                voucherCode: { type: string, description: Mã voucher (dùng cho QR tại quầy) }
+                status: { type: string, enum: [AVAILABLE] }
+                claimMode: { type: string, enum: [FREE, POINTS] }
+                pointsUsed: { type: integer }
+                issuedAt: { type: string, format: date-time }
+                expiresAt: { type: string, format: date-time }
+                voucher:
+                  type: object
+                  required: [id, name, description, discountType, discountValue, maxDiscountAmount, minInvoiceAmount]
+                  properties:
+                    id: { type: string }
+                    name: { type: string }
+                    description: { type: string }
+                    discountType: { type: string, enum: [PERCENT, FIXED] }
+                    discountValue: { type: integer, description: PERCENT = %, FIXED = VND }
+                    maxDiscountAmount: { type: [integer, 'null'] }
+                    minInvoiceAmount: { type: integer }
+            pointsUsed: { type: integer, description: Số điểm đã trừ (0 với FREE) }
+            pointBalance: { type: integer, description: Số dư điểm sau khi nhận }
+            campaign:
+              type: object
+              required: [id, remainingQuantity, myClaimedCount]
+              properties:
+                id: { type: string }
+                remainingQuantity: { type: integer }
+                myClaimedCount: { type: integer }
+
+    ErrorResponse:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Mã lỗi chuẩn (mục 8.5). Frontend xử lý theo trường này.
+            message: { type: string, description: Thông báo tiếng Việt, chỉ để tham khảo }
+
+  responses:
+    ManagedCampaignOk:
+      description: Chiến dịch (góc nhìn quản trị)
+      content:
+        application/json:
+          schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ManagedCampaign' } } }
+    BodyValidationError:
+      description: Dữ liệu gửi lên sai, `details` theo trường `body.<tên>`
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: VALIDATION_ERROR, message: Dữ liệu không hợp lệ, details: [{ field: body.totalQuantity, message: Tổng số lượng phải lớn hơn 0 }] } }
+    ManageForbidden:
+      description: Thiếu quyền campaign.manage (Staff, khách)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: FORBIDDEN, message: Bạn không có quyền thực hiện thao tác này } }
+    CampaignNotFound:
+      description: Không tìm thấy chiến dịch
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: NOT_FOUND, message: Không tìm thấy chiến dịch } }
+    ValidationError:
+      description: Tham số query sai. `details` liệt kê lỗi theo từng trường (field dạng `query.<tên>`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error:
+              code: VALIDATION_ERROR
+              message: Dữ liệu không hợp lệ
+              details:
+                - { field: query.page, message: page tối thiểu là 1 }
+    Forbidden:
+      description: Người đăng nhập không phải khách hàng (Boss/Staff) hoặc token không gắn hồ sơ khách.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: FORBIDDEN, message: Chức năng này chỉ dành cho khách hàng }
+    NotFound:
+      description: Không tìm thấy hồ sơ khách, hoặc hồ sơ đã MERGED / ANONYMIZED.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: NOT_FOUND, message: Không tìm thấy hồ sơ khách hàng }
+    AccountLocked:
+      description: Hồ sơ khách đang bị khóa.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: ACCOUNT_LOCKED, message: 'Tài khoản đang bị khóa, vui lòng liên hệ quán' }
+    Unauthenticated:
+      description: Thiếu token, token sai hoặc hết hạn. Frontend gọi /auth/refresh rồi thử lại, thất bại thì về màn đăng nhập.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: UNAUTHENTICATED, message: Bạn chưa đăng nhập }
+    InternalError:
+      description: Lỗi hệ thống
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: INTERNAL_ERROR, message: Đã có lỗi xảy ra, vui lòng thử lại }

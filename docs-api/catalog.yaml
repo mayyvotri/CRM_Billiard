@@ -1,0 +1,361 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Catalog API (danh mục dịch vụ & bàn chơi)
+  version: 0.1.0
+  description: |
+    UC-B01 Danh mục dịch vụ & bàn chơi (màn M18) + trạng thái bàn cho POS (UC-B02, M16, M36).
+
+    **Quy ước chung:** Base URL `http://localhost:5001/api/v1`; header `Authorization: Bearer <accessToken>`;
+    thành công `{ success: true, data, meta? }`, lỗi `{ success: false, error: { code, message, details? } }`
+    (frontend xử lý theo `error.code`); tiền là số nguyên VND; thời gian ISO 8601 UTC; header `X-Request-Id`.
+
+    **Quyền:** xem (`GET`) = `invoice.create` (Boss + Staff); thêm / sửa / ngừng bán / xoá = `settings.manage` (chỉ Boss).
+    Customer → 403.
+
+    **Quy tắc:**
+    - Món / bàn đã có hóa đơn **không xoá được** (`409 INVALID_STATE`, `details[0].reason = HAS_INVOICES`,
+      message "Dịch vụ đã có lịch sử hóa đơn - chỉ có thể chuyển sang Ngừng bán") → dùng ngừng bán / ngừng dùng.
+    - Hóa đơn lưu snapshot tên + giá: đổi giá / ngừng bán không làm đổi hóa đơn đã tạo.
+    - Tiền giờ chơi lấy từ `hourlyRate` của bàn, không phải dịch vụ.
+    - `isPointEligible = false` → món không được tính vào số tiền tích điểm (POS ẩn nhãn "★ Tích điểm").
+servers:
+  - url: http://localhost:5001/api/v1
+tags:
+  - name: Catalog
+
+paths:
+  /catalog/items:
+    get:
+      tags: [Catalog]
+      operationId: listCatalogItems
+      summary: Danh sách dịch vụ (TC-M18-01/02)
+      description: Tìm theo tên / SKU (`q`), lọc nhóm, trạng thái; sắp ACTIVE trước, rồi theo nhóm, tên.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: category, in: query, schema: { type: string, enum: [DRINK, FOOD, OTHER] } }
+        - { name: status, in: query, schema: { type: string, enum: [ACTIVE, INACTIVE] } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { const: true }
+                  data: { type: array, items: { $ref: '#/components/schemas/ServiceItem' } }
+                  meta:
+                    type: object
+                    properties:
+                      page: { type: integer }
+                      limit: { type: integer }
+                      total: { type: integer }
+                      counts: { type: object, description: 'Số món theo nhóm (toàn danh mục), vd { DRINK: 12, FOOD: 4 }' }
+                      stats: { $ref: '#/components/schemas/CatalogStats' }
+              example:
+                success: true
+                data:
+                  - { id: 6740f1c2a9b3e5d4c2a30001, sku: DRK-0001, name: Cà phê Muối Cung Đình, category: DRINK, unit: Ly, unitPrice: 35000, isPointEligible: true, imageUrl: null, status: ACTIVE, hasInvoices: true, createdAt: '2026-11-20T02:00:00.000Z', updatedAt: '2026-11-20T02:00:00.000Z' }
+                meta: { page: 1, limit: 20, total: 1, counts: { DRINK: 1 }, stats: { totalItems: 1, activeItems: 1, totalTables: 24, activeTables: 23, pocketTables: 16, caramTables: 8 } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Catalog]
+      operationId: createCatalogItem
+      summary: Thêm dịch vụ (TC-M18-03..06)
+      description: '`sku` bỏ trống → tự sinh theo nhóm: DRK-0001 (đồ uống), FOD-0001 (đồ ăn), ACC-0001 (phụ kiện & khác). SKU nhập tay được viết hoa. Trùng → 409 DUPLICATE (`body.sku`).'
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceItemInput' }
+            example: { name: Cà phê Muối Cung Đình, category: DRINK, unit: Ly, unitPrice: 35000, isPointEligible: true }
+      responses:
+        '201': { description: Đã tạo, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceItemResponse' } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Duplicate' }
+  /catalog/items/{id}:
+    put:
+      tags: [Catalog]
+      operationId: updateCatalogItem
+      summary: Sửa dịch vụ (đổi giá không ảnh hưởng hóa đơn cũ – TC-M18-12)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceItemInput' } } } }
+      responses:
+        '200': { description: Đã cập nhật, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceItemResponse' } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Duplicate' }
+    delete:
+      tags: [Catalog]
+      operationId: deleteCatalogItem
+      summary: Xoá vĩnh viễn dịch vụ chưa có hóa đơn (TC-M18-09)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Đã xoá, content: { application/json: { example: { success: true, data: { id: 6740f1c2a9b3e5d4c2a30001, deleted: true } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/HasInvoices' }
+  /catalog/items/{id}/status:
+    patch:
+      tags: [Catalog]
+      operationId: setCatalogItemStatus
+      summary: Ngừng bán / kích hoạt lại (TC-M18-10/11)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [ACTIVE, INACTIVE] } } } } } }
+      responses:
+        '200': { description: Đã cập nhật, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceItemResponse' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /catalog/images:
+    post:
+      tags: [Catalog]
+      operationId: uploadCatalogImage
+      summary: Tải ảnh món lên Cloudinary (TC-M18-07)
+      description: 'Body `{ dataUrl }` base64 JPG / PNG / WEBP ≤ 2MB (kiểm tra cả chữ ký file). Trả `{ url, publicId }`, dùng `url` làm `imageUrl` khi lưu món.'
+      security: [{ BearerAuth: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [dataUrl], properties: { dataUrl: { type: string } } } } } }
+      responses:
+        '201': { description: Đã tải lên, content: { application/json: { example: { success: true, data: { url: 'https://res.cloudinary.com/demo/image/upload/x.png', publicId: diem-hen-crm/rewards/x } } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /catalog/tables:
+    get:
+      tags: [Catalog]
+      operationId: listTables
+      summary: Danh sách bàn + trạng thái sống (TC-M15-01, TC-M16-31, TC-M36-10)
+      description: |
+        `liveStatus`: AVAILABLE (trống) / PLAYING (đang chơi – có `session`) / RESERVED (giữ chỗ – có `reservation`) /
+        MAINTENANCE (bảo trì) / INACTIVE (ngừng dùng). `meta.summary` đếm theo khu, **không** tính bàn INACTIVE.
+        SĐT người giữ chỗ luôn bị che.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: area, in: query, schema: { type: string, enum: [POCKET, CARAM] } }
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { const: true }
+                  data: { type: array, items: { $ref: '#/components/schemas/Table' } }
+                  meta: { type: object, properties: { summary: { $ref: '#/components/schemas/TableSummary' } } }
+              example:
+                success: true
+                data:
+                  - id: 6740f1c2a9b3e5d4c2a40001
+                    tableCode: P01
+                    area: POCKET
+                    name: Aileex 9020 Pro
+                    description: Lỗ thi đấu
+                    hourlyRate: 90000
+                    status: ACTIVE
+                    liveStatus: PLAYING
+                    maintenanceNote: null
+                    maintenanceUntil: null
+                    session: { invoiceId: 6740f1c2a9b3e5d4c2a50001, invoiceCode: HD-20261123-0012, customerName: Nguyễn Minh An, startAt: '2026-11-23T10:15:00.000Z', elapsedMinutes: 105, guests: 2 }
+                    reservation: null
+                meta: { summary: { total: 24, available: 11, playing: 10, reserved: 1, maintenance: 2, areas: { POCKET: { total: 16, available: 6, playing: 8, reserved: 0, maintenance: 2 }, CARAM: { total: 8, available: 5, playing: 2, reserved: 1, maintenance: 0 } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Catalog]
+      operationId: createTable
+      summary: Thêm bàn (TC-M18-13)
+      description: '`tableCode` dạng P01 / C02 (nhận cả "P.01", được chuẩn hoá thành "P01"). Trùng → 409 DUPLICATE (`body.tableCode`).'
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TableInput' }
+            example: { tableCode: P01, area: POCKET, name: Aileex 9020 Pro, description: Lỗ thi đấu, hourlyRate: 90000 }
+      responses:
+        '201': { description: Đã tạo, content: { application/json: { schema: { $ref: '#/components/schemas/TableResponse' } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Duplicate' }
+  /catalog/tables/{id}:
+    put:
+      tags: [Catalog]
+      operationId: updateTable
+      summary: Sửa bàn (đơn giá, tên…). Bàn đang có khách không đổi mã / khu được (409)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TableInput' } } } }
+      responses:
+        '200': { description: Đã cập nhật, content: { application/json: { schema: { $ref: '#/components/schemas/TableResponse' } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidState' }
+    delete:
+      tags: [Catalog]
+      operationId: deleteTable
+      summary: Xoá bàn chưa từng có hóa đơn / phiên chơi
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Đã xoá }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/HasInvoices' }
+  /catalog/tables/{id}/status:
+    patch:
+      tags: [Catalog]
+      operationId: setTableStatus
+      summary: Bảo trì / ngừng dùng / kinh doanh lại (TC-M18-14)
+      description: Bàn đang có khách → 409. Chuyển sang MAINTENANCE / INACTIVE xoá giữ chỗ hiện có.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [ACTIVE, MAINTENANCE, INACTIVE] }
+                maintenanceNote: { type: string, maxLength: 200 }
+                maintenanceUntil: { type: [string, 'null'], format: date-time }
+            example: { status: MAINTENANCE, maintenanceNote: Thay nỉ Simonis, maintenanceUntil: '2026-11-23T11:00:00.000Z' }
+      responses:
+        '200': { description: Đã cập nhật, content: { application/json: { schema: { $ref: '#/components/schemas/TableResponse' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidState' }
+
+components:
+  securitySchemes:
+    BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{24}$' } }
+  schemas:
+    ServiceItemInput:
+      type: object
+      required: [name, category, unit, unitPrice]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        sku: { type: string, maxLength: 30, description: Bỏ trống → tự sinh }
+        category: { type: string, enum: [DRINK, FOOD, OTHER], description: 'DRINK Đồ uống F&B · FOOD Đồ ăn nhẹ · OTHER Phụ kiện & khác' }
+        unit: { type: string, maxLength: 20, description: Ly, Lon, Chiếc, Tô… }
+        unitPrice: { type: integer, minimum: 1, description: VND }
+        isPointEligible: { type: boolean, default: true }
+        imageUrl: { type: [string, 'null'], format: uri }
+    ServiceItem:
+      allOf:
+        - { $ref: '#/components/schemas/ServiceItemInput' }
+        - type: object
+          properties:
+            id: { type: string }
+            status: { type: string, enum: [ACTIVE, INACTIVE] }
+            hasInvoices: { type: boolean, description: true → chỉ ngừng bán, không xoá }
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+    ServiceItemResponse:
+      type: object
+      properties: { success: { const: true }, data: { $ref: '#/components/schemas/ServiceItem' } }
+    CatalogStats:
+      type: object
+      properties:
+        totalItems: { type: integer }
+        activeItems: { type: integer }
+        totalTables: { type: integer }
+        activeTables: { type: integer }
+        pocketTables: { type: integer, description: Không tính bàn INACTIVE }
+        caramTables: { type: integer }
+    TableInput:
+      type: object
+      required: [tableCode, area, hourlyRate]
+      properties:
+        tableCode: { type: string, example: P01 }
+        area: { type: string, enum: [POCKET, CARAM] }
+        name: { type: string, maxLength: 60 }
+        description: { type: string, maxLength: 200 }
+        hourlyRate: { type: integer, minimum: 1, description: VND / giờ }
+    Table:
+      type: object
+      properties:
+        id: { type: string }
+        tableCode: { type: string }
+        area: { type: string, enum: [POCKET, CARAM] }
+        name: { type: string }
+        description: { type: string }
+        hourlyRate: { type: integer }
+        status: { type: string, enum: [ACTIVE, MAINTENANCE, INACTIVE] }
+        liveStatus: { type: string, enum: [AVAILABLE, PLAYING, RESERVED, MAINTENANCE, INACTIVE] }
+        maintenanceNote: { type: [string, 'null'] }
+        maintenanceUntil: { type: [string, 'null'], format: date-time }
+        session:
+          type: [object, 'null']
+          properties:
+            invoiceId: { type: [string, 'null'] }
+            invoiceCode: { type: [string, 'null'] }
+            customerName: { type: [string, 'null'] }
+            startAt: { type: string, format: date-time }
+            elapsedMinutes: { type: integer }
+            guests: { type: integer }
+        reservation:
+          type: [object, 'null']
+          properties:
+            customerId: { type: [string, 'null'] }
+            customerName: { type: string }
+            phone: { type: [string, 'null'], description: Luôn bị che }
+            reserveAt: { type: string, format: date-time }
+            depositAmount: { type: integer }
+            note: { type: [string, 'null'] }
+    TableResponse:
+      type: object
+      properties: { success: { const: true }, data: { $ref: '#/components/schemas/Table' } }
+    TableSummary:
+      type: object
+      properties:
+        total: { type: integer }
+        available: { type: integer }
+        playing: { type: integer }
+        reserved: { type: integer }
+        maintenance: { type: integer }
+        areas: { type: object, description: 'Theo khu: { POCKET: { total, available, playing, reserved, maintenance }, CARAM: {...} }' }
+    ErrorResponse:
+      type: object
+      properties:
+        success: { const: false }
+        error: { type: object, properties: { code: { type: string }, message: { type: string }, details: { type: array, items: { type: object } } } }
+  responses:
+    ValidationError:
+      description: Dữ liệu sai; `details` theo từng trường (`body.<tên>` / `query.<tên>`)
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' }, example: { success: false, error: { code: VALIDATION_ERROR, message: Dữ liệu không hợp lệ, details: [{ field: body.unitPrice, message: Đơn giá phải là số nguyên (VND) }] } } } }
+    Unauthenticated:
+      description: Chưa đăng nhập / token hết hạn
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+    Forbidden:
+      description: Thiếu quyền (Staff sửa danh mục, Customer xem danh mục)
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+    NotFound:
+      description: Không tìm thấy dịch vụ / bàn
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+    Duplicate:
+      description: SKU hoặc mã bàn đã tồn tại
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' }, example: { success: false, error: { code: DUPLICATE, message: Mã SKU đã tồn tại, details: [{ field: body.sku, message: SKU DRK-0001 đã được dùng }] } } } }
+    HasInvoices:
+      description: Đã có lịch sử hóa đơn → chỉ ngừng bán / ngừng dùng
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' }, example: { success: false, error: { code: INVALID_STATE, message: Dịch vụ đã có lịch sử hóa đơn - chỉ có thể chuyển sang Ngừng bán, details: [{ reason: HAS_INVOICES }] } } } }
+    InvalidState:
+      description: Bàn đang có khách
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }

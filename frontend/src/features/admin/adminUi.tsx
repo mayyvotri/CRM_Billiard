@@ -1,0 +1,222 @@
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import { ApiError } from '../../api/client'
+import { markNotificationRead } from '../../api/notifications'
+import type { AppNotification } from '../../api/notifications'
+import { approveAdjustment, rejectAdjustment } from '../../api/points'
+import { Icon } from '../../components/Icon'
+import { fmtPoints } from '../customer/format'
+import type { AdminPage } from './AdminLayout'
+import { genericError } from './adminUiUtils'
+
+// Thành phần giao diện dùng chung cho hộp thoại quản trị (M20 chi tiết khách, M22–M24).
+
+// Khung hộp thoại dùng chung: Esc để đóng, nút X "Đóng hộp thoại"
+export function Modal({
+  title,
+  subtitle,
+  icon,
+  iconCls,
+  onClose,
+  children,
+  footer,
+  wide = false,
+  onSubmit,
+}: {
+  title: string
+  subtitle?: string
+  icon: string
+  iconCls: string
+  onClose: () => void
+  children: ReactNode
+  footer: ReactNode
+  wide?: boolean
+  onSubmit: (e: FormEvent) => void
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div aria-hidden="true" className="animate-backdrop-in absolute inset-0 bg-[#0f172a]/45 backdrop-blur-sm" onClick={onClose} />
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        noValidate
+        onSubmit={onSubmit}
+        className={`animate-dialog-in relative z-10 flex max-h-[calc(100vh-2rem)] w-full flex-col space-y-5 overflow-y-auto rounded-2xl bg-surface-container-lowest p-6 shadow-2xl ${wide ? 'max-w-2xl' : 'max-w-lg'}`}
+      >
+        <div className="flex items-center justify-between border-b border-surface-container pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className={`flex h-10 w-10 items-center justify-center rounded-xl shadow-sm ${iconCls}`}>
+              <Icon name={icon} size={22} />
+            </div>
+            <div>
+              <h2 className="text-headline-sm leading-tight font-bold text-on-surface">{title}</h2>
+              {subtitle && <p className="text-caption text-on-surface-variant">{subtitle}</p>}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng hộp thoại"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-outline hover:bg-surface-container hover:text-on-surface"
+          >
+            <Icon name="close" size={20} />
+          </button>
+        </div>
+        {children}
+        <div className="flex items-center justify-end gap-3 border-t border-surface-container pt-3">{footer}</div>
+      </form>
+    </div>
+  )
+}
+
+export function FieldError({ id, msg }: { id: string; msg?: string }) {
+  if (!msg) return null
+  return (
+    <p id={id} role="alert" className="animate-shake mt-1 text-caption text-error">
+      {msg}
+    </p>
+  )
+}
+
+export function Banner({ msg }: { msg: string | null }) {
+  if (!msg) return null
+  return (
+    <div role="alert" className="animate-slide-down rounded-lg bg-error-container px-space-md py-space-sm text-body-sm text-on-error-container">
+      {msg}
+    </div>
+  )
+}
+
+export const CancelBtn = ({ onClose, label = 'Hủy bỏ' }: { onClose: () => void; label?: string }) => (
+  <button type="button" onClick={onClose} className="cursor-pointer rounded-lg bg-surface-container px-4 py-2 text-body-sm font-medium text-on-surface hover:bg-surface-container-high">
+    {label}
+  </button>
+)
+
+/**
+ * Nút xử lý yêu cầu điều chỉnh điểm ngay trên thông báo (TC-M14-08/09). Dùng chung cho chuông và trang trung tâm.
+ * < 500 điểm: Duyệt ngay / Từ chối (bắt nhập lý do ≥ 5 ký tự). ≥ 500 điểm: cần OTP → mở màn Duyệt điểm (M23).
+ */
+export function ApprovalActions({
+  n,
+  onNavigate,
+  onDone,
+  onAuthError,
+  compact = false,
+}: {
+  n: AppNotification
+  onNavigate: (p: AdminPage) => void
+  onDone: (text: string, error?: boolean) => void
+  onAuthError: (err: unknown) => void
+  compact?: boolean
+}) {
+  const a = n.approval
+  const [busy, setBusy] = useState(false)
+  const [rejecting, setRejecting] = useState(false)
+  const [reason, setReason] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const keyRef = useRef<string | null>(null)
+  if (!a) return null
+
+  const sign = a.points > 0 ? '+' : '−'
+  const pts = `${sign}${fmtPoints(Math.abs(a.points))} điểm`
+  if (a.status !== 'PENDING_APPROVAL') {
+    return (
+      <p className={`mt-1 inline-flex items-center gap-1 rounded px-2 py-0.5 text-caption font-medium ${a.status === 'APPROVED' ? 'bg-primary-fixed/50 text-primary' : 'bg-error-container text-on-error-container'}`}>
+        <Icon name={a.status === 'APPROVED' ? 'check_circle' : 'cancel'} size={14} />
+        Đã xử lý · {a.status === 'APPROVED' ? 'Đã duyệt' : 'Đã từ chối'}
+      </p>
+    )
+  }
+  if (a.selfRequested) return <p className="mt-1 text-caption text-on-surface-variant">Bạn gửi yêu cầu này – cần một Boss khác duyệt.</p>
+
+  const markRead = async () => {
+    if (!n.isRead) await markNotificationRead(n.id).catch(() => undefined)
+  }
+  async function approve() {
+    if (busy) return
+    setBusy(true)
+    setErr(null)
+    keyRef.current ??= crypto.randomUUID()
+    try {
+      const r = await approveAdjustment(a!.requestId, undefined, keyRef.current)
+      await markRead()
+      onDone(`Đã duyệt ${pts} (${r.transactionCode}). Số dư khách: ${fmtPoints(r.pointBalance)} điểm.`)
+    } catch (e) {
+      keyRef.current = null
+      if (e instanceof ApiError && e.code === 'UNAUTHENTICATED') return onAuthError(e)
+      setErr(genericError(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function reject() {
+    if (busy) return
+    if (reason.trim().length < 5) return setErr('Lý do từ chối tối thiểu 5 ký tự')
+    setBusy(true)
+    setErr(null)
+    try {
+      await rejectAdjustment(a!.requestId, reason.trim())
+      await markRead()
+      onDone('Đã từ chối yêu cầu điều chỉnh điểm. Người gửi sẽ nhận được lý do.')
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'UNAUTHENTICATED') return onAuthError(e)
+      setErr(genericError(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const btn = `cursor-pointer rounded-lg px-3 py-1 text-caption font-semibold disabled:cursor-not-allowed disabled:opacity-60`
+  return (
+    <div className={`mt-space-xs space-y-1 ${compact ? '' : 'max-w-md'}`}>
+      {rejecting ? (
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center">
+          <input
+            autoFocus
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={500}
+            aria-label="Lý do từ chối"
+            placeholder="Lý do từ chối (tối thiểu 5 ký tự)"
+            className="min-w-0 flex-1 rounded-lg bg-surface-container-lowest px-2.5 py-1 text-caption ring-1 ring-surface-container-highest focus:ring-primary focus:outline-none"
+          />
+          <span className="flex gap-1">
+            <button type="button" disabled={busy} onClick={reject} className={`${btn} bg-error text-on-error`}>
+              Xác nhận từ chối
+            </button>
+            <button type="button" onClick={() => (setRejecting(false), setErr(null))} className={`${btn} bg-surface-container text-on-surface`}>
+              Hủy
+            </button>
+          </span>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-1">
+          {a.requiresOtp ? (
+            <button type="button" onClick={() => onNavigate('pointApprovals')} className={`${btn} bg-secondary-container text-on-secondary-container`}>
+              Mở để ký OTP {pts}
+            </button>
+          ) : (
+            <button type="button" disabled={busy} onClick={approve} className={`${btn} bg-primary-container text-on-primary`}>
+              {busy ? 'Đang duyệt...' : `Duyệt ngay ${pts}`}
+            </button>
+          )}
+          <button type="button" onClick={() => setRejecting(true)} className={`${btn} bg-surface-container text-error`}>
+            Từ chối
+          </button>
+        </div>
+      )}
+      {err && (
+        <p role="alert" className="animate-shake text-caption text-error">
+          {err}
+        </p>
+      )}
+    </div>
+  )
+}

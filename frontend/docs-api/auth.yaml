@@ -1,0 +1,889 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Auth API
+  version: 0.1.0
+  description: |
+    Đăng ký bằng email (có xác thực mã 6 số gửi qua email), đăng nhập, làm mới token, quên/đặt lại mật khẩu (mã 6 số qua email), đăng nhập bằng Google.
+    Quy ước chung (định dạng response/lỗi, X-Request-Id): xem `docs-api/customers.yaml`.
+
+    ## Luồng đăng ký
+    1. `POST /auth/register` → server gửi mã 6 số tới email (hiệu lực 10 phút).
+    2. Màn hình nhập mã → `POST /auth/verify-email`. Mã đúng thì **đăng nhập luôn** (trả token như login).
+    3. Không nhận được mã → `POST /auth/resend-code` (mỗi 60 giây được gửi 1 lần).
+
+    ## Dùng token
+    - `accessToken` (JWT, sống **2 giờ**): gửi trong header `Authorization: Bearer <accessToken>`.
+    - `refreshToken` (sống 30 ngày): khi API trả `401 UNAUTHENTICATED`, gọi `POST /auth/refresh`
+      để lấy cặp token mới, rồi gọi lại request cũ.
+    - **Mỗi refresh token chỉ dùng được 1 lần.** Luôn lưu đè bằng `refreshToken` mới nhận được.
+      Dùng lại token cũ sẽ bị coi là bị đánh cắp → mọi phiên đăng nhập của user bị thu hồi
+      → bắt buộc đăng nhập lại.
+    - Nếu nhiều tab/request cùng phát hiện token hết hạn, chỉ gọi refresh **một lần** rồi dùng chung kết quả.
+servers:
+  - url: http://localhost:5001/api/v1
+    description: Local
+
+tags:
+  - name: Auth
+    description: Đăng ký, đăng nhập (nhóm A trong tài liệu đặc tả)
+
+paths:
+  /me/password:
+    post:
+      tags: [Auth]
+      operationId: changePassword
+      summary: Đổi mật khẩu khi đang đăng nhập (mọi vai trò)
+      description: Đổi xong thu hồi MỌI phiên cũ (refresh token cũ hết hiệu lực) và trả token mới (AuthTokens) cho thiết bị hiện tại. Ghi audit USER_PASSWORD_CHANGE.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string }
+                newPassword: { type: string, description: 8–72 ký tự, ký tự đầu in hoa, có chữ số và ký tự đặc biệt }
+      responses:
+        '200': { description: AuthTokens mới }
+        '400': { description: 'VALIDATION_ERROR – body.currentPassword (sai mật khẩu hiện tại), body.newPassword (yếu / trùng mật khẩu cũ)' }
+        '401': { description: Chưa đăng nhập }
+        '409': { description: 'INVALID_STATE NO_PASSWORD – tài khoản chỉ đăng nhập Google' }
+  /auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: Đăng ký tài khoản khách hàng bằng email (UC-01, bước 1)
+      description: |
+        Tạo tài khoản ở trạng thái chờ xác thực và gửi mã 6 số tới email. **Chưa trả token.**
+
+        - Email được chuẩn hoá chữ thường (`A@Gmail.com` → `a@gmail.com`).
+        - Email đã đăng ký nhưng chưa xác thực: được đăng ký lại (cập nhật thông tin, gửi mã mới).
+        - Không cần đăng nhập.
+
+        **Đồng ý điều khoản (UC-65):** `acceptTerms` phải là `true` (một ô tick gồm Điều khoản sử dụng,
+        Chính sách quyền riêng tư, Thể lệ tích điểm; **không tick sẵn**). `marketingOptIn` là ô riêng,
+        không bắt buộc. Backend lưu bằng chứng vào `consents` theo phiên bản hiện hành (`1.0`).
+        Đăng ký lại khi chưa xác thực: giữ thời điểm đồng ý cũ; bỏ tick marketing → đồng ý marketing bị rút lại.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+            example: { fullName: Nguyễn Văn A, email: nguyenvana@gmail.com, phone: '0912345678', password: Matkhau1!, acceptTerms: true, marketingOptIn: false }
+      responses:
+        '201':
+          description: Đã tạo tài khoản chờ xác thực và gửi mã qua email
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, const: true }
+                  data: { $ref: '#/components/schemas/CodeSent' }
+              example:
+                success: true
+                data: { email: nguyenvana@gmail.com, codeExpiresAt: '2026-11-19T08:40:00.000Z', codeExpiresIn: 600 }
+        '400':
+          description: |
+            VALIDATION_ERROR. Với mật khẩu, **mỗi quy tắc bị vi phạm là một phần tử** trong `details`
+            (cùng `field: body.password`) → hiển thị dạng checklist.
+            Chưa tick đồng ý điều khoản → `field: body.acceptTerms`.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              examples:
+                invalidFields:
+                  value:
+                    success: false
+                    error:
+                      code: VALIDATION_ERROR
+                      message: Dữ liệu không hợp lệ
+                      details:
+                        - { field: body.email, message: Email không hợp lệ }
+                        - { field: body.password, message: Ký tự đầu tiên phải là chữ in hoa }
+                        - { field: body.password, message: Mật khẩu phải có ít nhất 1 ký tự đặc biệt }
+                termsNotAccepted:
+                  value:
+                    success: false
+                    error:
+                      code: VALIDATION_ERROR
+                      message: Dữ liệu không hợp lệ
+                      details:
+                        - { field: body.acceptTerms, message: 'Bạn cần đồng ý Điều khoản sử dụng, Chính sách quyền riêng tư và Thể lệ tích điểm' }
+        '409':
+          description: |
+            DUPLICATE. Phân biệt bằng `details[0].reason`:
+            - `EMAIL_TAKEN`: email đã có tài khoản → gợi ý đăng nhập.
+            - `PHONE_TAKEN`: SĐT đã thuộc tài khoản khác.
+            - `PHONE_HAS_COUNTER_PROFILE`: SĐT đã có hồ sơ do quán tạo (khách từng đến quán) →
+              hướng dẫn khách nhờ nhân viên kích hoạt tài khoản tại quầy để giữ điểm.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              examples:
+                emailTaken:
+                  value:
+                    success: false
+                    error:
+                      code: DUPLICATE
+                      message: Email đã được đăng ký
+                      details: [{ field: body.email, reason: EMAIL_TAKEN, message: 'Email đã được đăng ký, vui lòng đăng nhập' }]
+                counterProfile:
+                  value:
+                    success: false
+                    error:
+                      code: DUPLICATE
+                      message: Số điện thoại đã có hồ sơ tại quán
+                      details: [{ field: body.phone, reason: PHONE_HAS_COUNTER_PROFILE, message: 'Số điện thoại đã có hồ sơ tại quán, vui lòng nhờ nhân viên kích hoạt tài khoản' }]
+        '429': { $ref: '#/components/responses/ResendCooldown' }
+        '500':
+          description: INTERNAL_ERROR – không gửi được email (thử lại sau)
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: INTERNAL_ERROR, message: 'Không gửi được email xác thực, vui lòng thử lại sau' } }
+
+  /auth/verify-email:
+    post:
+      tags: [Auth]
+      operationId: verifyEmail
+      summary: Xác thực mã 6 số và kích hoạt tài khoản (UC-01, bước 2)
+      description: |
+        Mã đúng → tài khoản được kích hoạt, tạo hồ sơ khách hàng (mã khách `KHxxxxxx`, 0 điểm)
+        và **trả token như đăng nhập**. Mỗi mã cho phép sai tối đa 5 lần.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email: { type: string, format: email }
+                code: { type: string, pattern: '^\d{6}$', description: 6 chữ số }
+            example: { email: nguyenvana@gmail.com, code: '482913' }
+      responses:
+        '200':
+          description: Xác thực thành công, đã đăng nhập
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthTokensResponse' }
+              examples: { success: { $ref: '#/components/examples/AuthTokens' } }
+        '400':
+          description: |
+            VALIDATION_ERROR với `field: body.code`:
+            - Mã sai: `details[0].remainingAttempts` = số lần còn được thử.
+            - Mã hết hạn / không tồn tại: không có `remainingAttempts` → hiện nút "Gửi lại mã".
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              examples:
+                wrongCode:
+                  value:
+                    success: false
+                    error:
+                      code: VALIDATION_ERROR
+                      message: Mã xác thực không đúng, còn 4 lần thử
+                      details: [{ field: body.code, message: 'Mã xác thực không đúng, còn 4 lần thử', remainingAttempts: 4 }]
+                expired:
+                  value:
+                    success: false
+                    error:
+                      code: VALIDATION_ERROR
+                      message: Mã xác thực đã hết hạn hoặc không tồn tại, vui lòng yêu cầu mã mới
+                      details: [{ field: body.code, message: 'Mã xác thực đã hết hạn hoặc không tồn tại, vui lòng yêu cầu mã mới' }]
+        '409':
+          description: INVALID_STATE – email đã xác thực trước đó → chuyển sang màn đăng nhập. Hoặc DUPLICATE (`PHONE_TAKEN`) nếu SĐT vừa bị hồ sơ khác dùng.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: INVALID_STATE, message: 'Email đã được xác thực, vui lòng đăng nhập' } }
+        '429':
+          description: RATE_LIMITED – đã sai 5 lần, mã bị vô hiệu → yêu cầu gửi mã mới.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: RATE_LIMITED, message: 'Bạn đã nhập sai quá 5 lần, vui lòng yêu cầu mã mới' } }
+
+  /auth/resend-code:
+    post:
+      tags: [Auth]
+      operationId: resendVerificationCode
+      summary: Gửi lại mã xác thực email
+      description: |
+        Luôn trả 200 với cùng thông báo (không tiết lộ email có tồn tại hay không).
+        Mã cũ hết hiệu lực khi mã mới được gửi. Giới hạn 1 lần / 60 giây.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+            example: { email: nguyenvana@gmail.com }
+      responses:
+        '200':
+          description: Đã xử lý
+          content:
+            application/json:
+              example: { success: true, data: { message: 'Nếu email đang chờ xác thực, mã mới đã được gửi' } }
+        '400': { $ref: './customers.yaml#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/ResendCooldown' }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Đăng nhập bằng email và mật khẩu (UC-02)
+      description: |
+        Dùng cho mọi vai trò (CUSTOMER, STAFF, BOSS). Điều hướng theo `data.user.role`.
+        Sai mật khẩu 5 lần liên tiếp → tài khoản tạm khoá 15 phút.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+            example: { email: nguyenvana@gmail.com, password: Matkhau1! }
+      responses:
+        '200':
+          description: Đăng nhập thành công
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthTokensResponse' }
+              examples: { success: { $ref: '#/components/examples/AuthTokens' } }
+        '400': { $ref: './customers.yaml#/components/responses/ValidationError' }
+        '401':
+          description: UNAUTHENTICATED – sai email hoặc mật khẩu (cùng một thông báo cho cả 2 trường hợp).
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: UNAUTHENTICATED, message: Email hoặc mật khẩu không đúng } }
+        '409':
+          description: |
+            INVALID_STATE – mật khẩu đúng nhưng chưa cấp token. Phân biệt bằng `details[0].reason`:
+            - `EMAIL_NOT_VERIFIED`: chưa xác thực email → chuyển sang màn nhập mã (có thể gọi resend-code).
+            - `PASSWORD_CHANGE_REQUIRED` (M32): nhân viên đang dùng mật khẩu tạm → chuyển sang form đổi mật khẩu,
+              gọi `POST /auth/change-temp-password` với mật khẩu vừa nhập làm `currentPassword`.
+            - `TWO_FACTOR_REQUIRED` (M32): Boss khi bật chính sách 2FA; mã 6 số đã gửi tới email
+              (`details[0].codeExpiresIn` giây) → hiện ô nhập mã, gọi `POST /auth/login/2fa`.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              examples:
+                emailNotVerified:
+                  value:
+                    success: false
+                    error:
+                      code: INVALID_STATE
+                      message: Email chưa được xác thực
+                      details: [{ reason: EMAIL_NOT_VERIFIED, message: Vui lòng nhập mã xác thực đã gửi tới email }]
+                passwordChangeRequired:
+                  value:
+                    success: false
+                    error:
+                      code: INVALID_STATE
+                      message: Bạn cần đổi mật khẩu tạm trước khi sử dụng hệ thống
+                      details: [{ reason: PASSWORD_CHANGE_REQUIRED, tempPasswordExpiresAt: '2026-11-24T08:30:00.000Z' }]
+                twoFactorRequired:
+                  value:
+                    success: false
+                    error:
+                      code: INVALID_STATE
+                      message: Vui lòng nhập mã xác thực 2 lớp đã gửi tới email
+                      details: [{ reason: TWO_FACTOR_REQUIRED, codeExpiresIn: 600 }]
+        '423':
+          description: |
+            ACCOUNT_LOCKED. Phân biệt bằng `details[0].reason`:
+            - `TOO_MANY_FAILED_LOGINS`: tạm khoá; `details[0].lockedUntil` là thời điểm mở khoá (ISO UTC) → hiển thị đếm ngược.
+            - `ACCOUNT_DISABLED`: bị quản lý khoá → hướng dẫn liên hệ quán.
+            - `TEMP_PASSWORD_EXPIRED` (M32): mật khẩu tạm quá 24h → nhờ quản lý cấp lại.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              examples:
+                tooManyFails:
+                  value:
+                    success: false
+                    error:
+                      code: ACCOUNT_LOCKED
+                      message: Sai mật khẩu 5 lần, tài khoản tạm khoá 15 phút
+                      details: [{ reason: TOO_MANY_FAILED_LOGINS, lockedUntil: '2026-11-19T08:45:00.000Z' }]
+                disabled:
+                  value:
+                    success: false
+                    error: { code: ACCOUNT_LOCKED, message: 'Tài khoản đã bị khoá, vui lòng liên hệ quản lý', details: [{ reason: ACCOUNT_DISABLED }] }
+
+  /auth/change-temp-password:
+    post:
+      tags: [Auth]
+      operationId: changeTempPassword
+      summary: Đổi mật khẩu tạm ở lần đăng nhập đầu của nhân viên (M32, UC-08)
+      description: |
+        Gọi sau khi `POST /auth/login` trả `409 PASSWORD_CHANGE_REQUIRED`. Không cần token.
+        `newPassword` theo quy tắc mật khẩu chung (≥ 8 ký tự, chữ đầu in hoa, có số, có ký tự đặc biệt)
+        và phải khác mật khẩu tạm. Thành công → đăng nhập luôn (trả token như login);
+        riêng Boss khi bật 2FA → `409 TWO_FACTOR_REQUIRED` (mật khẩu đã được đổi).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, currentPassword, newPassword]
+              properties:
+                email: { type: string, format: email }
+                currentPassword: { type: string, description: Mật khẩu tạm Boss cấp }
+                newPassword: { type: string, minLength: 8, maxLength: 72 }
+            example: { email: mai.le@diemhen.vn, currentPassword: 'Tam@12345', newPassword: 'Moi@12345' }
+      responses:
+        '200':
+          description: Đổi thành công, đã đăng nhập
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthTokensResponse' }
+              examples: { success: { $ref: '#/components/examples/AuthTokens' } }
+        '400': { $ref: './customers.yaml#/components/responses/ValidationError' }
+        '401':
+          description: UNAUTHENTICATED – sai email hoặc mật khẩu tạm.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: UNAUTHENTICATED, message: Email hoặc mật khẩu không đúng } }
+        '409':
+          description: INVALID_STATE – tài khoản không dùng mật khẩu tạm / đã đổi rồi; hoặc `TWO_FACTOR_REQUIRED` (Boss).
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: INVALID_STATE, message: 'Tài khoản không dùng mật khẩu tạm, vui lòng đăng nhập bình thường' } }
+        '423':
+          description: ACCOUNT_LOCKED – `TEMP_PASSWORD_EXPIRED` (quá 24h), `ACCOUNT_DISABLED` hoặc `TOO_MANY_FAILED_LOGINS`.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: ACCOUNT_LOCKED, message: 'Mật khẩu tạm đã hết hạn, vui lòng liên hệ quản lý để được cấp lại', details: [{ reason: TEMP_PASSWORD_EXPIRED }] }
+
+  /auth/login/2fa:
+    post:
+      tags: [Auth]
+      operationId: loginTwoFactor
+      summary: Bước 2 đăng nhập Boss khi bật 2FA (M32)
+      description: |
+        Nhập mã 6 số gửi tới email sau khi login trả `409 TWO_FACTOR_REQUIRED`. Mã sống 10 phút,
+        tối đa 5 lần nhập sai (sau đó phải đăng nhập lại để nhận mã mới), mỗi mã chỉ dùng 1 lần.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email: { type: string, format: email }
+                code: { type: string, pattern: '^\d{6}$' }
+            example: { email: boss@diemhen.vn, code: '482913' }
+      responses:
+        '200':
+          description: Đăng nhập thành công
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthTokensResponse' }
+              examples: { success: { $ref: '#/components/examples/AuthTokens' } }
+        '400':
+          description: VALIDATION_ERROR – mã sai (`details[0].remainingAttempts`), hết hạn hoặc đã dùng.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error:
+                  code: VALIDATION_ERROR
+                  message: Mã đăng nhập không đúng, còn 4 lần thử
+                  details: [{ field: body.code, message: Mã đăng nhập không đúng, còn 4 lần thử, remainingAttempts: 4 }]
+        '423':
+          description: ACCOUNT_LOCKED (`ACCOUNT_DISABLED`) – tài khoản bị khóa trong lúc chờ nhập mã.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: ACCOUNT_LOCKED, message: 'Tài khoản đã bị khoá, vui lòng liên hệ quản lý', details: [{ reason: ACCOUNT_DISABLED }] } }
+        '429':
+          description: RATE_LIMITED – nhập sai quá 5 lần → đăng nhập lại để nhận mã mới.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: RATE_LIMITED, message: 'Bạn đã nhập sai quá 5 lần, vui lòng đăng nhập lại' } }
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshToken
+      summary: Làm mới access token bằng refresh token
+      description: |
+        Trả cặp token **mới**; refresh token cũ bị vô hiệu ngay. Gặp 401 ở API này → xoá token, về màn đăng nhập.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+            example: { refreshToken: '6740a1f2c3b4d5e6f7a8b9c1.Qm9v...dGVu' }
+      responses:
+        '200':
+          description: Cặp token mới
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthTokensResponse' }
+              examples: { success: { $ref: '#/components/examples/AuthTokens' } }
+        '400': { $ref: './customers.yaml#/components/responses/ValidationError' }
+        '401':
+          description: |
+            UNAUTHENTICATED – phải đăng nhập lại. `details[0].reason` (nếu có):
+            `TOKEN_REUSED` (token đã dùng rồi, mọi phiên bị thu hồi), `TOKEN_EXPIRED`, `ACCOUNT_DISABLED`.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: UNAUTHENTICATED, message: Phiên đăng nhập không hợp lệ hoặc đã hết hạn, details: [{ reason: TOKEN_REUSED }] }
+
+  /auth/forgot-password:
+    post:
+      tags: [Auth]
+      operationId: forgotPassword
+      summary: Quên mật khẩu – gửi mã 6 số về Gmail (UC-06, bước 1)
+      description: |
+        **Luôn trả 200 với cùng nội dung**, không tiết lộ email có tài khoản hay không.
+        Chỉ gửi mã khi tài khoản đang `ACTIVE` (chưa xác thực email hoặc bị khoá: không gửi).
+
+        - Mã 6 số, hiệu lực 10 phút (`codeExpiresIn`), tối đa 5 lần nhập sai.
+        - Gửi mã mới thì mã cũ hết hiệu lực.
+        - Mỗi 60 giây chỉ gửi 1 lần (`resendAfter`). Bấm lại sớm hơn vẫn trả 200 nhưng **không gửi thêm**
+          → frontend tự đếm ngược `resendAfter` giây trước khi cho bấm "Gửi lại mã".
+        - Không cần đăng nhập.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+            example: { email: nguyenvana@gmail.com }
+      responses:
+        '200':
+          description: Đã xử lý (có thể đã gửi mã hoặc không)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, const: true }
+                  data: { $ref: '#/components/schemas/PasswordResetCodeSent' }
+              example:
+                success: true
+                data: { message: 'Nếu email đã đăng ký, mã đặt lại mật khẩu đã được gửi', codeExpiresIn: 600, resendAfter: 60 }
+        '400': { $ref: './customers.yaml#/components/responses/ValidationError' }
+        '500':
+          description: INTERNAL_ERROR – không gửi được email (thử lại sau)
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: INTERNAL_ERROR, message: 'Không gửi được email đặt lại mật khẩu, vui lòng thử lại sau' } }
+
+  /auth/verify-reset-code:
+    post:
+      tags: [Auth]
+      operationId: verifyResetCode
+      summary: Kiểm tra mã đặt lại mật khẩu (UC-06, bước 2a)
+      description: |
+        Kiểm tra mã 6 số **trước** khi cho khách nhập mật khẩu mới (frontend: trang nhập mã giống màn
+        Xác minh Email, đủ 6 số là tự gửi; mã đúng mới mở trang "Mật khẩu mới").
+
+        - Mã đúng → 200, **mã vẫn còn hiệu lực** (không đánh dấu đã dùng). Frontend giữ mã và gửi lại
+          cùng `newPassword` ở `POST /auth/reset-password`, lúc đó mã mới bị dùng hết.
+        - Mã sai tính chung giới hạn 5 lần với `reset-password`; nhập đúng thì không tính là lần sai.
+        - Lỗi giống `reset-password`: 400 mã sai (`remainingAttempts`) / hết hạn (không có `remainingAttempts`),
+          429 sai quá 5 lần.
+        - Không cần đăng nhập.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email: { type: string, format: email }
+                code: { type: string, pattern: '^\d{6}$' }
+            example: { email: nguyenvana@gmail.com, code: '482913' }
+      responses:
+        '200':
+          description: Mã hợp lệ
+          content:
+            application/json:
+              example: { success: true, data: { message: 'Mã xác minh hợp lệ, vui lòng đặt mật khẩu mới' } }
+        '400':
+          description: VALIDATION_ERROR – mã sai (có `remainingAttempts`) / hết hạn / email không có mã / sai định dạng
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              examples:
+                wrongCode:
+                  value:
+                    success: false
+                    error:
+                      code: VALIDATION_ERROR
+                      message: Mã đặt lại mật khẩu không đúng, còn 4 lần thử
+                      details: [{ field: body.code, message: 'Mã đặt lại mật khẩu không đúng, còn 4 lần thử', remainingAttempts: 4 }]
+                expired:
+                  value:
+                    success: false
+                    error:
+                      code: VALIDATION_ERROR
+                      message: Mã đặt lại mật khẩu đã hết hạn hoặc không tồn tại, vui lòng yêu cầu mã mới
+                      details: [{ field: body.code, message: 'Mã đặt lại mật khẩu đã hết hạn hoặc không tồn tại, vui lòng yêu cầu mã mới' }]
+        '429':
+          description: RATE_LIMITED – đã sai 5 lần, mã bị vô hiệu → yêu cầu gửi mã mới.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: RATE_LIMITED, message: 'Bạn đã nhập sai quá 5 lần, vui lòng yêu cầu mã mới' } }
+
+  /auth/reset-password:
+    post:
+      tags: [Auth]
+      operationId: resetPassword
+      summary: Đặt lại mật khẩu bằng mã (UC-06, bước 2)
+      description: |
+        Mã đúng → đổi mật khẩu, gỡ tạm khoá do đăng nhập sai, **thu hồi mọi phiên đăng nhập**
+        (refresh token cũ trên mọi thiết bị hết hiệu lực). **Không trả token**: chuyển về màn đăng nhập
+        để đăng nhập bằng mật khẩu mới.
+
+        Lưu ý: access token đã cấp trước đó vẫn dùng được tới khi hết hạn (tối đa 2 giờ).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResetPasswordRequest' }
+            example: { email: nguyenvana@gmail.com, code: '482913', newPassword: Matkhaumoi2@ }
+      responses:
+        '200':
+          description: Đổi mật khẩu thành công
+          content:
+            application/json:
+              example: { success: true, data: { message: 'Đặt lại mật khẩu thành công, vui lòng đăng nhập lại' } }
+        '400':
+          description: |
+            VALIDATION_ERROR:
+            - Mật khẩu mới vi phạm quy tắc: mỗi quy tắc một phần tử, `field: body.newPassword` (hiển thị checklist).
+            - Mã sai: `field: body.code`, `details[0].remainingAttempts` = số lần còn được thử.
+            - Mã hết hạn / không tồn tại / email không có mã: không có `remainingAttempts` → hiện nút "Gửi lại mã".
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              examples:
+                wrongCode:
+                  value:
+                    success: false
+                    error:
+                      code: VALIDATION_ERROR
+                      message: Mã đặt lại mật khẩu không đúng, còn 4 lần thử
+                      details: [{ field: body.code, message: 'Mã đặt lại mật khẩu không đúng, còn 4 lần thử', remainingAttempts: 4 }]
+                expired:
+                  value:
+                    success: false
+                    error:
+                      code: VALIDATION_ERROR
+                      message: Mã đặt lại mật khẩu đã hết hạn hoặc không tồn tại, vui lòng yêu cầu mã mới
+                      details: [{ field: body.code, message: 'Mã đặt lại mật khẩu đã hết hạn hoặc không tồn tại, vui lòng yêu cầu mã mới' }]
+                weakPassword:
+                  value:
+                    success: false
+                    error:
+                      code: VALIDATION_ERROR
+                      message: Dữ liệu không hợp lệ
+                      details:
+                        - { field: body.newPassword, message: Ký tự đầu tiên phải là chữ in hoa }
+                        - { field: body.newPassword, message: Mật khẩu phải có ít nhất 1 ký tự đặc biệt }
+        '429':
+          description: RATE_LIMITED – đã sai 5 lần, mã bị vô hiệu → yêu cầu gửi mã mới (forgot-password).
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: RATE_LIMITED, message: 'Bạn đã nhập sai quá 5 lần, vui lòng yêu cầu mã mới' } }
+
+  /auth/google:
+    post:
+      tags: [Auth]
+      operationId: googleLogin
+      summary: Đăng ký/đăng nhập bằng Google (UC-03)
+      description: |
+        Frontend dùng **Google Identity Services** (nút "Tiếp tục với Google", client_id = `GOOGLE_CLIENT_ID`),
+        nhận `credential` (ID token) rồi gửi lên. Backend tự xác minh token với Google, không tin profile do client gửi.
+
+        Luồng:
+        1. Tài khoản Google đã liên kết → đăng nhập (`meta.isNewUser = false`).
+        2. Email **@gmail.com** đã có tài khoản (đăng ký bằng Gmail + OTP) → **tự liên kết** Google và đăng nhập,
+           giữ nguyên điểm. Nếu tài khoản đó chưa nhập OTP thì được kích hoạt luôn (`isNewUser = true`).
+           Email không phải @gmail.com đã có tài khoản → `409 DUPLICATE EMAIL_TAKEN` (đăng nhập bằng mật khẩu).
+        3. Email chưa có tài khoản → **tạo ngay** tài khoản CUSTOMER + thẻ hội viên (`isNewUser = true`), chỉ cần `credential`.
+           - Không bắt buộc SĐT: `user.phone = null`, khách bổ sung sau ở Hồ sơ cá nhân (nhân viên tìm khách bằng mã/email).
+             Có gửi `phone` thì vẫn kiểm tra định dạng + trùng trong quán (`409 PHONE_TAKEN / PHONE_HAS_COUNTER_PROFILE`).
+           - Đồng ý điều khoản (UC-65): bấm "Tiếp tục với Google" là đồng ý (dòng chú thích dưới nút);
+             backend tự ghi `consents` TERMS + PRIVACY + LOYALTY_RULES (MARKETING chỉ khi `marketingOptIn: true`).
+           - (Bỏ từ 20/12/2026: `409 INVALID_STATE PROFILE_REQUIRED` và màn bổ sung SĐT.)
+
+        Tài khoản tạo bằng Google không có mật khẩu: đăng nhập bằng mật khẩu sẽ nhận 401;
+        muốn có mật khẩu thì dùng "Quên mật khẩu".
+        Đăng nhập Google được cả khi tài khoản đang tạm khoá do sai mật khẩu nhiều lần.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GoogleLoginRequest' }
+            examples:
+              login: { summary: Lần đầu / đã có tài khoản, value: { credential: 'eyJhbGciOiJSUzI1NiIs...' } }
+              withPhone:
+                summary: (Tuỳ chọn) gửi kèm SĐT khi tạo tài khoản mới
+                value: { credential: 'eyJhbGciOiJSUzI1NiIs...', phone: '0912345678' }
+      responses:
+        '200':
+          description: Đăng nhập thành công (token giống /auth/login)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data, meta]
+                properties:
+                  success: { type: boolean, const: true }
+                  data: { $ref: '#/components/schemas/AuthTokens' }
+                  meta:
+                    type: object
+                    required: [isNewUser]
+                    properties:
+                      isNewUser: { type: boolean, description: 'true = vừa tạo/kích hoạt tài khoản (có thể hiện màn chào mừng)' }
+              example:
+                success: true
+                data:
+                  tokenType: Bearer
+                  accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                  expiresIn: 7200
+                  refreshToken: 6740a1f2c3b4d5e6f7a8b9c1.Qm9vdGhlIHJhbmRvbSBzZWNyZXQgdG9rZW4
+                  refreshExpiresAt: '2026-12-20T08:30:00.000Z'
+                  user:
+                    id: 6740a1f2c3b4d5e6f7a8b9c0
+                    email: nguyenvana@gmail.com
+                    fullName: Nguyễn Văn A
+                    phone: null
+                    role: CUSTOMER
+                    customerId: 6740a1f2c3b4d5e6f7a8b9c2
+                    customerCode: KH000001
+                meta: { isNewUser: true }
+        '400':
+          description: VALIDATION_ERROR – thiếu `credential`; `phone` (nếu gửi) sai định dạng; `acceptTerms` (nếu gửi) khác true.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error:
+                  code: VALIDATION_ERROR
+                  message: Dữ liệu không hợp lệ
+                  details: [{ field: body.phone, message: Số điện thoại không hợp lệ }]
+        '401':
+          description: |
+            UNAUTHENTICATED. `details[0].reason`:
+            - `GOOGLE_TOKEN_INVALID`: token giả / hết hạn / sai client → bấm lại nút Google.
+            - `GOOGLE_EMAIL_NOT_VERIFIED`: tài khoản Google chưa xác minh email.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: UNAUTHENTICATED, message: 'Đăng nhập Google không hợp lệ hoặc đã hết hạn, vui lòng thử lại', details: [{ reason: GOOGLE_TOKEN_INVALID }] }
+        '409':
+          description: |
+            - `DUPLICATE` + `EMAIL_TAKEN`: email (không phải @gmail.com) đã có tài khoản → đăng nhập bằng mật khẩu.
+            - `DUPLICATE` + `GOOGLE_ACCOUNT_CONFLICT`: email đã gắn một tài khoản Google khác.
+            - `DUPLICATE` + `PHONE_TAKEN` / `PHONE_HAS_COUNTER_PROFILE`: giống /auth/register.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              examples:
+                emailTaken:
+                  value:
+                    success: false
+                    error:
+                      code: DUPLICATE
+                      message: Email đã có tài khoản, vui lòng đăng nhập bằng mật khẩu
+                      details: [{ reason: EMAIL_TAKEN, message: 'Email đã có tài khoản, vui lòng đăng nhập bằng mật khẩu' }]
+                googleConflict:
+                  value:
+                    success: false
+                    error: { code: DUPLICATE, message: Tài khoản đã liên kết với một tài khoản Google khác, details: [{ reason: GOOGLE_ACCOUNT_CONFLICT }] }
+        '423':
+          description: ACCOUNT_LOCKED (`ACCOUNT_DISABLED`) – tài khoản bị quản lý khoá.
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: ACCOUNT_LOCKED, message: 'Tài khoản đã bị khoá, vui lòng liên hệ quản lý', details: [{ reason: ACCOUNT_DISABLED }] } }
+        '500':
+          description: INTERNAL_ERROR – server chưa cấu hình GOOGLE_CLIENT_ID.
+
+components:
+  schemas:
+    GoogleLoginRequest:
+      type: object
+      required: [credential]
+      properties:
+        credential: { type: string, description: ID token (JWT) Google Identity Services trả về }
+        phone: { type: string, description: 'Không bắt buộc. SĐT Việt Nam, chỉ dùng khi tạo tài khoản mới' }
+        acceptTerms: { type: boolean, const: true, description: 'Không bắt buộc (đồng ý qua chú thích dưới nút Google, backend tự ghi consents). Gửi thì phải là true' }
+        marketingOptIn: { type: boolean, default: false }
+        storeId: { type: string, description: 'Nhiều quán: quán khách muốn làm hội viên khi tạo tài khoản mới (xem RegisterRequest.storeId)' }
+
+    RegisterRequest:
+      type: object
+      required: [fullName, email, phone, password, acceptTerms]
+      properties:
+        storeId:
+          type: string
+          description: |
+            Nhiều quán: id quán khách muốn làm hội viên (lấy từ `GET /stores/public`, xem stores.yaml).
+            Thẻ hội viên được tạo ở quán này sau khi xác thực email. Bỏ trống: hệ thống chỉ có 1 quán đang mở thì dùng quán đó;
+            nhiều quán thì tài khoản chưa có thẻ (`user.customerId = null`, `user.store = null`), khách chọn quán sau bằng
+            `POST /me/stores/{storeId}/join`. Quán không tồn tại / đang khóa → 400 (`body.storeId`).
+        acceptTerms:
+          type: boolean
+          const: true
+          description: 'UC-65: bắt buộc true = đồng ý Điều khoản sử dụng + Chính sách quyền riêng tư + Thể lệ tích điểm'
+        marketingOptIn:
+          type: boolean
+          default: false
+          description: 'UC-65: đồng ý nhận tin khuyến mãi qua SMS/Zalo/email (không bắt buộc)'
+        fullName: { type: string, minLength: 2, maxLength: 100 }
+        email: { type: string, format: email }
+        phone:
+          type: string
+          description: SĐT Việt Nam (0xxxxxxxxx hoặc +84...), dùng để nhân viên tìm khách tại quầy
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          description: |
+            Tối thiểu 8 ký tự; **ký tự đầu tiên là chữ in hoa**; có ít nhất 1 chữ số;
+            có ít nhất 1 ký tự đặc biệt (ký tự không phải chữ/số). Ví dụ hợp lệ: `Matkhau1!`
+          pattern: '^[A-Z](?=.*\d)(?=.*[^A-Za-z0-9]).{7,71}$'
+
+    ResetPasswordRequest:
+      type: object
+      required: [email, code, newPassword]
+      properties:
+        email: { type: string, format: email }
+        code: { type: string, pattern: '^\d{6}$', description: 6 chữ số trong email }
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 72
+          pattern: '^[A-Z](?=.*\d)(?=.*[^A-Za-z0-9]).{7,71}$'
+          description: Cùng quy tắc với RegisterRequest.password
+
+    PasswordResetCodeSent:
+      type: object
+      required: [message, codeExpiresIn, resendAfter]
+      properties:
+        message: { type: string }
+        codeExpiresIn: { type: integer, description: 'Số giây mã còn hiệu lực (600)' }
+        resendAfter: { type: integer, description: 'Số giây phải đợi trước khi gửi lại (60)' }
+
+    CodeSent:
+      type: object
+      required: [email, codeExpiresAt, codeExpiresIn]
+      properties:
+        email: { type: string, description: Email đã chuẩn hoá }
+        codeExpiresAt: { type: string, format: date-time }
+        codeExpiresIn: { type: integer, description: 'Số giây mã còn hiệu lực (600)' }
+
+    AuthUser:
+      type: object
+      required: [id, email, fullName, phone, role, customerId, customerCode, store]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        fullName: { type: string }
+        phone: { type: [string, 'null'] }
+        role: { type: string, enum: [ADMIN, BOSS, STAFF, CUSTOMER], description: 'ADMIN = quản trị hệ thống; BOSS = chủ quán' }
+        avatarUrl: { type: [string, 'null'], description: 'Ảnh đại diện (Cloudinary), đổi ở /me/profile/avatar' }
+        customerId: { type: [string, 'null'], description: 'Chỉ có với CUSTOMER: thẻ hội viên ở quán đang chọn' }
+        customerCode: { type: [string, 'null'], examples: [KH000001] }
+        store:
+          type: [object, 'null']
+          description: 'Quán đang làm việc: BOSS/STAFF = quán của tài khoản; CUSTOMER = quán của thẻ hội viên đang chọn; ADMIN = null'
+          properties:
+            id: { type: string }
+            code: { type: string, examples: [CH001] }
+            name: { type: string }
+            logoUrl: { type: [string, 'null'], description: 'Logo quán (chủ quán đặt ở /me/store/logo)' }
+
+    AuthTokens:
+      type: object
+      required: [tokenType, accessToken, expiresIn, refreshToken, refreshExpiresAt, user]
+      properties:
+        tokenType: { type: string, const: Bearer }
+        accessToken: { type: string, description: JWT, gửi trong header Authorization }
+        expiresIn: { type: integer, description: 'Số giây access token còn sống (7200 = 2 giờ)' }
+        refreshToken: { type: string, description: Chỉ dùng 1 lần, lưu đè sau mỗi lần refresh }
+        refreshExpiresAt: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/AuthUser' }
+
+    AuthTokensResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/AuthTokens' }
+
+  examples:
+    AuthTokens:
+      value:
+        success: true
+        data:
+          tokenType: Bearer
+          accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+          expiresIn: 7200
+          refreshToken: 6740a1f2c3b4d5e6f7a8b9c1.Qm9vdGhlIHJhbmRvbSBzZWNyZXQgdG9rZW4
+          refreshExpiresAt: '2026-12-19T08:30:00.000Z'
+          user:
+            id: 6740a1f2c3b4d5e6f7a8b9c0
+            email: nguyenvana@gmail.com
+            fullName: Nguyễn Văn A
+            phone: '0912345678'
+            role: CUSTOMER
+            customerId: 6740a1f2c3b4d5e6f7a8b9c2
+            customerCode: KH000001
+
+  responses:
+    ResendCooldown:
+      description: RATE_LIMITED – yêu cầu mã quá nhanh; `details[0].retryAfter` = số giây phải đợi → hiển thị đếm ngược trên nút "Gửi lại mã".
+      content:
+        application/json:
+          schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: RATE_LIMITED, message: Vui lòng đợi 42 giây trước khi yêu cầu mã mới, details: [{ retryAfter: 42 }] }

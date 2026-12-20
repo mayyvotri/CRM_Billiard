@@ -1,0 +1,613 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Me API (dữ liệu của chính người đăng nhập)
+  version: 0.4.0
+  description: |
+    API cho khách hàng xem dữ liệu của chính mình.
+
+    **Quy ước chung (áp dụng mọi API):**
+    - Base URL: `http://localhost:5001/api/v1`
+    - Gửi token: header `Authorization: Bearer <accessToken>`
+    - Thành công: `{ "success": true, "data": ..., "meta": ... }`
+    - Lỗi: `{ "success": false, "error": { "code", "message", "details?" } }`.
+      Frontend xử lý theo `error.code`, KHÔNG theo `message`.
+    - Tiền là số nguyên VND, điểm là số nguyên. Thời gian ISO 8601 UTC; hiển thị theo Asia/Ho_Chi_Minh.
+    - Mọi response có header `X-Request-Id` (gửi kèm khi báo lỗi để tra log).
+servers:
+  - url: http://localhost:5001/api/v1
+    description: Local
+
+tags:
+  - name: Me
+    description: Dữ liệu của chính khách hàng đang đăng nhập (§9.4 Màn hình Customer)
+
+paths:
+  /me/dashboard:
+    get:
+      tags: [Me]
+      operationId: getMyDashboard
+      summary: Trang chủ khách hàng (§9.4, UC-07 + UC-29)
+      description: |
+        Trả hồ sơ thẻ hội viên và **5 giao dịch điểm gần nhất** của khách đang đăng nhập.
+
+        - Chỉ dành cho role `CUSTOMER`. Khách được xác định từ `customerId` trong JWT,
+          API không nhận id từ client, nên khách không thể xem dữ liệu của người khác.
+        - `phone` trả đầy đủ (là SĐT của chính khách).
+        - `recentTransactions` sắp xếp mới → cũ; `points` dương là cộng, âm là trừ.
+        - Không dùng số liệu này để tính toán quyết định ở frontend (§9.5), chỉ hiển thị.
+        - Các khối campaign, quà gợi ý, voucher, điểm sắp hết hạn, thăng hạng **chưa có**
+          trong response; sẽ bổ sung khi các module tương ứng được làm.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Thành công
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DashboardResponse' }
+              example:
+                success: true
+                data:
+                  customer:
+                    id: 6740f1c2a9b3e5d4c2a10001
+                    customerCode: KH000001
+                    fullName: Nguyễn Văn Minh
+                    phone: '0987654321'
+                    customerTier: MEMBER
+                    pointBalance: 1250
+                    totalPointsEarned: 1450
+                    totalPointsSpent: 200
+                    totalSpent: 3500000
+                    totalVisits: 12
+                    status: ACTIVE
+                  recentTransactions:
+                    - id: 6740f1c2a9b3e5d4c2a10010
+                      transactionCode: PT0007
+                      type: EARN
+                      points: 50
+                      balanceBefore: 1000
+                      balanceAfter: 1050
+                      description: Tích điểm hóa đơn HD-9088
+                      invoiceId: 6740f1c2a9b3e5d4c2a10099
+                      rewardRedemptionId: null
+                      customerVoucherId: null
+                      createdAt: '2026-11-01T00:06:00.000Z'
+                    - id: 6740f1c2a9b3e5d4c2a10011
+                      transactionCode: PT0006
+                      type: REDEEM
+                      points: -100
+                      balanceBefore: 1000
+                      balanceAfter: 900
+                      description: Đổi quà
+                      invoiceId: null
+                      rewardRedemptionId: null
+                      customerVoucherId: null
+                      createdAt: '2026-11-01T00:05:00.000Z'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          description: Người đăng nhập không phải khách hàng (Boss/Staff) hoặc token không gắn hồ sơ khách.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: FORBIDDEN, message: Chức năng này chỉ dành cho khách hàng }
+        '404':
+          description: Không tìm thấy hồ sơ khách, hoặc hồ sơ đã bị gộp (MERGED) / ẩn danh hoá (ANONYMIZED).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: NOT_FOUND, message: Không tìm thấy hồ sơ khách hàng }
+        '423':
+          description: Hồ sơ khách đang bị khóa. Frontend hiển thị hướng dẫn liên hệ quán.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: ACCOUNT_LOCKED, message: 'Tài khoản đang bị khóa, vui lòng liên hệ quán' }
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /me/points/summary:
+    get:
+      tags: [Me]
+      operationId: getMyPointSummary
+      summary: Tổng quan ví điểm (UC-29 phía khách, màn M10)
+      description: |
+        Trả hồ sơ (số dư) và biến động điểm theo **từng tháng trong năm**, tính theo giờ Việt Nam.
+
+        - Chỉ role `CUSTOMER`; khách lấy từ JWT.
+        - `months` luôn đủ 12 phần tử (tháng 1 → 12). Tháng không có giao dịch thì `earned = spent = 0`.
+        - `earned` = tổng điểm cộng (points > 0), `spent` = tổng điểm trừ (số dương).
+        - `previousYearEarned` / `previousYearSpent`: tổng của năm trước (giờ VN). Frontend tính khối
+          "Tăng trưởng điểm" = (yearEarned − previousYearEarned) / previousYearEarned; năm trước bằng 0 thì hiện "—".
+        - `expiry` (hạn điểm, quyết định F-11): **toàn bộ số dư** hết hạn sau **365 ngày** kể từ giao dịch điểm
+          gần nhất (mọi loại, cả cộng lẫn trừ); chưa có giao dịch thì tính từ ngày tạo hồ sơ.
+          `expiringSoon = true` khi `daysLeft ≤ 30` → hiện "`points` điểm sẽ hết hạn vào `expiresAt`".
+          `expiry = null` khi số dư ≤ 0 → ẩn khối cảnh báo. Đã quá hạn mà job chưa trừ điểm: `daysLeft = 0`.
+          Chỉ để hiển thị: API không trừ điểm.
+        - `pointConfig`: cấu hình tích điểm đang hiệu lực (UC-26/27): status SCHEDULED/ACTIVE và
+          `startAt ≤ now < endAt`; chồng nhau thì lấy cấu hình bắt đầu muộn nhất. Không có thì `null`.
+          Nút "Tỷ lệ quy đổi" hiện `conversionAmount` đ = `pointsPerUnit` điểm (vd "10.000đ = 1 điểm").
+        - `balanceValue` = `customer.pointBalance × pointConfig.pointValue` (VND) cho dòng "≈ X VNĐ"
+          (quyết định F-03: giá trị 1 điểm do Boss cấu hình). `null` khi chưa có cấu hình.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: year
+          in: query
+          required: false
+          description: Năm thống kê (2000–2100). Mặc định là năm hiện tại theo giờ VN.
+          schema: { type: integer, minimum: 2000, maximum: 2100 }
+      responses:
+        '200':
+          description: Thành công
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PointSummaryResponse' }
+              example:
+                success: true
+                data:
+                  customer:
+                    id: 6740f1c2a9b3e5d4c2a10001
+                    customerCode: KH000001
+                    fullName: Nguyễn Văn Minh
+                    phone: '0987654321'
+                    customerTier: MEMBER
+                    pointBalance: 150
+                    totalPointsEarned: 200
+                    totalPointsSpent: 50
+                    totalSpent: 2000000
+                    totalVisits: 4
+                    status: ACTIVE
+                  year: 2026
+                  months:
+                    - { month: 1, earned: 110, spent: 40 }
+                    - { month: 2, earned: 90, spent: 0 }
+                    - { month: 3, earned: 0, spent: 0 }
+                    - { month: 4, earned: 0, spent: 0 }
+                    - { month: 5, earned: 0, spent: 0 }
+                    - { month: 6, earned: 0, spent: 0 }
+                    - { month: 7, earned: 0, spent: 0 }
+                    - { month: 8, earned: 0, spent: 0 }
+                    - { month: 9, earned: 0, spent: 0 }
+                    - { month: 10, earned: 0, spent: 0 }
+                    - { month: 11, earned: 0, spent: 0 }
+                    - { month: 12, earned: 0, spent: 0 }
+                  yearEarned: 200
+                  yearSpent: 40
+                  previousYearEarned: 160
+                  previousYearSpent: 20
+                  expiry:
+                    points: 150
+                    expiresAt: '2026-12-10T03:00:00.000Z'
+                    lastActivityAt: '2025-12-10T03:00:00.000Z'
+                    daysLeft: 18
+                    expiringSoon: true
+                  pointConfig:
+                    id: 6740f1c2a9b3e5d4c2a10050
+                    name: Quy tắc tích điểm 2026
+                    conversionAmount: 10000
+                    pointsPerUnit: 1
+                    minimumEligibleAmount: 0
+                    pointValue: 100
+                    startAt: '2026-01-01T00:00:00.000Z'
+                    endAt: null
+                  balanceValue: 15000
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '423':
+          $ref: '#/components/responses/AccountLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /me/points/transactions:
+    get:
+      tags: [Me]
+      operationId: listMyPointTransactions
+      summary: Lịch sử giao dịch điểm của tôi (UC-16, UC-29, màn M10)
+      description: |
+        Danh sách giao dịch điểm của chính khách, **mới → cũ**, có phân trang.
+
+        - Chỉ role `CUSTOMER`; khách lấy từ JWT, tham số `customerId` (nếu gửi) bị bỏ qua.
+        - `meta.total` = tổng theo **mọi** bộ lọc (để phân trang).
+        - `meta.counts` = số giao dịch theo `month` + `q` nhưng **không** theo `direction`,
+          dùng hiển thị số trên các tab "Tất cả / Điểm cộng / Điểm trừ".
+        - `month` tính theo giờ Việt Nam. `q` tìm không phân biệt hoa thường trong `transactionCode` và `description`.
+        - Nhóm theo ngày ở frontend (theo giờ VN từ `createdAt`).
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - name: direction
+          in: query
+          required: false
+          description: plus = chỉ điểm cộng (points > 0), minus = chỉ điểm trừ (points < 0). Bỏ trống = tất cả.
+          schema: { type: string, enum: [plus, minus] }
+        - name: month
+          in: query
+          required: false
+          description: Tháng theo giờ VN, dạng YYYY-MM.
+          schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$', examples: ['2026-05'] }
+        - name: q
+          in: query
+          required: false
+          description: Từ khoá (≤ 100 ký tự) tìm trong mã giao dịch và mô tả.
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Thành công
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PointTransactionListResponse' }
+              example:
+                success: true
+                data:
+                  - id: 6740f1c2a9b3e5d4c2a10010
+                    transactionCode: PT0007
+                    type: EARN
+                    points: 50
+                    balanceBefore: 1000
+                    balanceAfter: 1050
+                    description: Tích điểm hóa đơn HD-9088
+                    invoiceId: 6740f1c2a9b3e5d4c2a10099
+                    rewardRedemptionId: null
+                    customerVoucherId: null
+                    createdAt: '2026-05-20T07:30:00.000Z'
+                  - id: 6740f1c2a9b3e5d4c2a10011
+                    transactionCode: PT0006
+                    type: REDEEM
+                    points: -100
+                    balanceBefore: 1100
+                    balanceAfter: 1000
+                    description: Đổi quà
+                    invoiceId: null
+                    rewardRedemptionId: null
+                    customerVoucherId: null
+                    createdAt: '2026-05-18T13:15:00.000Z'
+                meta:
+                  page: 1
+                  limit: 20
+                  total: 2
+                  counts: { all: 2, plus: 1, minus: 1 }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '423':
+          $ref: '#/components/responses/AccountLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /me/redemptions:
+    get:
+      tags: [Me]
+      operationId: listMyRedemptions
+      summary: Quà của tôi – lượt đổi quà của chính khách (màn M13)
+      description: |
+        - Chỉ role `CUSTOMER`; khách lấy từ JWT.
+        - `status`: `pending` = chờ nhận và còn hạn (sắp hết hạn trước); `completed` = đã nhận (mới nhận trước);
+          `cancelled` = đã huỷ, hết hạn, hoặc PENDING đã quá hạn nhận (hiển thị `status = EXPIRED`, chưa hoàn điểm).
+          Bỏ trống = tất cả, mới đổi trước.
+        - `meta.counts`: số lượt của từng tab. `meta.monthStats`: số lượt + tổng điểm đã đổi trong tháng (giờ VN),
+          không tính lượt đã huỷ/hết hạn.
+        - Phần tử: xem schema `Redemption` trong docs-api/rewards.yaml.
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [pending, completed, cancelled] } }
+      responses:
+        '200':
+          description: Thành công
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RedemptionListResponse' }
+              example:
+                success: true
+                data:
+                  - id: 6741d0e4a9b3e5d4c2a60001
+                    redemptionCode: RED-2026-00001
+                    status: PENDING
+                    pointsUsed: 450
+                    createdAt: '2026-11-22T07:20:00.000Z'
+                    pickupDeadline: '2026-12-22T16:59:59.999Z'
+                    verifiedAt: null
+                    verifiedByName: null
+                    cancelReason: ''
+                    cancelledAt: null
+                    refundedPoints: 0
+                    reward: { id: 6741a0c2a9b3e5d4c2a20003, name: 01 Giờ chơi Bida Pocket tiêu chuẩn, description: '', imageUrl: null }
+                meta:
+                  page: 1
+                  limit: 20
+                  total: 1
+                  counts: { pending: 1, completed: 4, cancelled: 1 }
+                  monthStats: { count: 2, points: 650 }
+                  pointBalance: 800
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '423':
+          $ref: '#/components/responses/AccountLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  headers:
+    X-Request-Id:
+      description: Mã request để tra log
+      schema: { type: string, format: uuid }
+
+  schemas:
+    DashboardResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [customer, recentTransactions]
+          properties:
+            customer: { $ref: '#/components/schemas/MyCustomer' }
+            recentTransactions:
+              type: array
+              maxItems: 5
+              items: { $ref: '#/components/schemas/PointTransaction' }
+
+    MyCustomer:
+      type: object
+      required: [id, customerCode, fullName, phone, customerTier, pointBalance, totalPointsEarned, totalPointsSpent, totalSpent, totalVisits, status]
+      properties:
+        id: { type: string }
+        customerCode: { type: string, examples: [KH000001], description: Mã hội viên, dùng làm nội dung QR tại quầy }
+        fullName: { type: string }
+        phone: { type: string, description: SĐT đầy đủ đã chuẩn hoá (0xxxxxxxxx) }
+        customerTier: { type: string, examples: [MEMBER], description: MVP luôn là MEMBER }
+        pointBalance: { type: integer, description: Số dư điểm khả dụng }
+        totalPointsEarned: { type: integer }
+        totalPointsSpent: { type: integer }
+        totalSpent: { type: integer, description: Tổng chi tiêu (VND) }
+        totalVisits: { type: integer }
+        status: { type: string, enum: [ACTIVE] }
+
+    PointTransaction:
+      type: object
+      required: [id, transactionCode, type, points, balanceBefore, balanceAfter, description, invoiceId, rewardRedemptionId, customerVoucherId, createdAt]
+      properties:
+        id: { type: string }
+        transactionCode: { type: string }
+        type:
+          type: string
+          enum: [EARN, REDEEM, CLAIM_VOUCHER, REVERSAL, REDEEM_REFUND, ADJUSTMENT, MERGE_IN, MERGE_OUT]
+          description: |
+            EARN = tích điểm hóa đơn; REDEEM = đổi quà; CLAIM_VOUCHER = đổi điểm lấy voucher;
+            REVERSAL = thu hồi do hoàn tiền; REDEEM_REFUND = hoàn điểm do huỷ đổi quà;
+            ADJUSTMENT = điều chỉnh; MERGE_IN/MERGE_OUT = gộp hồ sơ.
+        points: { type: integer, description: Dương = cộng, âm = trừ }
+        balanceBefore: { type: integer }
+        balanceAfter: { type: integer }
+        description: { type: string }
+        invoiceId: { type: [string, 'null'] }
+        rewardRedemptionId: { type: [string, 'null'] }
+        customerVoucherId: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+
+    PointSummaryResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [customer, year, months, yearEarned, yearSpent, previousYearEarned, previousYearSpent, expiry, pointConfig, balanceValue]
+          properties:
+            customer: { $ref: '#/components/schemas/MyCustomer' }
+            year: { type: integer }
+            months:
+              type: array
+              minItems: 12
+              maxItems: 12
+              items:
+                type: object
+                required: [month, earned, spent]
+                properties:
+                  month: { type: integer, minimum: 1, maximum: 12 }
+                  earned: { type: integer, description: Tổng điểm cộng trong tháng }
+                  spent: { type: integer, description: Tổng điểm trừ trong tháng (số dương) }
+            yearEarned: { type: integer }
+            yearSpent: { type: integer }
+            previousYearEarned: { type: integer, description: "Tổng điểm cộng của năm (year - 1), để tính tăng trưởng so với cùng kỳ" }
+            previousYearSpent: { type: integer, description: "Tổng điểm trừ của năm (year - 1), số dương" }
+            expiry:
+              description: Hạn của số dư điểm; null khi số dư ≤ 0
+              oneOf:
+                - type: 'null'
+                - type: object
+                  required: [points, expiresAt, lastActivityAt, daysLeft, expiringSoon]
+                  properties:
+                    points: { type: integer, description: Số điểm sẽ hết hạn (= toàn bộ số dư) }
+                    expiresAt: { type: string, format: date-time, description: lastActivityAt + 365 ngày }
+                    lastActivityAt: { type: string, format: date-time, description: Thời điểm giao dịch điểm gần nhất }
+                    daysLeft: { type: integer, minimum: 0, description: Số ngày còn lại (làm tròn lên), 0 nếu đã quá hạn }
+                    expiringSoon: { type: boolean, description: daysLeft ≤ 30 → hiện cảnh báo }
+            pointConfig:
+              description: Cấu hình tích điểm đang hiệu lực; null khi chưa có
+              oneOf:
+                - type: 'null'
+                - $ref: '#/components/schemas/PointConfig'
+            balanceValue:
+              type: [integer, 'null']
+              description: Giá trị quy đổi của số dư (VND) = pointBalance × pointValue; null khi chưa có cấu hình
+
+    PointConfig:
+      type: object
+      description: Quy tắc tích điểm — điểm = floor(eligibleAmount / conversionAmount) × pointsPerUnit
+      required: [id, name, conversionAmount, pointsPerUnit, minimumEligibleAmount, pointValue, startAt, endAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        conversionAmount: { type: integer, description: Số tiền (VND) cho 1 đơn vị tích điểm }
+        pointsPerUnit: { type: integer, description: Số điểm cho mỗi đơn vị }
+        minimumEligibleAmount: { type: integer, description: Hóa đơn dưới mức này không tích điểm (VND) }
+        pointValue: { type: integer, description: Giá trị quy đổi 1 điểm (VND) }
+        startAt: { type: string, format: date-time }
+        endAt: { type: [string, 'null'], format: date-time }
+
+    PointTransactionListResponse:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/PointTransaction' }
+        meta:
+          type: object
+          required: [page, limit, total, counts]
+          properties:
+            page: { type: integer }
+            limit: { type: integer }
+            total: { type: integer }
+            counts:
+              type: object
+              required: [all, plus, minus]
+              properties:
+                all: { type: integer }
+                plus: { type: integer }
+                minus: { type: integer }
+
+    RedemptionListResponse:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items:
+            type: object
+            description: Schema `Redemption` (docs-api/rewards.yaml)
+        meta:
+          type: object
+          required: [page, limit, total, counts, monthStats, pointBalance]
+          properties:
+            page: { type: integer }
+            limit: { type: integer }
+            total: { type: integer }
+            counts:
+              type: object
+              required: [pending, completed, cancelled]
+              properties:
+                pending: { type: integer }
+                completed: { type: integer }
+                cancelled: { type: integer }
+            monthStats:
+              type: object
+              required: [count, points]
+              properties:
+                count: { type: integer }
+                points: { type: integer }
+            pointBalance: { type: integer }
+
+    ErrorResponse:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Mã lỗi chuẩn (mục 8.5). Frontend xử lý theo trường này.
+            message: { type: string, description: Thông báo tiếng Việt, chỉ để tham khảo }
+
+  responses:
+    ValidationError:
+      description: Tham số query sai. `details` liệt kê lỗi theo từng trường (field dạng `query.<tên>`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error:
+              code: VALIDATION_ERROR
+              message: Dữ liệu không hợp lệ
+              details:
+                - { field: query.month, message: month phải có dạng YYYY-MM }
+    Forbidden:
+      description: Người đăng nhập không phải khách hàng (Boss/Staff) hoặc token không gắn hồ sơ khách.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: FORBIDDEN, message: Chức năng này chỉ dành cho khách hàng }
+    NotFound:
+      description: Không tìm thấy hồ sơ khách, hoặc hồ sơ đã MERGED / ANONYMIZED.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: NOT_FOUND, message: Không tìm thấy hồ sơ khách hàng }
+    AccountLocked:
+      description: Hồ sơ khách đang bị khóa.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: ACCOUNT_LOCKED, message: 'Tài khoản đang bị khóa, vui lòng liên hệ quán' }
+    Unauthenticated:
+      description: Thiếu token, token sai hoặc hết hạn. Frontend gọi /auth/refresh rồi thử lại, thất bại thì về màn đăng nhập.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: UNAUTHENTICATED, message: Bạn chưa đăng nhập }
+    InternalError:
+      description: Lỗi hệ thống
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: INTERNAL_ERROR, message: Đã có lỗi xảy ra, vui lòng thử lại }

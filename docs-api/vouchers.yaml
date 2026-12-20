@@ -1,0 +1,557 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Vouchers API (voucher của khách)
+  version: 0.2.0
+  description: |
+    API voucher. Kho voucher cá nhân (UC-47); quản lý **mẫu voucher** cho Boss (M25, UC-39, quyền `voucher.manage`).
+    Xác nhận sử dụng (UC-48) và huỷ (UC-50) làm sau.
+
+    **Quy ước chung (áp dụng mọi API):**
+    - Base URL: `http://localhost:5001/api/v1`
+    - Gửi token: header `Authorization: Bearer <accessToken>`
+    - Thành công: `{ "success": true, "data": ..., "meta": ... }`
+    - Lỗi: `{ "success": false, "error": { "code", "message", "details?" } }`.
+      Frontend xử lý theo `error.code`, KHÔNG theo `message`.
+    - Tiền là số nguyên VND, điểm là số nguyên. Thời gian ISO 8601 UTC; hiển thị theo Asia/Ho_Chi_Minh.
+    - Mọi response có header `X-Request-Id` (gửi kèm khi báo lỗi để tra log).
+servers:
+  - url: http://localhost:5001/api/v1
+    description: Local
+
+tags:
+  - name: Vouchers
+    description: Voucher đã cấp cho khách (UC-47..UC-50)
+  - name: VoucherTemplates
+    description: Mẫu voucher (M25, UC-39), chỉ Boss
+
+paths:
+  /vouchers/my:
+    get:
+      tags: [Vouchers]
+      operationId: listMyVouchers
+      summary: Kho voucher của tôi (UC-47)
+      description: |
+        Quyền cần có: role `CUSTOMER` (khách lấy từ JWT, không xem được voucher người khác). Boss/Staff nhận 403.
+
+        - `status` trả về là **trạng thái hiệu lực**: voucher `AVAILABLE` đã quá `expiresAt` được trả là `EXPIRED`.
+        - `meta.counts` đếm theo trạng thái hiệu lực, **không** phụ thuộc bộ lọc `status` (dùng cho số trên các tab).
+          Khối "Ví của tôi" trên trang chủ dùng `meta.counts.AVAILABLE` (gọi `?status=AVAILABLE&limit=1`).
+        - Sắp xếp: lọc `AVAILABLE`/`RESERVED` → hạn dùng gần nhất trước; còn lại → ngày nhận mới nhất trước.
+        - `daysLeft` (làm tròn lên) chỉ có với AVAILABLE/RESERVED, còn lại null.
+          `expiringSoon = true` khi AVAILABLE và còn ≤ 3 ngày: frontend làm nổi bật.
+        - Hiển thị hạn dùng theo giờ Việt Nam.
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - name: status
+          in: query
+          required: false
+          description: Lọc theo trạng thái hiệu lực. Bỏ trống = tất cả.
+          schema: { type: string, enum: [AVAILABLE, RESERVED, REDEEMED, EXPIRED, CANCELLED] }
+      responses:
+        '200':
+          description: Thành công (mảng rỗng nếu chưa có voucher)
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MyVoucherListResponse' }
+              example:
+                success: true
+                data:
+                  - id: 6741b1d3a9b3e5d4c2a30001
+                    voucherCode: VC8F3K2Q
+                    status: AVAILABLE
+                    claimMode: POINTS
+                    pointsUsed: 200
+                    campaignId: 6741c2e4a9b3e5d4c2a40001
+                    issuedAt: '2026-11-20T03:00:00.000Z'
+                    expiresAt: '2026-11-24T16:59:59.000Z'
+                    usedAt: null
+                    daysLeft: 2
+                    expiringSoon: true
+                    voucher:
+                      id: 6741b0c2a9b3e5d4c2a30099
+                      name: Giảm 50.000đ giờ chơi Pocket
+                      description: Áp dụng cho hóa đơn từ 200.000đ.
+                      discountType: FIXED
+                      discountValue: 50000
+                      maxDiscountAmount: null
+                      minInvoiceAmount: 200000
+                      applicableCategories: []
+                      applicableAreas: [POCKET]
+                      stackingPolicy: NONE
+                meta:
+                  page: 1
+                  limit: 20
+                  total: 1
+                  counts: { AVAILABLE: 1, RESERVED: 0, REDEEMED: 2, EXPIRED: 1, CANCELLED: 0 }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '423':
+          $ref: '#/components/responses/AccountLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /vouchers/search:
+    get:
+      tags: [Vouchers]
+      operationId: searchCustomerVouchers
+      summary: Gợi ý voucher đã phát theo đoạn mã voucher hoặc tên / SĐT / mã khách (ô tìm nhanh)
+      description: |
+        Quyền cần có: `customer.read` (Boss, Staff). Chỉ đọc.
+
+        `q` khớp với:
+        - **Mã voucher**: đoạn bất kỳ (đầu, giữa, cuối), không phân biệt hoa thường, bỏ `#` ở đầu. Chỉ xét khi `q` trông như mã (≥ 3 ký tự chữ, số, -, _).
+        - **Khách sở hữu**: tên (có dấu / không dấu), mã KH, SĐT đầy đủ hoặc một phần (chấp nhận +84, dấu cách, dấu chấm), giống tìm hội viên. Khách đã gộp (MERGED) không tính.
+
+        Thứ tự: mã trùng khớp hoàn toàn → mã bắt đầu bằng `q` → mã chứa `q` (mới phát trước) → voucher của khách khớp: voucher còn dùng được trước (hạn gần nhất trước), rồi voucher khác (mới phát trước).
+        - Chỉ trong quán đang làm việc. Mỗi phần tử có cùng cấu trúc với `GET /vouchers/by-code/{code}`.
+        - Không có kết quả → `data: []` (200).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: 'Đoạn mã voucher, tên / mã / SĐT khách (2–100 ký tự)'
+          schema: { type: string, minLength: 2, maxLength: 100 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 10, default: 5 }
+      responses:
+        '200':
+          description: Danh sách gợi ý (có thể rỗng)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/CustomerVoucherLookup' }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /vouchers/by-code/{code}:
+    get:
+      tags: [Vouchers]
+      operationId: findCustomerVoucherByCode
+      summary: Tra voucher đã phát cho khách theo mã (ô tìm nhanh, kiểm mã tại quầy)
+      description: |
+        Quyền cần có: `customer.read` (Boss, Staff). Chỉ đọc.
+
+        - Mã không phân biệt hoa thường, bỏ `#` ở đầu (giống lúc áp voucher vào hóa đơn).
+        - Chỉ tìm trong quán đang làm việc: voucher của quán khác → 404.
+        - `status` là trạng thái hiệu lực: AVAILABLE đã quá `expiresAt` trả về EXPIRED. Voucher CANCELLED / LOCKED vẫn tra được.
+        - `customer.phone` bị che nếu thiếu quyền `customer.viewFullPhone`; khách đã ẩn danh → null.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          description: '3–40 ký tự: chữ, số, -, _ (có thể có # ở đầu)'
+          schema: { type: string, minLength: 3, maxLength: 40 }
+      responses:
+        '200':
+          description: Tìm thấy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data: { $ref: '#/components/schemas/CustomerVoucherLookup' }
+              example:
+                success: true
+                data:
+                  id: 6741d0e4a9b3e5d4c2a60001
+                  voucherCode: SUMMER-7KQ2XA
+                  status: AVAILABLE
+                  claimMode: POINTS
+                  pointsUsed: 200
+                  campaignId: null
+                  issuedAt: '2026-12-20T03:00:00.000Z'
+                  expiresAt: '2026-12-30T03:00:00.000Z'
+                  usedAt: null
+                  daysLeft: 9
+                  expiringSoon: false
+                  lockedAt: null
+                  voucher: { id: 6741a0c2a9b3e5d4c2a20003, name: Giảm 50.000đ giờ chơi, description: '', discountType: FIXED, discountValue: 50000, maxDiscountAmount: null, minInvoiceAmount: 200000, applicableCategories: [], applicableAreas: [], stackingPolicy: NONE }
+                  campaign: null
+                  customer: { id: 6740a1f2c3b4d5e6f7a8b9c0, customerCode: KH000001, fullName: Nguyễn Văn Minh, phone: '0912***678', customerTier: GOLD, status: ACTIVE }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Không có mã này trong quán đang làm việc
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: NOT_FOUND, message: Không tìm thấy voucher với mã này }
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /vouchers/templates:
+    get:
+      tags: [VoucherTemplates]
+      operationId: listVoucherTemplates
+      summary: Danh sách mẫu voucher (tab khu vực, tìm, sắp xếp)
+      description: |
+        Quyền `voucher.manage`. `tab`: `all` | `POCKET` | `CARAM` | `LOUNGE` – tab khu vực hiện mẫu có khu đó **hoặc** áp dụng mọi khu (`applicableAreas` rỗng).
+        `q`: tìm theo tên (chứa) hoặc tiền tố mã (bắt đầu bằng), không phân biệt hoa thường. `sort`: `newest` | `oldest` | `name`.
+        `status=ACTIVE`: chỉ mẫu đang bật (dùng cho bước 2 wizard chiến dịch M27).
+        `meta.counts`: số mẫu theo tab (áp `q`, `status`). `meta.activeCount`: tổng mẫu đang bật.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: tab, in: query, schema: { type: string, enum: [all, POCKET, CARAM, LOUNGE], default: all } }
+        - { name: status, in: query, schema: { type: string, enum: [DRAFT, ACTIVE, INACTIVE] } }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: sort, in: query, schema: { type: string, enum: [newest, oldest, name], default: newest } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/VoucherTemplate' } }
+                  meta:
+                    type: object
+                    properties:
+                      page: { type: integer }
+                      limit: { type: integer }
+                      total: { type: integer }
+                      counts: { type: object, properties: { all: { type: integer }, POCKET: { type: integer }, CARAM: { type: integer }, LOUNGE: { type: integer } } }
+                      activeCount: { type: integer }
+              example:
+                success: true
+                data:
+                  - { id: 6b033e1e08c4fd55494ff74c, name: 'Giảm 50.000đ giờ chơi Pocket', description: '', discountType: FIXED, discountValue: 50000, maxDiscountAmount: null, minInvoiceAmount: 200000, applicableCategories: [TABLE_POCKET], applicableAreas: [POCKET], validDurationDays: 30, codePrefix: PKT50, stackingPolicy: NONE, status: ACTIVE, campaignCount: 3, issuedCount: 1450, redeemedCount: 1032, usageRate: 71.2, locked: true, createdAt: '2026-11-22T19:10:22.835Z' }
+                meta: { page: 1, limit: 20, total: 5, counts: { all: 5, POCKET: 2, CARAM: 2, LOUNGE: 3 }, activeCount: 3 }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+    post:
+      tags: [VoucherTemplates]
+      operationId: createVoucherTemplate
+      summary: Tạo mẫu voucher (Lưu nháp / Lưu & Kích hoạt)
+      description: |
+        `status`: `DRAFT` (Lưu nháp – không chọn được trong wizard chiến dịch) hoặc `ACTIVE` (Lưu & Kích hoạt).
+        PERCENT: `discountValue` 1–100 và **bắt buộc** `maxDiscountAmount` > 0. FIXED: `discountValue` > 0, `maxDiscountAmount` phải null.
+        `codePrefix` 2–12 chữ/số (tự chuyển in hoa), không trùng mẫu khác (409 `DUPLICATE`, field `body.codePrefix`);
+        mã voucher cấp cho khách có dạng `<PREFIX>-XXXXXX`, không có tiền tố → `VC` + 10 ký tự.
+        Audit `VOUCHER_TEMPLATE_CREATE`.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VoucherTemplateInput' }
+            example: { name: 'Voucher Giảm 50k Giờ Chơi Pocket Đêm', discountType: FIXED, discountValue: 50000, maxDiscountAmount: null, minInvoiceAmount: 150000, applicableCategories: [TABLE_POCKET, TABLE_CARAM], applicableAreas: [], validDurationDays: 14, codePrefix: PKT50, stackingPolicy: WITH_OTHERS, status: ACTIVE }
+      responses:
+        '201': { description: Đã tạo, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/VoucherTemplate' } } } } } }
+        '400': { $ref: '#/components/responses/BodyValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '409': { $ref: '#/components/responses/PrefixDuplicate' }
+  /vouchers/templates/{id}:
+    get:
+      tags: [VoucherTemplates]
+      operationId: getVoucherTemplate
+      summary: Chi tiết mẫu voucher
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/TemplateId' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/VoucherTemplate' } } } } } }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '404': { $ref: '#/components/responses/TemplateNotFound' }
+    put:
+      tags: [VoucherTemplates]
+      operationId: updateVoucherTemplate
+      summary: Sửa mẫu voucher
+      description: |
+        Gửi đủ dữ liệu như khi tạo. Mẫu **đã phát voucher** (`locked = true`): chỉ đổi được `name`, `description`;
+        trường khác khác giá trị cũ → 409 `INVALID_STATE` reason `TEMPLATE_LOCKED` (`details[0].fields` = các trường bị đổi) – hãy nhân bản.
+        `status = ACTIVE` chỉ có tác dụng khi mẫu đang `DRAFT` (Lưu & Kích hoạt bản nháp). Audit `VOUCHER_TEMPLATE_UPDATE`.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/TemplateId' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/VoucherTemplateInput' } } } }
+      responses:
+        '200': { description: Đã lưu, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/VoucherTemplate' } } } } } }
+        '400': { $ref: '#/components/responses/BodyValidationError' }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '404': { $ref: '#/components/responses/TemplateNotFound' }
+        '409':
+          description: TEMPLATE_LOCKED hoặc tiền tố trùng (DUPLICATE)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: INVALID_STATE, message: 'Mẫu đã phát voucher cho khách: chỉ được sửa tên và mô tả. Hãy nhân bản để tạo mẫu mới.', details: [{ field: body.discountValue, reason: TEMPLATE_LOCKED, fields: [discountValue] }] } }
+  /vouchers/templates/{id}/status:
+    patch:
+      tags: [VoucherTemplates]
+      operationId: setVoucherTemplateStatus
+      summary: Tạm dừng / bật mẫu
+      description: '`pause`: ACTIVE → INACTIVE (không gắn được vào chiến dịch mới; chiến dịch đang chạy không ảnh hưởng). `activate`: DRAFT | INACTIVE → ACTIVE. Sai trạng thái → 409 reason `INVALID_TRANSITION`.'
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/TemplateId' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [action], properties: { action: { type: string, enum: [activate, pause] } } }, example: { action: pause } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/VoucherTemplate' } } } } } }
+        '403': { $ref: '#/components/responses/ManageForbidden' }
+        '404': { $ref: '#/components/responses/TemplateNotFound' }
+        '409': { description: INVALID_TRANSITION, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  headers:
+    X-Request-Id:
+      description: Mã request để tra log
+      schema: { type: string, format: uuid }
+
+  parameters:
+    TemplateId: { name: id, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{24}$' } }
+
+  schemas:
+    VoucherTemplate:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        discountType: { type: string, enum: [PERCENT, FIXED] }
+        discountValue: { type: integer, description: 'PERCENT: % (1–100); FIXED: VND' }
+        maxDiscountAmount: { type: [integer, 'null'], description: Trần giảm (VND), chỉ PERCENT }
+        minInvoiceAmount: { type: integer }
+        applicableCategories: { type: array, items: { type: string, enum: [TABLE_POCKET, TABLE_CARAM, DRINK, FOOD, OTHER] } }
+        applicableAreas: { type: array, items: { type: string, enum: [POCKET, CARAM, LOUNGE] }, description: Rỗng = mọi khu }
+        validDurationDays: { type: integer, description: Số ngày dùng kể từ khi khách nhận }
+        codePrefix: { type: [string, 'null'] }
+        stackingPolicy: { type: string, enum: [NONE, WITH_OTHERS], description: 'WITH_OTHERS = cho phép dùng chung ưu đãi' }
+        status: { type: string, enum: [DRAFT, ACTIVE, INACTIVE] }
+        campaignCount: { type: integer }
+        issuedCount: { type: integer, description: Số voucher đã cấp cho khách }
+        redeemedCount: { type: integer }
+        usageRate: { type: [number, 'null'], description: '% đã dùng / đã cấp' }
+        locked: { type: boolean, description: Đã phát voucher → chỉ sửa tên / mô tả }
+        createdAt: { type: string, format: date-time }
+    VoucherTemplateInput:
+      type: object
+      additionalProperties: false
+      required: [name, discountType, discountValue, minInvoiceAmount, validDurationDays]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        description: { type: string, maxLength: 500, default: '' }
+        discountType: { type: string, enum: [PERCENT, FIXED] }
+        discountValue: { type: integer }
+        maxDiscountAmount: { type: [integer, 'null'], default: null }
+        minInvoiceAmount: { type: integer, minimum: 0 }
+        applicableCategories: { type: array, uniqueItems: true, items: { type: string, enum: [TABLE_POCKET, TABLE_CARAM, DRINK, FOOD, OTHER] }, default: [] }
+        applicableAreas: { type: array, uniqueItems: true, items: { type: string, enum: [POCKET, CARAM, LOUNGE] }, default: [] }
+        validDurationDays: { type: integer, minimum: 1, maximum: 3650 }
+        codePrefix: { type: [string, 'null'], pattern: '^[A-Za-z0-9]{2,12}$', default: null }
+        stackingPolicy: { type: string, enum: [NONE, WITH_OTHERS], default: NONE }
+        status: { type: string, enum: [DRAFT, ACTIVE], default: DRAFT }
+    VoucherTemplate:
+      type: object
+      required: [id, name, description, discountType, discountValue, maxDiscountAmount, minInvoiceAmount, applicableCategories, applicableAreas, stackingPolicy]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        discountType: { type: string, enum: [PERCENT, FIXED] }
+        discountValue: { type: integer, description: "PERCENT: 1–100 (%); FIXED: số tiền VND" }
+        maxDiscountAmount: { type: [integer, 'null'], description: Giảm tối đa (VND), chỉ với PERCENT }
+        minInvoiceAmount: { type: integer, description: Hóa đơn tối thiểu (VND) }
+        applicableCategories: { type: array, items: { type: string } }
+        applicableAreas: { type: array, items: { type: string }, description: "POCKET / CARAM; rỗng = mọi khu" }
+        stackingPolicy: { type: string, enum: [NONE, WITH_OTHERS] }
+
+    MyVoucher:
+      type: object
+      required: [id, voucherCode, status, claimMode, pointsUsed, campaignId, issuedAt, expiresAt, usedAt, daysLeft, expiringSoon, voucher]
+      properties:
+        id: { type: string }
+        voucherCode: { type: string, description: Mã voucher, dùng làm nội dung QR tại quầy }
+        status: { type: string, enum: [AVAILABLE, RESERVED, REDEEMED, EXPIRED, CANCELLED] }
+        claimMode: { type: string, enum: [FREE, POINTS] }
+        pointsUsed: { type: integer }
+        campaignId: { type: [string, 'null'] }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        usedAt: { type: [string, 'null'], format: date-time }
+        daysLeft: { type: [integer, 'null'], description: Số ngày còn lại (làm tròn lên), chỉ với AVAILABLE/RESERVED }
+        expiringSoon: { type: boolean, description: AVAILABLE và còn ≤ 3 ngày }
+        voucher:
+          oneOf:
+            - { $ref: '#/components/schemas/VoucherTemplate' }
+            - { type: 'null' }
+
+    MyVoucherListResponse:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/MyVoucher' }
+        meta:
+          type: object
+          required: [page, limit, total, counts]
+          properties:
+            page: { type: integer }
+            limit: { type: integer }
+            total: { type: integer, description: Tổng theo bộ lọc status }
+            counts:
+              type: object
+              required: [AVAILABLE, RESERVED, REDEEMED, EXPIRED, CANCELLED]
+              properties:
+                AVAILABLE: { type: integer }
+                RESERVED: { type: integer }
+                REDEEMED: { type: integer }
+                EXPIRED: { type: integer }
+                CANCELLED: { type: integer }
+
+    CustomerVoucherLookup:
+      description: MyVoucher kèm chương trình phát, thời điểm khóa và thông tin khách
+      allOf:
+        - $ref: '#/components/schemas/MyVoucher'
+        - type: object
+          properties:
+            lockedAt: { type: [string, 'null'], format: date-time }
+            campaign:
+              type: [object, 'null']
+              properties:
+                id: { type: string }
+                name: { type: string }
+            customer:
+              type: [object, 'null']
+              properties:
+                id: { type: string }
+                customerCode: { type: string }
+                fullName: { type: string }
+                phone: { type: [string, 'null'], description: 'Bị che nếu thiếu customer.viewFullPhone; null khi ẩn danh' }
+                customerTier: { type: string }
+                status: { type: string, enum: [ACTIVE, LOCKED, MERGED, ANONYMIZED] }
+    ErrorResponse:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Mã lỗi chuẩn (mục 8.5). Frontend xử lý theo trường này.
+            message: { type: string, description: Thông báo tiếng Việt, chỉ để tham khảo }
+
+  responses:
+    BodyValidationError:
+      description: Dữ liệu gửi lên sai, `details` theo từng trường `body.<tên>`
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: VALIDATION_ERROR, message: Dữ liệu không hợp lệ, details: [{ field: body.maxDiscountAmount, message: 'Giảm theo % bắt buộc nhập "Giảm tối đa" lớn hơn 0' }] } }
+    PrefixDuplicate:
+      description: Tiền tố trùng mẫu khác
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: DUPLICATE, message: Tiền tố mã đã được dùng cho mẫu khác, details: [{ field: body.codePrefix, message: 'Tiền tố "PKT50" đã dùng cho mẫu "Ưu Đãi Giờ Vàng Pocket"' }] } }
+    ManageForbidden:
+      description: Thiếu quyền voucher.manage / campaign.manage (Staff, khách)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: FORBIDDEN, message: Bạn không có quyền thực hiện thao tác này } }
+    TemplateNotFound:
+      description: Không tìm thấy mẫu
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: NOT_FOUND, message: Không tìm thấy mẫu voucher } }
+    ValidationError:
+      description: Tham số query sai. `details` liệt kê lỗi theo từng trường (field dạng `query.<tên>`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error:
+              code: VALIDATION_ERROR
+              message: Dữ liệu không hợp lệ
+              details:
+                - { field: query.status, message: "status chỉ nhận: AVAILABLE, RESERVED, REDEEMED, EXPIRED, CANCELLED" }
+    Forbidden:
+      description: Người đăng nhập không phải khách hàng (Boss/Staff) hoặc token không gắn hồ sơ khách.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: FORBIDDEN, message: Chức năng này chỉ dành cho khách hàng }
+    NotFound:
+      description: Không tìm thấy hồ sơ khách, hoặc hồ sơ đã MERGED / ANONYMIZED.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: NOT_FOUND, message: Không tìm thấy hồ sơ khách hàng }
+    AccountLocked:
+      description: Hồ sơ khách đang bị khóa.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: ACCOUNT_LOCKED, message: 'Tài khoản đang bị khóa, vui lòng liên hệ quán' }
+    Unauthenticated:
+      description: Thiếu token, token sai hoặc hết hạn. Frontend gọi /auth/refresh rồi thử lại, thất bại thì về màn đăng nhập.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: UNAUTHENTICATED, message: Bạn chưa đăng nhập }
+    InternalError:
+      description: Lỗi hệ thống
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: INTERNAL_ERROR, message: Đã có lỗi xảy ra, vui lòng thử lại }

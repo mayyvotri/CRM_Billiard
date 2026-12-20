@@ -1,0 +1,188 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Tiers API (Hạng thành viên)
+  version: 0.1.0
+  description: |
+    Hạng thành viên theo từng quán (chốt 14/12/2026). Quy ước chung: xem `docs-api/customers.yaml`; nhiều quán: xem `stores.yaml`.
+
+    - 4 hạng cố định: `MEMBER` (Member), `SILVER` (Bạc), `GOLD` (Vàng), `PLATINUM` (Bạch kim). Tên hiển thị cố định;
+      chủ quán đặt **ngưỡng điểm**, **quyền lợi** (văn bản) và **số ngày không hoạt động** trước khi tụt hạng.
+    - **Điểm xét hạng** (`tierPoints`) = điểm tích luỹ (cộng khi tích điểm hoá đơn / điều chỉnh cộng / duyệt cộng; giảm khi thu hồi do hoàn tiền).
+      Đổi quà / trừ điểm **không** làm giảm điểm xét hạng.
+    - **Lên hạng**: điểm xét hạng đạt ngưỡng → lên ngay (khách nhận thông báo khi tích điểm hoá đơn).
+    - **Tụt hạng**: không có hoá đơn tích điểm trong `inactivityDays` ngày (tính từ lần hoạt động / đổi hạng gần nhất) → tụt 1 hạng,
+      điểm xét hạng hạ về **mức sàn của hạng mới** (phải tích thêm mới lên lại); tiếp tục không hoạt động thêm `inactivityDays` ngày → tụt tiếp.
+      Job chạy mỗi giờ cho từng quán; khách nhận thông báo. `inactivityDays = 0`: không tụt hạng.
+    - Số dư điểm đổi quà không bị ảnh hưởng. Mọi lần đổi hạng ghi audit `CUSTOMER_TIER_CHANGE` (reason: POINTS / REVERSAL / ADJUSTMENT / MERGE / INACTIVITY).
+servers:
+  - url: http://localhost:5001/api/v1
+    description: Local
+tags:
+  - name: Tiers
+    description: Hạng thành viên
+
+paths:
+  /tiers:
+    get:
+      tags: [Tiers]
+      operationId: getTierConfig
+      summary: Cấu hình hạng của quán đang làm việc (mọi người đăng nhập trong quán)
+      description: Chưa cấu hình → mặc định Member 0 / Bạc 1.000 / Vàng 3.000 / Bạch kim 5.000, tụt hạng sau 90 ngày (`updatedAt = null`).
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Cấu hình hạng
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/TierConfig' }
+              example:
+                success: true
+                data:
+                  tiers:
+                    - { code: MEMBER, name: Member, minPoints: 0, benefits: '' }
+                    - { code: SILVER, name: Bạc, minPoints: 1000, benefits: '' }
+                    - { code: GOLD, name: Vàng, minPoints: 3000, benefits: Giảm 10% giờ chơi }
+                    - { code: PLATINUM, name: Bạch kim, minPoints: 5000, benefits: '' }
+                  inactivityDays: 90
+                  updatedAt: null
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+    put:
+      tags: [Tiers]
+      operationId: updateTierConfig
+      summary: Chủ quán lưu ngưỡng / quyền lợi / số ngày tụt hạng (quyền point.config)
+      description: |
+        Gửi đủ 4 hạng. Member luôn 0; ngưỡng tăng dần Member < Bạc < Vàng < Bạch kim.
+        Lưu xong → xếp lại hạng mọi khách của quán theo điểm xét hạng (`meta.recalculated` = số khách đổi hạng), audit `TIER_CONFIG_UPDATE`.
+        Gửi y nguyên → `meta.changed = false`.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tiers, inactivityDays]
+              properties:
+                tiers:
+                  type: array
+                  minItems: 4
+                  maxItems: 4
+                  items:
+                    type: object
+                    required: [code, minPoints]
+                    properties:
+                      code: { type: string, enum: [MEMBER, SILVER, GOLD, PLATINUM] }
+                      minPoints: { type: integer, minimum: 0 }
+                      benefits: { type: string, maxLength: 1000 }
+                inactivityDays: { type: integer, minimum: 0, maximum: 3650, description: '0 = không tụt hạng' }
+            example:
+              tiers:
+                - { code: MEMBER, minPoints: 0 }
+                - { code: SILVER, minPoints: 1000 }
+                - { code: GOLD, minPoints: 3000, benefits: Giảm 10% giờ chơi }
+                - { code: PLATINUM, minPoints: 5000 }
+              inactivityDays: 90
+      responses:
+        '200':
+          description: Cấu hình sau khi lưu
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/TierConfig' }
+                  meta:
+                    type: object
+                    properties:
+                      changed: { type: boolean }
+                      recalculated: { type: integer }
+        '400':
+          description: 'VALIDATION_ERROR – details[].field ví dụ body.tiers.2.minPoints (ngưỡng không tăng dần), body.tiers (thiếu hạng)'
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+        '403':
+          description: Không có quyền point.config (nhân viên, khách, admin)
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+
+  /me/tier:
+    get:
+      tags: [Tiers]
+      operationId: getMyTier
+      summary: Hạng của tôi (khách, quán đang chọn)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Hạng hiện tại, hạng kế tiếp, điểm còn thiếu, ngày sẽ tụt hạng
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      current: { $ref: '#/components/schemas/Tier' }
+                      next: { oneOf: [{ $ref: '#/components/schemas/Tier' }, { type: 'null' }], description: null khi đã Bạch kim }
+                      tierPoints: { type: integer, description: Điểm xét hạng }
+                      pointsToNext: { type: integer }
+                      inactivityDays: { type: integer }
+                      lastActivityAt: { type: [string, 'null'], format: date-time }
+                      downgradeAt:
+                        type: [string, 'null']
+                        format: date-time
+                        description: Hết thời điểm này mà chưa có hoá đơn tích điểm thì tụt 1 hạng (null khi Member hoặc quán tắt tụt hạng)
+                      tiers: { type: array, items: { $ref: '#/components/schemas/Tier' } }
+              example:
+                success: true
+                data:
+                  current: { code: SILVER, name: Bạc, minPoints: 1000, benefits: '' }
+                  next: { code: GOLD, name: Vàng, minPoints: 3000, benefits: Giảm 10% giờ chơi }
+                  tierPoints: 1800
+                  pointsToNext: 1200
+                  inactivityDays: 90
+                  lastActivityAt: '2026-12-01T00:00:00.000Z'
+                  downgradeAt: '2027-03-01T00:00:00.000Z'
+                  tiers: []
+        '403':
+          description: Không phải khách hàng
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+        '404':
+          description: Chưa là hội viên quán nào (`NO_MEMBERSHIP`) – chọn quán bằng /me/stores
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+
+components:
+  securitySchemes:
+    BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Tier:
+      type: object
+      required: [code, name, minPoints, benefits]
+      properties:
+        code: { type: string, enum: [MEMBER, SILVER, GOLD, PLATINUM] }
+        name: { type: string, examples: [Bạc] }
+        minPoints: { type: integer }
+        benefits: { type: string }
+    TierConfig:
+      type: object
+      required: [tiers, inactivityDays, updatedAt]
+      properties:
+        tiers: { type: array, items: { $ref: '#/components/schemas/Tier' } }
+        inactivityDays: { type: integer }
+        updatedAt: { type: [string, 'null'], format: date-time }

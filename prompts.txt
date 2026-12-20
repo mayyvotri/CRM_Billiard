@@ -1,0 +1,32 @@
+CÁC PROMPT ĐÃ DÙNG - ĐIỂM HẸN CRM (FRONTEND)
+Ngày: 2026-11-19
+==================================================
+
+1. Tạo skill ui-feature
+tạo cho tôi 1 skill triển khai file yaml tôi chỉ định và kết nối với figma để dựng giao diện theo chức năng tôi chỉ định, sau khi test : lỗi -> triển khai lại , pass thông báo thành công / có code mẫu triển khai 1 api trong chính file skill
+
+2. Trả lời câu hỏi chọn phương án
+1
+
+3. Kết nối Figma
+https://www.figma.com/design/Fw97K0I6RZCPAtjK7sgVri/Login-Form---Customer-Management?node-id=0-1&p=f&t=FJ6wDg9De555NUBi-0 đây là link figma của tôi, kết nối vào và đọc giao diện
+
+4. Dựng màn Đăng nhập
+tạo cho tôi
+
+5. Duyệt phân tích
+ok
+
+6. Chạy frontend
+bật fe lên
+
+7. Màn Đăng ký
+làm tiếp màn đăng ký
+
+   (Trả lời câu hỏi: "Claude dựng trong Figma (Recommended)")
+
+8. Triển khai Đăng ký
+oke, triển khai chức năng đăng ký
+
+9. Xuất danh sách prompt
+tạo 1 file các promt của tôi ra 1 file txt

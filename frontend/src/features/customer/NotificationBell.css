@@ -1,0 +1,405 @@
+/* Lucian UX/UI Prompt #074 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#074 */
+/* Chuông + dropdown thông báo. Mọi style nằm trong .u074; màu lấy từ biến theme của dự án
+   (--color-*), nên tự đúng ở giao diện sáng (quản trị / nhân viên) và tối (.cust-theme của khách). */
+
+.u074 {
+  --u074-surface: var(--color-surface-container-lowest);
+  --u074-surface-2: var(--color-surface-container-low);
+  --u074-ink: var(--color-on-surface);
+  --u074-ink-2: var(--color-on-surface-variant);
+  --u074-ink-3: var(--color-outline);
+  --u074-page: var(--color-surface);
+  --u074-line: color-mix(in srgb, var(--color-on-surface) 9%, transparent);
+  --u074-accent: var(--color-primary-container);
+  --u074-shadow-strong: rgba(40, 30, 80, 0.3);
+  --u074-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --u074-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  position: relative;
+}
+/* Giao diện tối của khách */
+.cust-theme .u074 {
+  --u074-surface: #13141c;
+  --u074-surface-2: rgba(255, 255, 255, 0.06);
+  --u074-ink-3: rgba(244, 240, 232, 0.42);
+  --u074-line: rgba(255, 255, 255, 0.08);
+  --u074-shadow-strong: rgba(0, 0, 0, 0.72);
+}
+
+/* ---- Chuông ---- */
+.u074-bell {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--u074-surface);
+  color: var(--u074-ink);
+  cursor: pointer;
+  box-shadow: 0 0 0 1px var(--u074-line), 0 10px 20px -14px var(--u074-shadow-strong);
+  transition: transform 0.3s var(--u074-spring);
+}
+.u074-bell:active {
+  transform: scale(0.9);
+}
+.u074-bell:focus-visible {
+  outline: 2px solid var(--u074-accent);
+  outline-offset: 3px;
+}
+.u074-bell svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform-origin: 50% 15%;
+}
+.u074-bell.ring svg {
+  animation: u074-ring 0.9s var(--u074-ease);
+}
+@keyframes u074-ring {
+  10% { transform: rotate(18deg); }
+  25% { transform: rotate(-16deg); }
+  40% { transform: rotate(12deg); }
+  55% { transform: rotate(-8deg); }
+  70% { transform: rotate(4deg); }
+}
+.u074-badge {
+  position: absolute;
+  right: -4px;
+  top: -4px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: #ff5a6e;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 850;
+  line-height: 20px;
+  text-align: center;
+  box-shadow: 0 0 0 2.5px var(--u074-surface);
+  font-variant-numeric: tabular-nums;
+  transition: transform 0.4s var(--u074-spring);
+}
+.u074-badge.zero {
+  transform: scale(0);
+}
+
+/* ---- Khung danh sách: gập vào / bung ra từ chuông ---- */
+.u074-pan {
+  position: fixed;
+  top: 64px;
+  left: 16px;
+  right: 16px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  max-height: min(560px, calc(100vh - 88px));
+  border-radius: 24px;
+  background: var(--u074-surface);
+  color: var(--u074-ink);
+  box-shadow: 0 0 0 1px var(--u074-line), 0 30px 50px -30px var(--u074-shadow-strong);
+  transform-origin: calc(100% - 28px) -10px;
+  animation: u074-unfold 0.45s var(--u074-spring);
+  transition: transform 0.3s var(--u074-ease), opacity 0.2s;
+}
+@media (min-width: 640px) {
+  .u074-pan {
+    position: absolute;
+    top: 52px;
+    left: auto;
+    right: 0;
+    width: 380px;
+  }
+  .u074-pan::before {
+    content: '';
+    position: absolute;
+    right: 13px;
+    top: -6px;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    background: var(--u074-surface);
+    transform: rotate(45deg);
+    box-shadow: -1px -1px 0 0 var(--u074-line);
+  }
+}
+@keyframes u074-unfold {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+.u074-pan.is-closing {
+  transform: scale(0.4);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.u074-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 14px 4px 18px;
+}
+.u074-hd b {
+  font-size: 17px;
+  font-weight: 850;
+  letter-spacing: -0.03em;
+}
+.u074-new {
+  margin-left: 8px;
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: #ff5a6e;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+}
+.u074-x {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: none;
+  color: var(--u074-ink-3);
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
+}
+.u074-x:hover {
+  background: var(--u074-surface-2);
+  color: var(--u074-ink);
+}
+.u074-ph {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px 10px;
+}
+.u074-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font-size: 13px;
+  font-weight: 750;
+  color: var(--u074-ink-3);
+  cursor: pointer;
+  transition: background-color 0.25s, color 0.25s;
+}
+.u074-tab[aria-selected='true'] {
+  background: var(--u074-ink);
+  color: var(--u074-page);
+}
+.u074-tab i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff5a6e;
+}
+.u074-all {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  padding: 4px 6px;
+  background: none;
+  font-size: 12.5px;
+  font-weight: 750;
+  color: var(--u074-accent);
+  cursor: pointer;
+}
+.cust-theme .u074-all {
+  color: #fca5a5;
+}
+.u074-all:disabled {
+  color: var(--u074-ink-3);
+  cursor: default;
+}
+.u074 :is(.u074-tab, .u074-all, .u074-x, .u074-foot button):focus-visible {
+  outline: 2px solid var(--u074-accent);
+  outline-offset: 2px;
+}
+
+.u074-list {
+  position: relative;
+  flex: 1;
+  margin: 0;
+  padding: 0 8px 6px;
+  list-style: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+/* Thông báo mới đẩy vào đầu danh sách */
+.u074-it {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.u074-it > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.u074-it.new {
+  animation: u074-push 0.45s var(--u074-ease);
+}
+.u074-it.new .u074-row {
+  animation: u074-drop 0.5s var(--u074-spring);
+}
+@keyframes u074-push {
+  from { grid-template-rows: 0fr; }
+}
+@keyframes u074-drop {
+  from {
+    transform: translateY(-30px);
+    opacity: 0;
+  }
+}
+.u074-row {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 26px 11px 10px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.2s, transform 0.5s var(--u074-spring), opacity 0.3s;
+}
+.u074-row:hover {
+  background: var(--u074-surface-2);
+}
+.u074-row:focus-visible {
+  outline: 2px solid var(--u074-accent);
+  outline-offset: -2px;
+}
+.u074-av {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--g);
+  color: #fff;
+}
+.u074-tx {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--u074-ink-2);
+}
+.u074-tx b {
+  display: block;
+  color: var(--u074-ink);
+  font-weight: 780;
+}
+.u074-tx > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.u074-tx small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--u074-ink-3);
+}
+.u074-dot {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: var(--u074-accent);
+  transition: transform 0.35s var(--u074-spring), opacity 0.25s;
+}
+.u074-row.read .u074-dot {
+  transform: scale(0);
+  opacity: 0;
+}
+.u074-row.read .u074-tx {
+  color: var(--u074-ink-3);
+}
+.u074-act {
+  padding: 0 10px 6px 60px;
+}
+.u074-msg {
+  padding: 18px 10px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--u074-ink-3);
+}
+.u074-err {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 14px 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--color-error-container);
+  color: var(--color-on-error-container);
+  font-size: 12px;
+}
+.u074-err button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.u074-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 18px 14px;
+  border-top: 1px solid var(--u074-line);
+  font-size: 12px;
+  color: var(--u074-ink-3);
+}
+.u074-foot button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  font-weight: 700;
+  color: var(--u074-accent);
+  cursor: pointer;
+}
+.cust-theme .u074-foot button {
+  color: #fca5a5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .u074,
+  .u074 *,
+  .u074 *::before,
+  .u074 *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

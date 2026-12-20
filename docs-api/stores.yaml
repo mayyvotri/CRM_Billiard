@@ -1,0 +1,482 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Stores API (Nhiều quán)
+  version: 0.1.0
+  description: |
+    Mô hình nhiều quán (chốt 14/12/2026). Quy ước chung (định dạng response/lỗi, X-Request-Id): xem `docs-api/customers.yaml`.
+
+    ## Vai trò
+    - **ADMIN** (quản trị hệ thống): mở quán kèm tài khoản chủ quán, sửa / khóa quán, xem thống kê tổng hợp.
+      Quản lý tài khoản chủ quán (khóa, cấp mật khẩu tạm) qua `/users` (xem `users.yaml`, phạm vi role BOSS của mọi quán).
+      Admin **không** có quyền nghiệp vụ (khách, điểm, hóa đơn...). Quyền: `store.manage`, `user.manage`, `integration.manage`.
+    - **BOSS** (chủ quán): toàn quyền nghiệp vụ **trong quán của mình**; quản lý nhân viên của quán. Mỗi chủ quán thuộc đúng 1 quán.
+    - **STAFF**: thuộc đúng 1 quán, do chủ quán tạo.
+    - **CUSTOMER**: 1 tài khoản đăng nhập; ở mỗi quán là **1 thẻ hội viên riêng** (mã KH, điểm, hạng, voucher, lịch sử riêng;
+      **không cộng dồn / dùng chung điểm** giữa các quán).
+
+    ## Tách dữ liệu theo quán
+    - Mọi API nghiệp vụ tự lọc theo quán đang làm việc: BOSS/STAFF = quán của tài khoản (lấy từ DB, không tin token);
+      CUSTOMER = quán của thẻ hội viên đang chọn (`user.store` trong response đăng nhập).
+    - Tài nguyên của quán khác trả `404` như không tồn tại. SĐT khách chỉ cần không trùng **trong cùng quán**.
+    - Quán bị khóa: chủ quán / nhân viên bị đá ra ngay (`401`, `details[0].reason = STORE_LOCKED`), đăng nhập trả `423 STORE_LOCKED`;
+      khách không chọn được quán đó (đăng nhập tự vào thẻ ở quán khác còn mở). Token khách đang dùng hết hạn tối đa sau 2 giờ.
+    - Tài khoản nội bộ chưa gắn quán (khi hệ thống đã có quán) → `403`, `reason = NO_STORE`.
+servers:
+  - url: http://localhost:5001/api/v1
+    description: Local
+tags:
+  - name: Stores
+    description: Quản lý quán (Admin)
+  - name: MyStores
+    description: Quán của tôi – tham gia / chuyển quán (khách hàng)
+
+paths:
+  /stores/{id}/owner:
+    post:
+      tags: [Stores]
+      operationId: changeStoreOwner
+      summary: Đổi chủ quán (ADMIN) – tạo tài khoản chủ mới, khoá VĨNH VIỄN chủ cũ
+      description: |
+        1 transaction: chủ cũ → status INACTIVE (lockReason "Đổi chủ quán: <lý do>"), thu hồi mọi phiên; không mở khoá lại được
+        (PATCH /users/{id}/status ACTIVE → 409 ACCOUNT_RETIRED). Tạo BOSS mới + hồ sơ NV-xxxx. Không gửi password → tempPassword (hiện 1 lần, bắt đổi lần đầu).
+        Audit STORE_OWNER_CHANGE (chỉ id + mã nhân viên, không email / SĐT).
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fullName, email, phone, reason]
+              properties:
+                fullName: { type: string }
+                email: { type: string, format: email }
+                phone: { type: string }
+                password: { type: string }
+                reason: { type: string, minLength: 3, maxLength: 300 }
+      responses:
+        '200': { description: '{ store, tempPassword|null }; meta.previousOwners' }
+        '400': { description: VALIDATION_ERROR }
+        '403': { description: Không phải ADMIN }
+        '404': { description: Không tìm thấy quán }
+        '409': { description: DUPLICATE – email / SĐT đã dùng }
+  /stores/{id}/overview:
+    get:
+      tags: [Stores]
+      operationId: getStoreOverview
+      summary: Chi tiết quán cho Admin – số liệu theo tháng + lịch sử thao tác trên quán
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: months, in: query, schema: { type: integer, minimum: 1, maximum: 24, default: 6 } }
+      responses:
+        '200':
+          description: '{ store (như GET /stores/{id}), monthly: MonthlyStat[] (admin.yaml), history: AuditLogEntry[] (STORE_CREATE / UPDATE / LOCK / UNLOCK, tối đa 50) }'
+        '400': { description: months ngoài 1–24 }
+        '403': { description: Không phải ADMIN }
+        '404': { description: Không tìm thấy quán }
+  /stores/public:
+    get:
+      tags: [Stores]
+      operationId: listPublicStores
+      summary: Danh sách quán đang mở (không cần đăng nhập) – dùng cho màn đăng ký chọn quán
+      responses:
+        '200':
+          description: Quán đang mở, sắp theo tên
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/PublicStore' } }
+              example:
+                success: true
+                data:
+                  - { id: 6b2a0c1e9f1d2c0012345678, code: CH001, name: Điểm Hẹn Quận 1, address: 12 Lê Lợi, Q1 }
+
+  /stores:
+    get:
+      tags: [Stores]
+      operationId: listStores
+      summary: Danh sách quán + chủ quán + thống kê tổng hợp (Admin)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: q, in: query, description: Tìm theo tên / mã quán / địa chỉ, schema: { type: string, maxLength: 100 } }
+        - { name: status, in: query, schema: { type: string, enum: [ACTIVE, LOCKED] } }
+      responses:
+        '200':
+          description: Mới tạo trước. `meta.summary` đếm trên toàn bộ quán (không theo bộ lọc).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/Store' } }
+                  meta:
+                    type: object
+                    properties:
+                      page: { type: integer }
+                      limit: { type: integer }
+                      total: { type: integer }
+                      summary:
+                        type: object
+                        properties:
+                          total: { type: integer }
+                          active: { type: integer }
+                          locked: { type: integer }
+              examples:
+                default:
+                  summary: Mỗi phần tử trong data có dạng components/examples/StoreExample
+                  value:
+                    success: true
+                    data: []
+                    meta: { page: 1, limit: 20, total: 0, summary: { total: 0, active: 0, locked: 0 } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Stores]
+      operationId: createStore
+      summary: Mở quán mới kèm tài khoản chủ quán (Admin)
+      description: |
+        Tạo trong 1 transaction: quán (mã `CHxxx` tự sinh), tài khoản chủ quán (role BOSS, gắn quán), hồ sơ nhân sự `NV-xxxx`, audit `STORE_CREATE`.
+        - Có `owner.password` (theo quy tắc mật khẩu) → chủ quán đăng nhập ngay; `tempPassword = null`.
+        - Không gửi → server sinh **mật khẩu tạm** trả về **1 lần** trong `tempPassword`; chủ quán phải đổi ở lần đăng nhập đầu
+          (đăng nhập trả `409 PASSWORD_CHANGE_REQUIRED`, xem `POST /auth/change-temp-password`), hết hạn sau 24 giờ.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateStoreRequest' }
+            example:
+              name: Điểm Hẹn Quận 1
+              address: 12 Lê Lợi, Q1
+              phone: '0281234567'
+              owner: { fullName: Nguyễn Văn Chủ, email: owner@gmail.com, phone: '0911000001', password: Chuquan@123 }
+      responses:
+        '201':
+          description: Đã mở quán
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      store: { $ref: '#/components/schemas/Store' }
+                      tempPassword: { type: [string, 'null'], description: Chỉ có khi server tự sinh mật khẩu tạm }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: Email hoặc SĐT chủ quán đã được dùng cho tài khoản khác (`DUPLICATE`)
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+
+  /stores/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Stores]
+      operationId: getStore
+      summary: Chi tiết quán (Admin)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Quán
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/Store' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Stores]
+      operationId: updateStore
+      summary: Sửa tên / địa chỉ / SĐT quán (Admin)
+      description: Gửi ít nhất 1 trường. Không có gì thay đổi → `meta.changed = false`, không ghi audit. Có thay đổi → audit `STORE_UPDATE` before/after.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+                address: { type: [string, 'null'], maxLength: 200 }
+                logoUrl: { type: [string, 'null'], readOnly: true, description: 'Logo quán (Cloudinary) – chủ quán đổi ở PUT /me/store/logo; có ở GET /stores/public và /me/stores' }
+                phone: { type: [string, 'null'] }
+            example: { name: Điểm Hẹn Quận 1 (mới), address: null }
+      responses:
+        '200':
+          description: Quán sau khi sửa
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/Store' }
+                  meta: { type: object, properties: { changed: { type: boolean } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /stores/{id}/status:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [Stores]
+      operationId: updateStoreStatus
+      summary: Khóa / mở khóa quán (Admin)
+      description: |
+        Khóa (bắt buộc `reason` ≥ 3 ký tự): thu hồi mọi phiên đăng nhập của chủ quán + nhân viên quán
+        (`meta.revokedSessions`), token đang dùng bị `401 STORE_LOCKED` ngay. Dữ liệu của quán được giữ nguyên.
+        Đã ở trạng thái đích → `meta.changed = false`. Audit `STORE_LOCK` / `STORE_UNLOCK`.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [ACTIVE, LOCKED] }
+                reason: { type: string, maxLength: 300 }
+            example: { status: LOCKED, reason: Tạm ngừng kinh doanh }
+      responses:
+        '200':
+          description: Quán sau khi đổi trạng thái
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/Store' }
+                  meta:
+                    type: object
+                    properties:
+                      changed: { type: boolean }
+                      revokedSessions: { type: integer }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Trạng thái vừa bị người khác đổi (`INVALID_STATE`, `CONCURRENT_UPDATE`)
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+
+  /me/stores:
+    get:
+      tags: [MyStores]
+      operationId: listMyStores
+      summary: Quán của tôi (khách) – mọi quán đang mở, đánh dấu quán đã tham gia và quán đang chọn
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Quán đang mở, sắp theo tên
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/MyStore' } }
+              example:
+                success: true
+                data:
+                  - id: 6b2a0c1e9f1d2c0012345678
+                    code: CH001
+                    name: Điểm Hẹn Quận 1
+                    address: 12 Lê Lợi, Q1
+                    isMember: true
+                    isCurrent: true
+                    membership: { customerId: 6b2a0c1e9f1d2c00aaaaaaaa, customerCode: KH000001, pointBalance: 500, customerTier: MEMBER }
+                  - { id: 6b2a0c1e9f1d2c0087654321, code: CH002, name: Điểm Hẹn Quận 3, address: null, isMember: false, isCurrent: false, membership: null }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403':
+          description: Không phải tài khoản khách hàng
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+
+  /me/stores/{storeId}/join:
+    parameters:
+      - { name: storeId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [MyStores]
+      operationId: joinStore
+      summary: Tham gia quán – tạo thẻ hội viên mới (0 điểm) rồi chuyển sang quán đó
+      description: |
+        Trả **token mới** (giống đăng nhập) với `user.store` = quán vừa tham gia. Frontend thay token đang lưu.
+        Dùng họ tên + SĐT của tài khoản; SĐT không được trùng hồ sơ đang hoạt động trong quán đó.
+      security: [{ BearerAuth: [] }]
+      responses:
+        '201':
+          description: Đã tham gia, token mới
+          content:
+            application/json:
+              schema: { $ref: './auth.yaml#/components/schemas/AuthTokensResponse' }
+        '404':
+          description: Quán không tồn tại hoặc đang khóa
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+        '409':
+          description: |
+            `DUPLICATE`: đã là hội viên (`ALREADY_MEMBER`), SĐT đã có hồ sơ tại quầy của quán (`PHONE_HAS_COUNTER_PROFILE`)
+            hoặc đã thuộc tài khoản khác (`PHONE_TAKEN`).
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+
+  /me/stores/{storeId}/switch:
+    parameters:
+      - { name: storeId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [MyStores]
+      operationId: switchStore
+      summary: Chuyển sang thẻ hội viên ở quán khác
+      description: Trả token mới cho quán đó; lần đăng nhập sau tự vào quán chọn gần nhất.
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Token mới
+          content:
+            application/json:
+              schema: { $ref: './auth.yaml#/components/schemas/AuthTokensResponse' }
+        '404':
+          description: Quán không tồn tại / đang khóa, hoặc chưa là hội viên (`details[0].reason = NOT_MEMBER`)
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+
+components:
+  securitySchemes:
+    BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+
+  responses:
+    Unauthenticated:
+      description: Chưa đăng nhập / token hết hạn (`UNAUTHENTICATED`)
+      content:
+        application/json:
+          schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+    Forbidden:
+      description: Không có quyền `store.manage` (`FORBIDDEN`)
+      content:
+        application/json:
+          schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+    NotFound:
+      description: Không tìm thấy quán (`NOT_FOUND`)
+      content:
+        application/json:
+          schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+    ValidationError:
+      description: Dữ liệu không hợp lệ (`VALIDATION_ERROR`), `details[].field` dạng `body.owner.email`
+      content:
+        application/json:
+          schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+
+  schemas:
+    PublicStore:
+      type: object
+      required: [id, code, name, address]
+      properties:
+        id: { type: string }
+        code: { type: string, examples: [CH001] }
+        name: { type: string }
+        address: { type: [string, 'null'] }
+
+    MyStore:
+      allOf:
+        - $ref: '#/components/schemas/PublicStore'
+        - type: object
+          required: [isMember, isCurrent, membership]
+          properties:
+            isMember: { type: boolean }
+            isCurrent: { type: boolean, description: Quán của thẻ hội viên đang dùng trong token }
+            membership:
+              type: [object, 'null']
+              properties:
+                customerId: { type: string }
+                customerCode: { type: string }
+                pointBalance: { type: integer }
+                customerTier: { type: string }
+
+    StoreOwner:
+      type: [object, 'null']
+      properties:
+        id: { type: string }
+        fullName: { type: string }
+        email: { type: string }
+        phone: { type: [string, 'null'] }
+        status: { type: string, enum: [ACTIVE, LOCKED, INACTIVE] }
+        lastLoginAt: { type: [string, 'null'], format: date-time }
+        mustChangePassword: { type: boolean }
+
+    Store:
+      type: object
+      required: [id, code, name, status, owner, stats, createdAt]
+      properties:
+        id: { type: string }
+        code: { type: string, examples: [CH001] }
+        name: { type: string }
+        address: { type: [string, 'null'] }
+        phone: { type: [string, 'null'] }
+        status: { type: string, enum: [ACTIVE, LOCKED] }
+        lockReason: { type: [string, 'null'] }
+        lockedAt: { type: [string, 'null'], format: date-time }
+        owner: { $ref: '#/components/schemas/StoreOwner' }
+        stats:
+          type: object
+          description: Thống kê tổng hợp (không có dữ liệu cá nhân của khách)
+          properties:
+            customers: { type: integer, description: Hồ sơ khách đang hoạt động / bị khóa }
+            staff: { type: integer, description: Số tài khoản nhân viên (STAFF) }
+            revenueThisMonth: { type: integer, description: 'Tổng tiền (VND) hóa đơn PAID / PARTIALLY_REFUNDED từ đầu tháng (giờ VN)' }
+            invoicesThisMonth: { type: integer }
+        createdAt: { type: string, format: date-time }
+
+    CreateStoreRequest:
+      type: object
+      required: [name, owner]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        address: { type: string, maxLength: 200 }
+        phone: { type: string, description: SĐT quán (chuẩn hóa như SĐT VN) }
+        owner:
+          type: object
+          required: [fullName, email, phone]
+          properties:
+            fullName: { type: string, minLength: 2, maxLength: 100 }
+            email: { type: string, format: email }
+            phone: { type: string }
+            password: { type: string, description: 'Tùy chọn, theo quy tắc mật khẩu (8+ ký tự, chữ in hoa đầu, có số, có ký tự đặc biệt)' }
+
+  examples:
+    StoreExample:
+      value:
+        id: 6b2a0c1e9f1d2c0012345678
+        code: CH001
+        name: Điểm Hẹn Quận 1
+        address: 12 Lê Lợi, Q1
+        phone: '0281234567'
+        status: ACTIVE
+        lockReason: null
+        lockedAt: null
+        owner: { id: 6b2a0c1e9f1d2c00bbbbbbbb, fullName: Nguyễn Văn Chủ, email: owner@gmail.com, phone: '0911000001', status: ACTIVE, lastLoginAt: null, mustChangePassword: false }
+        stats: { customers: 2, staff: 1, revenueThisMonth: 1850000, invoicesThisMonth: 12 }
+        createdAt: '2026-12-14T12:00:00.000Z'

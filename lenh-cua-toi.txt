@@ -1,0 +1,60 @@
+CÁC LỆNH / YÊU CẦU ĐÃ GỬI CHO CLAUDE CODE
+Dự án: Điểm Hẹn CRM - Ngày 19/11/2026 (giờ Việt Nam)
+==========================================================
+
+[15:03] /init
+        -> Tạo file CLAUDE.md hướng dẫn cho dự án
+
+[15:05] có
+        -> Đồng ý nội dung CLAUDE.md
+
+[15:07] /config
+        -> Đặt ngôn ngữ trả lời là tiếng Việt
+
+[15:13] /permissions
+        -> Thêm luật cấm: "không được phép tự sửa và xoá file .env"
+
+[15:13] xoá cho tôi .env
+        -> (Chưa thực hiện, đang chờ bạn xác nhận lại)
+
+[15:26] /Users/thienphu/Documents/WEBSITE QUẢN LÝ KHÁCH HÀNG /.claude/api-feature-skill
+        triển khai cho tôi 1 skill:
+        đọc yêu cầu đầu vào -> phân tích yêu cầu đầu vào -> triển khai yêu cầu -> test :
+        test lỗi thì triển khai lại yêu cầu còn nếu pass thì xuất ra file yaml vào fordel
+        docs-api mô tả chi tiết api để frontend có thể ghép api
+        trong file skill có các mẫu triển khai 1 api để các api sau này triển khai học theo
+        -> Chọn: node:test + supertest, mongodb-memory-server, Zod, tạo luôn các file nền
+
+[15:29] đồng ý, tạo hết đi
+
+[15:48] triển khai chức năng đăng ký, đăng nhập
+        đăng ký với email và mật khẩu trên 8 kí tự, viết hoa chữ cái đầu tiên, bao gồm chữ số
+        và kí tự đặt biệt, xác thực mã code
+        đăng nhập trả về jwt vs refreshtoken, password lưu trong db + hash + sait ,
+        token sống trong thời gian 2 hour
+
+[15:51] app password tôi đã lưu trong file .env bạn tiến hành xử lý tiếp
+
+[16:03] phupttde180725@fpt.edu.vn
+        -> Email nhận thư thử
+
+[16:04] đã sửa .env xong, gửi thử đi
+
+[16:05] 094246 otp
+
+[16:06] mã otp nhận được là 094276
+
+[16:09] chạy server lên để fe có thể kết nối được
+        -> Chọn: Cài gói cors (Khuyên dùng)
+
+[16:11] đã đổi 2h rồi, khởi động lại server đi
+
+[16:19] đã lưu rồi, khởi động lại server đi
+
+[16:44] http://localhost:5173/api/v1/auth/verify-email lỗi 500 server
+
+[16:45] đồng ý, làm 4 bước đó đi
+        -> Chuyển MongoDB trên máy sang replica set rs0 để chạy được transaction
+
+[22:58] tạo 1 file các lệnh của tôi ra 1 file txt
+        -> Tạo file này

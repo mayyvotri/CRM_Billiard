@@ -1,0 +1,11 @@
+# Thư viện cài bằng npm install (tự tạo lại được)
+node_modules/
+
+# File chứa thông tin bí mật: KHÔNG đưa lên Git
+.env
+
+# File log
+*.log
+
+# File hệ thống macOS
+.DS_Store

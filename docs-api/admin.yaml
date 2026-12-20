@@ -1,0 +1,240 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Admin API (Quản trị hệ thống)
+  version: 0.1.0
+  description: |
+    Màn quản trị hệ thống (role ADMIN, quyền `store.manage`), chốt 14/12/2026. Admin không làm nghiệp vụ của quán:
+    chỉ xem số liệu TỔNG HỢP (không dữ liệu cá nhân của khách) và nhật ký thao tác của chính các quản trị viên.
+    Quán + chủ quán: xem `stores.yaml` (gồm `GET /stores/{id}/overview`); tài khoản chủ quán (khoá, cấp mật khẩu tạm, phiên đăng nhập)
+    và chính sách bảo mật: xem `users.yaml`; đổi mật khẩu của chính mình: `POST /me/password` trong `auth.yaml`.
+    Doanh thu = tổng `totalAmount` hoá đơn PAID / PARTIALLY_REFUNDED theo `paidAt`; tháng tính theo giờ Asia/Ho_Chi_Minh.
+servers:
+  - url: http://localhost:5001/api/v1
+tags:
+  - name: Admin
+paths:
+  /admin/dashboard:
+    get:
+      tags: [Admin]
+      operationId: getAdminDashboard
+      summary: Tổng quan toàn hệ thống
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Số quán, tổng hội viên / nhân viên / chủ quán, tháng này vs tháng trước, 6 tháng gần nhất, xếp hạng quán theo doanh thu tháng này
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      stores: { type: object, properties: { total: { type: integer }, active: { type: integer }, locked: { type: integer } } }
+                      totals: { type: object, properties: { customers: { type: integer }, staff: { type: integer }, owners: { type: integer } } }
+                      openAlerts: { type: integer, description: Số cảnh báo bất thường đang mở }
+                      thisMonth: { $ref: '#/components/schemas/MonthTotals' }
+                      lastMonth: { $ref: '#/components/schemas/MonthTotals' }
+                      monthly: { type: array, items: { $ref: '#/components/schemas/MonthlyStat' } }
+                      storeRanking:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: string }
+                            code: { type: string }
+                            name: { type: string }
+                            status: { type: string, enum: [ACTIVE, LOCKED] }
+                            revenueThisMonth: { type: integer }
+                            invoicesThisMonth: { type: integer }
+                            customers: { type: integer }
+              example:
+                success: true
+                data:
+                  stores: { total: 2, active: 1, locked: 1 }
+                  totals: { customers: 2, staff: 0, owners: 2 }
+                  thisMonth: { revenue: 1400000, invoices: 3, newCustomers: 2 }
+                  lastMonth: { revenue: 100000, invoices: 1, newCustomers: 0 }
+                  monthly:
+                    - { month: '2026-12', revenue: 1400000, invoices: 3, newCustomers: 2, pointsEarned: 140, pointsRedeemed: 30 }
+                  storeRanking:
+                    - { id: 6b1f…, code: CH002, name: Quán B, status: LOCKED, revenueThisMonth: 900000, invoicesThisMonth: 1, customers: 0 }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /admin/audit-logs:
+    get:
+      tags: [Admin]
+      operationId: listAdminAuditLogs
+      summary: Nhật ký thao tác của quản trị viên (mới nhất trước)
+      description: Chỉ thao tác do tài khoản ADMIN thực hiện (STORE_CREATE / STORE_UPDATE / STORE_LOCK / STORE_UNLOCK, USER_LOCK / USER_UNLOCK / USER_RESET_PASSWORD, SECURITY_POLICY_UPDATE...).
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: action, in: query, schema: { type: string, pattern: '^[A-Z_]{2,60}$' } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: Danh sách + meta.actions (các action đã có, để làm bộ lọc)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/AuditLogEntry' } }
+                  meta:
+                    type: object
+                    properties:
+                      page: { type: integer }
+                      limit: { type: integer }
+                      total: { type: integer }
+                      actions: { type: array, items: { type: string } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /admin/alerts:
+    get:
+      tags: [Admin]
+      operationId: listAlerts
+      summary: Cảnh báo bất thường (F1) theo trạng thái
+      description: |
+        Job mỗi giờ quét mọi quán đang mở theo ngưỡng chung (GET/PUT /admin/alert-settings):
+        POINTS_SPIKE (điểm EARN 7 ngày > hệ số × trung bình tuần của 4 tuần trước, và ≥ điểm tối thiểu),
+        MANUAL_ADJUSTMENTS (ADJUSTMENT 7 ngày quá số lần hoặc tổng |điểm|), REFUND_RATE (tiền hoàn 7 ngày > % doanh thu),
+        LOGIN_LOCKOUT (tài khoản chủ quán / nhân viên bị tạm khoá do nhập sai mật khẩu trong 24 giờ).
+        Mỗi quán + loại chỉ 1 cảnh báo OPEN (quét lại thì cập nhật số liệu). Cảnh báo mới → thông báo SYSTEM, referenceType ALERT cho mọi Admin.
+        Sau khi xử lý, cùng quán + loại tạm im 24 giờ. metrics chỉ là số tổng hợp.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [OPEN, RESOLVED], default: OPEN } }
+        - { name: storeId, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: 'data: Alert[]; meta: { page, limit, total, openCount }'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/Alert' } }
+        '403': { $ref: '#/components/responses/Error' }
+  /admin/alerts/scan:
+    post:
+      tags: [Admin]
+      operationId: scanAlerts
+      summary: Quét ngay (không chờ job)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: '{ scanned, created, updated }' }
+  /admin/alerts/{id}/resolve:
+    post:
+      tags: [Admin]
+      operationId: resolveAlert
+      summary: Đánh dấu đã xử lý (ghi chú tuỳ chọn, ≤ 500 ký tự); audit ALERT_RESOLVE
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { note: { type: string, maxLength: 500 } } }
+      responses:
+        '200': { description: Alert đã xử lý }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE ALREADY_RESOLVED' }
+  /admin/alert-settings:
+    get:
+      tags: [Admin]
+      operationId: getAlertSettings
+      summary: Ngưỡng cảnh báo (mặc định nếu chưa lưu; updatedAt null)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: AlertSettings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertSettings' }
+    put:
+      tags: [Admin]
+      operationId: updateAlertSettings
+      summary: Lưu ngưỡng cảnh báo (áp dụng mọi quán); audit ALERT_SETTINGS_UPDATE; meta.changed
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlertSettings' }
+      responses:
+        '200': { description: AlertSettings sau khi lưu }
+        '400': { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Error:
+      description: Lỗi chuẩn (§8.5)
+      content:
+        application/json:
+          schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+  schemas:
+    MonthTotals:
+      type: object
+      properties:
+        revenue: { type: integer }
+        invoices: { type: integer }
+        newCustomers: { type: integer }
+    MonthlyStat:
+      type: object
+      properties:
+        month: { type: string, examples: ['2026-12'] }
+        revenue: { type: integer }
+        invoices: { type: integer }
+        newCustomers: { type: integer }
+        pointsEarned: { type: integer, description: Tổng điểm EARN }
+        pointsRedeemed: { type: integer, description: Điểm dùng đổi quà + đổi voucher (số dương) }
+    AuditLogEntry:
+      type: object
+      properties:
+        id: { type: string }
+        action: { type: string, examples: [STORE_LOCK] }
+        entityType: { type: string, examples: [Store, User, Setting] }
+        entityId: { type: [string, 'null'] }
+        entityLabel: { type: [string, 'null'], examples: ['CH001 · Điểm Hẹn'] }
+        actor: { type: [object, 'null'], properties: { id: { type: string }, fullName: { type: string }, role: { type: string } } }
+        before: { type: [object, 'null'] }
+        after: { type: [object, 'null'] }
+        reason: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+    Alert:
+      type: object
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [POINTS_SPIKE, MANUAL_ADJUSTMENTS, REFUND_RATE, LOGIN_LOCKOUT] }
+        label: { type: string, examples: ['Điểm phát ra tăng đột biến'] }
+        status: { type: string, enum: [OPEN, RESOLVED] }
+        store: { type: object, properties: { id: { type: string }, code: { type: string }, name: { type: string } } }
+        message: { type: string }
+        metrics: { type: object }
+        firstDetectedAt: { type: string, format: date-time }
+        lastDetectedAt: { type: string, format: date-time }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        resolvedBy: { type: [object, 'null'] }
+        note: { type: [string, 'null'] }
+    AlertSettings:
+      type: object
+      required: [pointsSpikeMultiplier, pointsSpikeMinPoints, adjustmentsMaxCount, adjustmentsMaxPoints, refundRateMaxPercent, loginLockoutEnabled]
+      properties:
+        pointsSpikeMultiplier: { type: number, minimum: 1.5, maximum: 20, default: 3 }
+        pointsSpikeMinPoints: { type: integer, minimum: 0, default: 500 }
+        adjustmentsMaxCount: { type: integer, minimum: 1, default: 10 }
+        adjustmentsMaxPoints: { type: integer, minimum: 1, default: 2000 }
+        refundRateMaxPercent: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        loginLockoutEnabled: { type: boolean, default: true }
+        updatedAt: { type: [string, 'null'], format: date-time, readOnly: true }

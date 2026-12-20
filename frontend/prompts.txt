@@ -1,0 +1,3 @@
+1. tạo axios để gọi api, api này cần đăng nhập trả về jwt và token trong vòng 2h /Users/thienphu/Documents/WEBSITE QUẢN LÝ KHÁCH HÀNG /docs-api/auth.yaml
+
+2. taọ 1 file các promt của tôi đã gửi ra 1 file txt

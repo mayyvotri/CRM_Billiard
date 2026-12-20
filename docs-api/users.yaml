@@ -1,0 +1,654 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Users API (Tài khoản nhân viên)
+  version: 0.1.0
+  description: |
+    M32 – Quản lý tài khoản nhân viên & phân quyền (UC-08), khóa / mở khóa (UC-09).
+    Quy ước chung (định dạng response/lỗi, X-Request-Id): xem `docs-api/customers.yaml`.
+
+    **Quyền cần có cho mọi endpoint:** `user.manage` (chủ quán hoặc Admin; không cấp được cho Staff).
+
+    ## Phạm vi theo vai trò (nhiều quán, 14/12/2026)
+    - **Chủ quán (BOSS)**: chỉ thấy / thao tác tài khoản BOSS + STAFF **trong quán của mình**; tài khoản quán khác → `404`.
+      Tạo được mẫu `STAFF`, `MANAGER`; mẫu `BOSS` → `400` (`body.template`): chủ quán chỉ do Admin tạo khi mở quán.
+    - **ADMIN**: chỉ thấy / thao tác tài khoản **chủ quán (BOSS) của mọi quán** (khóa, mở khóa, cấp mật khẩu tạm, nhật ký đăng nhập);
+      `POST /users` → `409 USE_STORE_API` (tạo chủ quán bằng `POST /stores`, xem stores.yaml).
+    - Mỗi dòng có thêm `store: { id, code, name, status } | null`.
+    - `PATCH /users/security-policy` (2FA bắt buộc chủ quán, áp dụng mọi quán) chỉ Admin (`store.manage`); chủ quán chỉ xem.
+
+    ## Khái niệm
+    - `template` (mẫu quyền trên giao diện): `BOSS` (role BOSS, toàn quyền), `STAFF` (Thu ngân),
+      `MANAGER` (Quản lý sảnh = role **STAFF** với bộ quyền mặc định rộng hơn, không phải role riêng).
+    - Ma trận quyền gửi **danh sách quyền thực tế mong muốn**; server tự tính `extraPermissions`
+      (cấp thêm ngoài mặc định) và `revokedPermissions` (thu hồi khỏi mặc định).
+    - Quyền "CHỈ BOSS" (`bossOnly: true` trong catalog): `point.approve`, `user.manage`,
+      `settings.manage`, `integration.manage` – không cấp được cho STAFF.
+    - Quyền mới có hiệu lực ở **lần đăng nhập / làm mới token kế tiếp** của nhân viên (tối đa 2 giờ).
+      Riêng **khóa tài khoản có hiệu lực ngay**: mọi request bằng token cũ trả `401` (`ACCOUNT_DISABLED`).
+    - `presence`: `LOCKED` (đã khóa) > `ON_SHIFT` (đang trong ca mở) > `ONLINE` (có phiên đăng nhập
+      được cấp/làm mới trong 2 giờ qua) > `OFFLINE`.
+    - Mật khẩu tạm chỉ trả về **đúng 1 lần** trong response tạo / cấp lại; hết hạn sau 24 giờ nếu
+      `requirePasswordChange = true` (nhân viên phải đổi ở lần đăng nhập đầu – xem `POST /auth/change-temp-password`).
+servers:
+  - url: http://localhost:5001/api/v1
+    description: Local
+tags:
+  - name: Users
+    description: Tài khoản nhân viên (M32)
+
+paths:
+  /users/{id}/sessions/revoke-all:
+    post:
+      tags: [Users]
+      operationId: revokeAllUserSessions
+      summary: Đăng xuất từ xa mọi phiên (ADMIN với chủ quán; chủ quán với nhân viên)
+      description: |
+        Thu hồi refresh token (revokeReason REMOTE_LOGOUT). Thiết bị bị đăng xuất làm mới token → 401 SESSION_REVOKED
+        mà KHÔNG kéo theo thu hồi phiên khác. Access token đã cấp còn hiệu lực tới khi hết hạn (tối đa 2 giờ); cần chặn ngay thì khoá tài khoản.
+        Audit USER_SESSIONS_REVOKE_ALL. Tự thao tác trên chính mình → 409 SELF_REVOKE.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: '{ revokedSessions }' }
+  /users/{id}/sessions/{sessionId}/revoke:
+    post:
+      tags: [Users]
+      operationId: revokeUserSession
+      summary: Đăng xuất từ xa 1 phiên (audit USER_SESSION_REVOKE)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: '{ revokedSessions }' }
+        '404': { description: Không tìm thấy phiên }
+  /users/permission-catalog:
+    get:
+      tags: [Users]
+      operationId: getPermissionCatalog
+      summary: Danh mục quyền & mẫu quyền cho ma trận phân quyền (UC-08)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Nhóm quyền (kèm nhãn `flag`) và bộ quyền mặc định của từng mẫu
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/PermissionCatalog' }
+              example:
+                success: true
+                data:
+                  groups:
+                    - key: customer
+                      label: Khách hàng & Hội viên
+                      permissions:
+                        - { key: customer.read, label: Xem danh sách & tra cứu hội viên, flag: null, bossOnly: false }
+                        - { key: customer.viewFullPhone, label: Xem đầy đủ số điện thoại khách, flag: SENSITIVE, bossOnly: false }
+                    - key: loyalty
+                      label: Điểm thưởng & Ưu đãi
+                      permissions:
+                        - { key: point.approve, label: Duyệt cấp bù điểm trực tiếp, flag: BOSS_ONLY, bossOnly: true }
+                  templates:
+                    - { key: STAFF, label: Thu ngân / Staff, role: STAFF, permissions: [customer.read, customer.write, invoice.attachCustomer, invoice.cancel, invoice.create, invoice.pay, invoice.update, report.shift, reward.verify, voucher.verify] }
+                    - { key: MANAGER, label: Quản lý sảnh, role: STAFF, permissions: [customer.read, customer.viewFullPhone, customer.write, '...', point.adjust, point.view, shift.manage] }
+                  bossExclusive: [point.approve, user.manage, settings.manage, integration.manage]
+        '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
+
+  /users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      summary: Danh sách, tìm, lọc tài khoản nhân viên (UC-08)
+      description: |
+        Chỉ gồm role STAFF / BOSS (không có khách hàng). `meta.summary` (KPI + số đếm chip lọc)
+        tính trên **toàn bộ** nhân sự, không đổi theo bộ lọc đang chọn. `meta.securityPolicy` = chính sách 2FA hiện hành.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - name: q
+          in: query
+          description: Tìm theo họ tên (không phân biệt hoa thường), email, mã NV (cho phép `#NV-0001`), SĐT (≥ 3 chữ số, bỏ qua dấu cách)
+          schema: { type: string, maxLength: 100 }
+        - { name: template, in: query, schema: { type: string, enum: [BOSS, STAFF, MANAGER] } }
+        - { name: status, in: query, schema: { type: string, enum: [ACTIVE, LOCKED] } }
+        - name: sort
+          in: query
+          schema: { type: string, enum: ['-createdAt', createdAt, fullName, '-fullName', employeeCode, '-employeeCode', '-lastLoginAt'], default: '-createdAt' }
+      responses:
+        '200':
+          description: Danh sách nhân viên
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/StaffUser' } }
+                  meta:
+                    type: object
+                    properties:
+                      page: { type: integer }
+                      limit: { type: integer }
+                      total: { type: integer }
+                      summary: { $ref: '#/components/schemas/StaffSummary' }
+                      securityPolicy: { $ref: '#/components/schemas/SecurityPolicy' }
+              example:
+                success: true
+                data: [{ $ref: '#/components/examples/StaffUserValue' }]
+                meta:
+                  page: 1
+                  limit: 20
+                  total: 4
+                  summary: { total: 4, active: 3, locked: 1, onShift: 1, newThisMonth: 4, byTemplate: { BOSS: 1, STAFF: 2, MANAGER: 1 } }
+                  securityPolicy: { bossTwoFactorRequired: false }
+        '400': { $ref: './customers.yaml#/components/responses/ValidationError' }
+        '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
+    post:
+      tags: [Users]
+      operationId: createUser
+      summary: Tạo tài khoản nhân viên (UC-08)
+      description: |
+        Tạo User + StaffProfile trong 1 transaction, mã NV tự sinh (`NV-0001`...), ghi audit `USER_CREATE`.
+        Trường lạ (`role`, `status`, `employeeCode`...) bị bỏ qua; role suy ra từ `template`.
+        - `permissions` không gửi → dùng quyền mặc định của template (BOSS luôn toàn quyền, bỏ qua `permissions`).
+        - `tempPassword` không gửi → server sinh ngẫu nhiên 12 ký tự đủ mạnh.
+        - `sendCredentials = true` → gửi email thông tin đăng nhập; gửi lỗi vẫn tạo tài khoản, `meta.credentialsSent = false`.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateUserRequest' }
+            example:
+              fullName: Phạm Nhật Minh
+              phone: 0918 234 567
+              email: minh.pham@diemhenbilliards.vn
+              template: STAFF
+              position: Thu ngân ca tối
+              requirePasswordChange: true
+              sendCredentials: true
+      responses:
+        '201':
+          description: Đã tạo; `data.tempPassword` chỉ hiển thị 1 lần (nút "Sao chép")
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    required: [user, tempPassword]
+                    properties:
+                      user: { $ref: '#/components/schemas/StaffUser' }
+                      tempPassword: { type: string }
+                  meta: { type: object, properties: { credentialsSent: { type: boolean } } }
+              example:
+                success: true
+                data: { user: { $ref: '#/components/examples/StaffUserValue' }, tempPassword: 'Kx7@mPq2Ra9t' }
+                meta: { credentialsSent: true }
+        '400':
+          description: |
+            VALIDATION_ERROR – thiếu/sai trường, mật khẩu tạm yếu, quyền không có trong danh mục,
+            hoặc cấp quyền CHỈ BOSS cho Staff (`details[0].forbidden` liệt kê quyền bị từ chối).
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              examples:
+                fields:
+                  value:
+                    success: false
+                    error:
+                      code: VALIDATION_ERROR
+                      message: Dữ liệu không hợp lệ
+                      details:
+                        - { field: body.fullName, message: Họ tên tối thiểu 2 ký tự }
+                        - { field: body.phone, message: Số điện thoại không hợp lệ }
+                        - { field: body.email, message: Email không hợp lệ }
+                bossOnly:
+                  value:
+                    success: false
+                    error:
+                      code: VALIDATION_ERROR
+                      message: 'Quyền chỉ dành cho Boss, không cấp được cho nhân viên: point.approve'
+                      details: [{ field: body.permissions, message: '...', forbidden: [point.approve] }]
+        '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
+        '409':
+          description: DUPLICATE – email hoặc SĐT đã dùng cho tài khoản khác (`details[0].field` = `body.email` / `body.phone`).
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: DUPLICATE, message: Email đã được dùng cho tài khoản khác, details: [{ field: body.email, message: Email đã được dùng cho tài khoản khác }] }
+
+  /users/export:
+    get:
+      tags: [Users]
+      operationId: exportUsers
+      summary: Xuất danh sách nhân viên ra Excel (TC-M32-18)
+      description: Cùng bộ lọc với `GET /users` (không phân trang, tối đa 5000 dòng). Ghi audit `USER_EXPORT`.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: template, in: query, schema: { type: string, enum: [BOSS, STAFF, MANAGER] } }
+        - { name: status, in: query, schema: { type: string, enum: [ACTIVE, LOCKED] } }
+        - { name: sort, in: query, schema: { type: string, default: '-createdAt' } }
+      responses:
+        '200':
+          description: 'File `nhan-vien-YYYYMMDD.xlsx` (sheet "Nhân viên": Mã NV, Họ tên, Email, SĐT, Vai trò, Chức danh, Trạng thái, Đăng nhập gần nhất, Lý do khóa)'
+          headers:
+            Content-Disposition: { schema: { type: string }, example: 'attachment; filename="nhan-vien-20261123.xlsx"' }
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        '400': { $ref: './customers.yaml#/components/responses/ValidationError' }
+        '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
+
+  /users/security-policy:
+    get:
+      tags: [Users]
+      operationId: getSecurityPolicy
+      summary: Chính sách bảo mật nhân sự (nhãn "Chính sách xác thực 2FA")
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Chính sách hiện hành (mặc định tắt 2FA)
+          content:
+            application/json:
+              schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/SecurityPolicy' } } }
+              example: { success: true, data: { bossTwoFactorRequired: false } }
+        '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
+    patch:
+      tags: [Users]
+      operationId: updateSecurityPolicy
+      summary: Bật / tắt 2FA bắt buộc cho Boss (TC-M32-32)
+      description: |
+        Bật → Boss đăng nhập phải nhập mã 6 số gửi qua email (`POST /auth/login/2fa`). Staff không bị ảnh hưởng.
+        Ghi audit `SECURITY_POLICY_UPDATE`; gửi giá trị như cũ → `meta.changed = false`.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecurityPolicy' }
+            example: { bossTwoFactorRequired: true }
+      responses:
+        '200':
+          description: Chính sách sau khi lưu
+          content:
+            application/json:
+              example: { success: true, data: { bossTwoFactorRequired: true }, meta: { changed: true } }
+        '400': { $ref: './customers.yaml#/components/responses/ValidationError' }
+        '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
+
+  /users/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{24}$' } }
+    get:
+      tags: [Users]
+      operationId: getUser
+      summary: Chi tiết tài khoản nhân viên
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Tài khoản
+          content:
+            application/json:
+              schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/StaffUser' } } }
+              example: { success: true, data: { $ref: '#/components/examples/StaffUserValue' } }
+        '400': { $ref: './customers.yaml#/components/responses/ValidationError' }
+        '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Users]
+      operationId: updateUser
+      summary: Sửa hồ sơ nhân viên (họ tên, SĐT, chức danh)
+      description: Email và mã NV không sửa được. Không đổi gì → `meta.changed = false`. Audit `USER_UPDATE` chỉ ghi tên trường đổi.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                fullName: { type: string, minLength: 2, maxLength: 100 }
+                phone: { type: string }
+                position: { type: [string, 'null'], maxLength: 60 }
+            example: { fullName: Lê Thị Mai, position: Thu ngân ca tối }
+      responses:
+        '200':
+          description: Hồ sơ sau khi lưu
+          content:
+            application/json:
+              example: { success: true, data: { $ref: '#/components/examples/StaffUserValue' }, meta: { changed: true } }
+        '400': { $ref: './customers.yaml#/components/responses/ValidationError' }
+        '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: DUPLICATE – SĐT đã dùng cho tài khoản khác
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: DUPLICATE, message: Số điện thoại đã được dùng cho tài khoản khác, details: [{ field: body.phone, message: Số điện thoại đã được dùng cho tài khoản khác }] } }
+
+  /users/{id}/permissions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [Users]
+      operationId: updateUserPermissions
+      summary: Cập nhật ma trận quyền của nhân viên (UC-08)
+      description: |
+        Gửi danh sách quyền thực tế mong muốn. Nút "Dùng quyền mặc định theo vai trò" = gửi
+        `templates[x].permissions` từ catalog. `template` (tùy chọn) đổi mẫu STAFF ↔ MANAGER.
+        Ghi audit `USER_PERMISSIONS_UPDATE` (before/after). Không đổi gì → `meta.changed = false`.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [permissions]
+              properties:
+                permissions: { type: array, items: { type: string } }
+                template: { type: string, enum: [STAFF, MANAGER] }
+            example: { permissions: [customer.write, invoice.create, invoice.pay, invoice.update, report.shift, reward.verify, voucher.verify], template: STAFF }
+      responses:
+        '200':
+          description: Tài khoản sau khi cập nhật quyền
+          content:
+            application/json:
+              example:
+                success: true
+                data: { $ref: '#/components/examples/StaffUserValue' }
+                meta: { changed: true }
+        '400':
+          description: VALIDATION_ERROR – quyền không có trong danh mục, hoặc quyền CHỈ BOSS (`details[0].forbidden`)
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+        '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: INVALID_STATE (`BOSS_FULL_ACCESS`) – tài khoản BOSS luôn toàn quyền, không chỉnh ma trận
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: INVALID_STATE, message: 'Tài khoản BOSS luôn có toàn quyền, không chỉnh ma trận quyền', details: [{ reason: BOSS_FULL_ACCESS }] } }
+
+  /users/{id}/status:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [Users]
+      operationId: updateUserStatus
+      summary: Khóa / mở khóa tài khoản nhân viên (UC-09)
+      description: |
+        - Khóa (`LOCKED`) bắt buộc `reason` (≥ 3 ký tự): thu hồi ngay mọi phiên (POS, app, web) –
+          `meta.revokedSessions`; token đang dùng của nhân viên bị 401 ngay; ghi audit `USER_LOCK` kèm lý do.
+        - Mở khóa (`ACTIVE`): `reason` tùy chọn; audit `USER_UNLOCK`.
+        - Tài khoản đã ở trạng thái đích → `200`, `meta.changed = false` ("Không có thay đổi").
+        - Không được tự khóa chính mình (`409 SELF_LOCK`) – giao diện vô hiệu nút ở dòng có `isSelf = true`.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [ACTIVE, LOCKED] }
+                reason: { type: string, maxLength: 300 }
+            example: { status: LOCKED, reason: Nghỉ việc / Chấm dứt hợp đồng lao động }
+      responses:
+        '200':
+          description: Trạng thái sau khi đổi
+          content:
+            application/json:
+              example:
+                success: true
+                data: { $ref: '#/components/examples/LockedUserValue' }
+                meta: { changed: true, revokedSessions: 2 }
+        '400':
+          description: 'VALIDATION_ERROR – khóa mà thiếu lý do (field = body.reason)'
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: VALIDATION_ERROR, message: Dữ liệu không hợp lệ, details: [{ field: body.reason, message: Vui lòng chọn hoặc nhập lý do khóa tài khoản }] } }
+        '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            INVALID_STATE – `SELF_LOCK` (tự khóa chính mình) hoặc `CONCURRENT_UPDATE` (người khác vừa đổi trạng thái, tải lại).
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: INVALID_STATE, message: Bạn không thể tự khóa tài khoản của chính mình, details: [{ reason: SELF_LOCK }] } }
+
+  /users/{id}/reset-password:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Users]
+      operationId: resetUserPassword
+      summary: Cấp lại mật khẩu tạm (TC-M32-13)
+      description: |
+        Sinh mật khẩu tạm mới (trả 1 lần), mật khẩu cũ mất hiệu lực, thu hồi mọi phiên, audit `USER_RESET_PASSWORD`.
+        Không áp dụng cho chính mình (`SELF_RESET`) hoặc tài khoản đang khóa (`ACCOUNT_LOCKED`) → 409.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                requirePasswordChange: { type: boolean, default: true }
+                sendCredentials: { type: boolean, default: true }
+            example: {}
+      responses:
+        '200':
+          description: Mật khẩu tạm mới
+          content:
+            application/json:
+              example:
+                success: true
+                data: { user: { $ref: '#/components/examples/StaffUserValue' }, tempPassword: 'Hn4#tWq8ZbLm' }
+                meta: { credentialsSent: true, revokedSessions: 1 }
+        '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: INVALID_STATE – `SELF_RESET` hoặc `ACCOUNT_LOCKED`
+          content:
+            application/json:
+              schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+
+  /users/{id}/sessions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Users]
+      operationId: listUserSessions
+      summary: Nhật ký truy cập – các phiên đăng nhập của nhân viên (TC-M32-31)
+      description: 50 phiên gần nhất, mới nhất trước. Không trả token / hash.
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Danh sách phiên
+          content:
+            application/json:
+              schema: { type: object, properties: { success: { type: boolean }, data: { type: array, items: { $ref: '#/components/schemas/UserSession' } } } }
+              example:
+                success: true
+                data:
+                  - { id: 6741b2c3d4e5f6a7b8c9d0e1, ip: 14.161.22.40, device: Chrome · macOS, userAgent: 'Mozilla/5.0 ...', createdAt: '2026-11-23T12:20:00.000Z', expiresAt: '2026-12-23T12:20:00.000Z', revokedAt: null, active: true }
+        '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+
+  responses:
+    NotFound:
+      description: NOT_FOUND – không có tài khoản STAFF/BOSS với id này (khách hàng không quản lý ở đây)
+      content:
+        application/json:
+          schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: NOT_FOUND, message: Không tìm thấy tài khoản nhân viên } }
+
+  schemas:
+    StaffUser:
+      type: object
+      required: [id, employeeCode, fullName, email, phone, role, template, templateLabel, position, permissions, extraPermissions, revokedPermissions, status, presence, lastLoginAt, lastLogin, lockReason, lockedAt, mustChangePassword, tempPasswordExpiresAt, isSelf, createdAt]
+      properties:
+        id: { type: string }
+        employeeCode: { type: [string, 'null'], description: 'NV-0001; null với tài khoản tạo trước M32' }
+        fullName: { type: string }
+        email: { type: string }
+        phone: { type: [string, 'null'] }
+        role: { type: string, enum: [BOSS, STAFF] }
+        template: { type: string, enum: [BOSS, STAFF, MANAGER] }
+        templateLabel: { type: string, example: Thu ngân / Staff }
+        position: { type: [string, 'null'] }
+        permissions: { type: array, items: { type: string }, description: Quyền thực tế (đã sắp xếp) }
+        extraPermissions: { type: array, items: { type: string } }
+        revokedPermissions: { type: array, items: { type: string } }
+        status: { type: string, enum: [ACTIVE, LOCKED, INACTIVE, PENDING_VERIFICATION] }
+        presence: { type: string, enum: [LOCKED, ON_SHIFT, ONLINE, OFFLINE] }
+        lastLoginAt: { type: [string, 'null'], format: date-time }
+        lastLogin:
+          type: [object, 'null']
+          properties:
+            ip: { type: [string, 'null'] }
+            device: { type: [string, 'null'], example: Chrome · macOS }
+        lockReason: { type: [string, 'null'] }
+        lockedAt: { type: [string, 'null'], format: date-time }
+        mustChangePassword: { type: boolean }
+        tempPasswordExpiresAt: { type: [string, 'null'], format: date-time }
+        isSelf: { type: boolean, description: true = dòng của Boss đang đăng nhập (hiện nhãn "BẠN", khóa nút khóa) }
+        createdAt: { type: string, format: date-time }
+    StaffSummary:
+      type: object
+      properties:
+        total: { type: integer }
+        active: { type: integer }
+        locked: { type: integer }
+        onShift: { type: integer, description: Số nhân sự đang trong ca mở }
+        newThisMonth: { type: integer, description: Tạo trong tháng hiện tại (giờ VN) }
+        byTemplate: { type: object, properties: { BOSS: { type: integer }, STAFF: { type: integer }, MANAGER: { type: integer } } }
+    SecurityPolicy:
+      type: object
+      required: [bossTwoFactorRequired]
+      properties:
+        bossTwoFactorRequired: { type: boolean }
+    CreateUserRequest:
+      type: object
+      required: [fullName, phone, email]
+      properties:
+        fullName: { type: string, minLength: 2, maxLength: 100 }
+        phone: { type: string, description: 'SĐT VN, chuẩn hoá về 0xxxxxxxxx' }
+        email: { type: string, format: email, description: Email công việc (dùng để đăng nhập) }
+        template: { type: string, enum: [BOSS, STAFF, MANAGER], default: STAFF }
+        position: { type: string, maxLength: 60 }
+        permissions: { type: array, items: { type: string } }
+        tempPassword: { type: string, description: 'Theo quy tắc mật khẩu; bỏ trống để server tự sinh' }
+        requirePasswordChange: { type: boolean, default: true }
+        sendCredentials: { type: boolean, default: true }
+    PermissionCatalog:
+      type: object
+      properties:
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string }
+              label: { type: string }
+              permissions:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    key: { type: string }
+                    label: { type: string }
+                    flag: { type: [string, 'null'], enum: [SENSITIVE, NEEDS_BOSS, BOSS_ONLY, null] }
+                    bossOnly: { type: boolean }
+        templates:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string, enum: [BOSS, STAFF, MANAGER] }
+              label: { type: string }
+              role: { type: string }
+              permissions: { type: array, items: { type: string } }
+        bossExclusive: { type: array, items: { type: string } }
+    UserSession:
+      type: object
+      properties:
+        id: { type: string }
+        ip: { type: [string, 'null'] }
+        device: { type: [string, 'null'] }
+        userAgent: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        revokedAt: { type: [string, 'null'], format: date-time }
+        active: { type: boolean }
+
+  examples:
+    StaffUserValue:
+      value:
+        id: 6741a1f2c3b4d5e6f7a8b9c0
+        employeeCode: NV-0002
+        fullName: Lê Thị Mai
+        email: mai.le@diemhenbilliards.vn
+        phone: '0987654321'
+        role: STAFF
+        template: STAFF
+        templateLabel: Thu ngân / Staff
+        position: Thu ngân ca tối
+        permissions: [customer.read, customer.write, invoice.attachCustomer, invoice.cancel, invoice.create, invoice.pay, invoice.update, report.shift, reward.verify, voucher.verify]
+        extraPermissions: []
+        revokedPermissions: []
+        status: ACTIVE
+        presence: ONLINE
+        lastLoginAt: '2026-11-23T12:20:00.000Z'
+        lastLogin: { ip: 14.161.22.40, device: Chrome · Windows }
+        lockReason: null
+        lockedAt: null
+        mustChangePassword: false
+        tempPasswordExpiresAt: null
+        isSelf: false
+        createdAt: '2026-11-01T02:00:00.000Z'
+    LockedUserValue:
+      value:
+        id: 6741a1f2c3b4d5e6f7a8b9c0
+        employeeCode: NV-0002
+        fullName: Lê Thị Mai
+        status: LOCKED
+        presence: LOCKED
+        lockReason: Nghỉ việc / Chấm dứt hợp đồng lao động
+        lockedAt: '2026-11-23T12:40:00.000Z'
+        isSelf: false

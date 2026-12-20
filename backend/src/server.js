@@ -1,0 +1,31 @@
+import app from './app.js';
+import { connectDB } from './config/database.js';
+import { startReconciliationScheduler } from './jobs/reconciliation.job.js';
+import { startRedemptionExpiryJob } from './jobs/redemption-expiry.job.js';
+import { startReportScheduleJob } from './jobs/report-schedule.job.js';
+import { startTierDowngradeJob } from './jobs/tier-downgrade.job.js';
+import { startAlertJob } from './jobs/alert.job.js';
+
+const PORT = process.env.PORT || 5001;
+
+// Kết nối database trước, thành công mới mở cổng nhận request
+connectDB()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`Server chạy tại http://localhost:${PORT}`);
+    });
+    // Job đối soát sổ cái điểm theo lịch (M22)
+    startReconciliationScheduler();
+    // Job hết hạn lượt đổi quà chưa nhận (UC-66)
+    startRedemptionExpiryJob();
+    // Gửi báo cáo tự động theo lịch (UC-59)
+    startReportScheduleJob();
+    // Tụt hạng thành viên khi khách không hoạt động (từng quán)
+    startTierDowngradeJob();
+    // Cảnh báo bất thường cho Admin (F1)
+    startAlertJob();
+  })
+  .catch((err) => {
+    console.error('Không kết nối được MongoDB:', err.message);
+    process.exit(1);
+  });

@@ -1,0 +1,195 @@
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import request from 'supertest';
+import { Types } from 'mongoose';
+import { startTestDB, stopTestDB, clearDB, signToken } from './setup.js';
+import app from '../src/app.js';
+import { AuditLog } from '../src/models/AuditLog.js';
+import { PointConfig } from '../src/models/PointConfig.js';
+import { Customer } from '../src/models/Customer.js';
+import { Notification } from '../src/models/Notification.js';
+import { PointTransaction } from '../src/models/PointTransaction.js';
+import { Reward } from '../src/models/Reward.js';
+import { RewardRedemption } from '../src/models/RewardRedemption.js';
+
+// Màn "Tích & Đổi điểm": POST /customers/:id/redemptions – chủ quán đổi quà hộ khách tại quầy (UC-36)
+const url = (id) => `/api/v1/customers/${id}/redemptions`;
+const newKey = () => crypto.randomUUID();
+const bossId = new Types.ObjectId();
+const BOSS = `Bearer ${signToken({ role: 'BOSS', userId: bossId, permissions: ['customer.read', 'reward.verify'] })}`;
+
+let seq = 0;
+async function makeCustomer(overrides = {}) {
+  seq += 1;
+  return Customer.create({
+    customerCode: `KH${String(seq).padStart(6, '0')}`,
+    fullName: 'Nguyễn Văn Minh',
+    phone: `09${String(seq).padStart(8, '0')}`,
+    userId: new Types.ObjectId(),
+    ...overrides,
+  });
+}
+const makeReward = (extra = {}) =>
+  Reward.create({ name: '01 Giờ chơi Pocket', requiredPoints: 450, quantity: 10, remainingQuantity: 10, pickupDays: 7, ...extra });
+
+const redeem = (customerId, body, { token = BOSS, key = newKey() } = {}) =>
+  request(app).post(url(customerId)).set('Authorization', token).set('Idempotency-Key', key).send(body);
+
+describe('POST /customers/:id/redemptions (đổi quà tại quầy)', () => {
+  before(startTestDB);
+  after(stopTestDB);
+  beforeEach(clearDB);
+
+  it('201: trừ điểm khách, tồn kho −1, lượt PENDING + mã nhận quà; sổ cái REDEEM ghi người thực hiện; audit + báo khách', async () => {
+    const c = await makeCustomer({ pointBalance: 1000 });
+    const r = await makeReward();
+    const res = await redeem(c._id, { rewardId: r._id.toString(), pointsUsed: 1 }); // pointsUsed bị bỏ qua
+
+    assert.equal(res.status, 201);
+    const d = res.body.data;
+    assert.equal(d.pointBalance, 550);
+    assert.equal(d.remainingQuantity, 9);
+    assert.equal(d.redemption.status, 'PENDING');
+    assert.equal(d.redemption.pointsUsed, 450);
+    assert.match(d.redemption.redemptionCode, /^RED-\d{4}-00001$/);
+
+    assert.equal((await Customer.findById(c._id)).pointBalance, 550);
+    const pt = await PointTransaction.findOne({ customerId: c._id });
+    assert.equal(pt.type, 'REDEEM');
+    assert.equal(pt.points, -450);
+    assert.equal(pt.performedBy.toString(), bossId.toString());
+
+    const log = await AuditLog.findOne({ action: 'REWARD_REDEEM_AT_COUNTER' });
+    assert.equal(log.actorId.toString(), bossId.toString());
+    assert.equal(log.after.customerCode, c.customerCode);
+    assert.equal(log.after.fullName, undefined); // không chép dữ liệu cá nhân
+
+    const notes = await Notification.find({ userId: c.userId });
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].title, 'Đổi quà thành công');
+  });
+
+  it('khách chưa có tài khoản → vẫn đổi được, không tạo thông báo', async () => {
+    const c = await makeCustomer({ pointBalance: 500, userId: null });
+    const r = await makeReward();
+    const res = await redeem(c._id, { rewardId: r._id.toString() });
+    assert.equal(res.status, 201);
+    assert.equal(await Notification.countDocuments(), 0);
+  });
+
+  it('không đủ điểm → 422 INSUFFICIENT_POINTS, không trừ gì', async () => {
+    const c = await makeCustomer({ pointBalance: 100 });
+    const r = await makeReward();
+    const res = await redeem(c._id, { rewardId: r._id.toString() });
+    assert.equal(res.status, 422);
+    assert.equal(res.body.error.code, 'INSUFFICIENT_POINTS');
+    assert.equal((await Customer.findById(c._id)).pointBalance, 100);
+    assert.equal((await Reward.findById(r._id)).remainingQuantity, 10);
+    assert.equal(await RewardRedemption.countDocuments(), 0);
+    assert.equal(await AuditLog.countDocuments({ action: 'REWARD_REDEEM_AT_COUNTER' }), 0);
+  });
+
+  it('hết quà → 409 SOLD_OUT; quà không tồn tại → 404', async () => {
+    const c = await makeCustomer({ pointBalance: 1000 });
+    const r = await makeReward({ remainingQuantity: 0 });
+    const sold = await redeem(c._id, { rewardId: r._id.toString() });
+    assert.equal(sold.status, 409);
+    assert.equal(sold.body.error.code, 'SOLD_OUT');
+    const none = await redeem(c._id, { rewardId: new Types.ObjectId().toString() });
+    assert.equal(none.status, 404);
+    assert.equal((await Customer.findById(c._id)).pointBalance, 1000);
+  });
+
+  it('khách không tồn tại / đã gộp → 404; khách bị khoá → 423 ACCOUNT_LOCKED', async () => {
+    const r = await makeReward();
+    const missing = await redeem(new Types.ObjectId(), { rewardId: r._id.toString() });
+    assert.equal(missing.status, 404);
+    const merged = await makeCustomer({ pointBalance: 1000, status: 'MERGED' });
+    assert.equal((await redeem(merged._id, { rewardId: r._id.toString() })).status, 404);
+    const locked = await makeCustomer({ pointBalance: 1000, status: 'LOCKED' });
+    const res = await redeem(locked._id, { rewardId: r._id.toString() });
+    assert.equal(res.body.error.code, 'ACCOUNT_LOCKED');
+    assert.equal((await Customer.findById(locked._id)).pointBalance, 1000);
+  });
+
+  it('cùng Idempotency-Key gửi 2 lần → chỉ trừ điểm 1 lần, trả lại đúng kết quả cũ', async () => {
+    const c = await makeCustomer({ pointBalance: 1000 });
+    const r = await makeReward();
+    const key = newKey();
+    const a = await redeem(c._id, { rewardId: r._id.toString() }, { key });
+    const b = await redeem(c._id, { rewardId: r._id.toString() }, { key });
+    assert.equal(a.status, 201);
+    assert.equal(b.status, 201);
+    assert.equal(b.headers['idempotent-replay'], 'true');
+    assert.equal(b.body.data.redemption.id, a.body.data.redemption.id);
+    assert.equal((await Customer.findById(c._id)).pointBalance, 550);
+    assert.equal(await RewardRedemption.countDocuments(), 1);
+  });
+
+  it('tồn kho 1, đổi cho 2 khách cùng lúc → chỉ 1 thành công, tồn kho không âm', async () => {
+    const c1 = await makeCustomer({ pointBalance: 1000 });
+    const c2 = await makeCustomer({ pointBalance: 1000 });
+    const r = await makeReward({ quantity: 1, remainingQuantity: 1 });
+    const res = await Promise.all([redeem(c1._id, { rewardId: r._id.toString() }), redeem(c2._id, { rewardId: r._id.toString() })]);
+    assert.deepEqual(res.map((x) => x.status).sort(), [201, 409]);
+    assert.equal((await Reward.findById(r._id)).remainingQuantity, 0);
+    assert.equal(await RewardRedemption.countDocuments(), 1);
+  });
+
+  it('thiếu Idempotency-Key / rewardId sai → 400; thiếu token → 401; thiếu quyền → 403', async () => {
+    const c = await makeCustomer({ pointBalance: 1000 });
+    const r = await makeReward();
+    const noKey = await request(app).post(url(c._id)).set('Authorization', BOSS).send({ rewardId: r._id.toString() });
+    assert.equal(noKey.status, 400);
+    const bad = await redeem(c._id, { rewardId: 'abc' });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.error.code, 'VALIDATION_ERROR');
+    assert.equal((await request(app).post(url(c._id)).send({ rewardId: r._id.toString() })).status, 401);
+    const cus = `Bearer ${signToken({ role: 'CUSTOMER', permissions: [] })}`;
+    assert.equal((await redeem(c._id, { rewardId: r._id.toString() }, { token: cus })).status, 403);
+    // Có xem khách nhưng thiếu reward.verify → 403
+    const readOnly = `Bearer ${signToken({ role: 'CUSTOMER', permissions: ['customer.read'] })}`;
+    assert.equal((await redeem(c._id, { rewardId: r._id.toString() }, { token: readOnly })).status, 403);
+  });
+});
+
+// Tích điểm tại quầy: chỉ nhập tổng tiền → 1 dòng nhập tự do (có thể là tiền giờ chơi TABLE_POCKET / TABLE_CARAM),
+// tạo hóa đơn rồi thanh toán; backend tự cộng điểm theo cấu hình đang chạy.
+describe('Tích điểm tại quầy: POST /invoices (dòng tổng tiền) + /pay', () => {
+  before(startTestDB);
+  after(stopTestDB);
+  beforeEach(clearDB);
+
+  const BOSS_INV = `Bearer ${signToken({ role: 'BOSS', permissions: ['invoice.create', 'invoice.pay'] })}`;
+
+  it('dòng TABLE_POCKET nhập tổng tiền → thanh toán cộng điểm theo cấu hình chỉ tính giờ chơi', async () => {
+    await PointConfig.create({ name: 'Giờ chơi', conversionAmount: 10000, pointsPerUnit: 1, eligibleCategories: ['TABLE_POCKET', 'TABLE_CARAM'], startAt: new Date(Date.now() - 86400000), status: 'ACTIVE' });
+    const c = await makeCustomer({ pointBalance: 10 });
+    const created = await request(app)
+      .post('/api/v1/invoices')
+      .set('Authorization', BOSS_INV)
+      .set('Idempotency-Key', newKey())
+      .send({ customerId: c._id.toString(), area: 'POCKET', items: [{ name: 'Tiền giờ chơi Pocket', category: 'TABLE_POCKET', quantity: 1, unitPrice: 255000 }] });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.data.totalAmount, 255000);
+    assert.equal(created.body.data.pointsPreview, 25);
+    assert.equal(created.body.data.items[0].isTableTime, true);
+
+    const paid = await request(app).post(`/api/v1/invoices/${created.body.data.id}/pay`).set('Authorization', BOSS_INV).set('Idempotency-Key', newKey()).send({ paymentMethod: 'CASH' });
+    assert.equal(paid.status, 200);
+    assert.equal(paid.body.data.status, 'PAID');
+    assert.equal(paid.body.data.pointsEarned, 25);
+    assert.equal((await Customer.findById(c._id)).pointBalance, 35);
+  });
+
+  it('nhóm không hợp lệ → 400 VALIDATION_ERROR', async () => {
+    const res = await request(app)
+      .post('/api/v1/invoices')
+      .set('Authorization', BOSS_INV)
+      .set('Idempotency-Key', newKey())
+      .send({ items: [{ name: 'x', category: 'TABLE_VIP', quantity: 1, unitPrice: 1000 }] });
+    assert.equal(res.status, 400);
+    assert.equal(res.body.error.code, 'VALIDATION_ERROR');
+  });
+});

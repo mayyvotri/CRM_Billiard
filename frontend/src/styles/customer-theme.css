@@ -1,0 +1,228 @@
+/* Giao diện khách hàng tông tối + đỏ, đồng bộ màn Đăng nhập (thẻ kính tối, nút đỏ gradient, điểm vàng ánh kim).
+   Chỉ áp dụng trong .cust-theme (CustomerLayout): định nghĩa lại các biến màu Stitch → mọi màn khách hàng đổi màu
+   mà không phải sửa từng class. Màn Admin/Chủ quán/Nhân viên không bị ảnh hưởng.
+   Hiệu ứng "liquid": khối chất lỏng trôi + biến dạng ở nền, lớp kim loại lỏng trên thẻ hội viên, sóng ở thanh hạng. */
+
+.cust-theme {
+  color-scheme: dark;
+  /* Nền + thẻ kính */
+  --color-surface: #0b0b0f;
+  --color-surface-dim: #08080b;
+  --color-surface-container-lowest: rgba(15, 18, 28, 0.66);
+  --color-surface-container-low: rgba(255, 255, 255, 0.05);
+  --color-surface-container: rgba(255, 255, 255, 0.08);
+  --color-surface-container-high: rgba(255, 255, 255, 0.12);
+  --color-surface-container-highest: rgba(255, 255, 255, 0.16);
+  --color-surface-variant: rgba(255, 255, 255, 0.1);
+  /* Chữ */
+  --color-on-surface: #f8fafc;
+  --color-on-surface-variant: #cbd5e1;
+  --color-outline: #94a3b8;
+  --color-outline-variant: rgba(255, 255, 255, 0.18);
+  /* Màu nhấn đỏ (thay xanh lá) */
+  --color-primary: #991b1b;
+  --color-primary-container: #dc2626;
+  --color-on-primary: #ffffff;
+  --color-on-primary-container: #fecaca;
+  --color-primary-fixed: rgba(248, 113, 113, 0.18);
+  --color-primary-fixed-dim: #fca5a5;
+  --color-on-primary-fixed: #fecaca;
+  --color-inverse-primary: #fca5a5;
+  --color-surface-tint: #ef4444;
+  --color-inverse-surface: #1c0a0e;
+  --color-inverse-on-surface: #f8fafc;
+  /* Vàng ánh kim cho điểm/hạng */
+  --color-secondary: #fbbf24;
+  --color-on-secondary: #261a00;
+  /* Tím than làm màu phụ cho gradient */
+  --color-tertiary: #6d28d9;
+  --color-tertiary-container: #7c3aed;
+  --color-tertiary-fixed: rgba(192, 132, 252, 0.2);
+  --color-on-tertiary-container: #e9d5ff;
+  --color-on-tertiary-fixed-variant: #d8b4fe;
+  /* Lỗi */
+  --color-error: #f87171;
+  --color-error-container: rgba(239, 68, 68, 0.16);
+  --color-on-error-container: #fecaca;
+  --color-on-error: #ffffff;
+  /* Accent (tím cũ) → đỏ */
+  --color-accent: #ef4444;
+  --color-accent-strong: #dc2626;
+  --color-accent-mid: #f43f5e;
+  --color-accent-end: #fb7185;
+
+  position: relative;
+  isolation: isolate;
+  background-color: #0b0b0f;
+}
+
+/* Chữ màu nhấn trên nền tối: đỏ nhạt như link màn Đăng nhập (red-300) */
+.cust-theme .text-primary {
+  color: #fca5a5;
+}
+.cust-theme .text-primary-container {
+  color: #f87171;
+}
+
+/* Chữ sáng trên banner màu (code cũ dùng màu nền sáng làm màu chữ) */
+.cust-theme .text-surface-container-high {
+  color: #e2e8f0;
+}
+
+/* "primary-fixed" vốn là nền nhạt; khi dùng làm màu chữ thì cần đỏ nhạt đọc được */
+.cust-theme .text-primary-fixed {
+  color: #fecaca;
+}
+
+/* Lớp nền mờ sau hộp thoại: đen thay vì trắng (on-surface giờ là màu chữ trắng) */
+.cust-theme .bg-on-surface\/40 {
+  background-color: rgba(0, 0, 0, 0.6);
+}
+
+/* Popup / menu / hộp thoại: kính tối gần đục để không nhìn xuyên nội dung phía sau */
+.cust-theme :is([role='dialog'], [role='menu']) {
+  background-color: rgba(18, 20, 28, 0.96);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 24px 60px rgba(0, 0, 0, 0.6);
+}
+
+/* Thẻ kính tối: làm nhoè nền phía sau + viền trắng mờ + bóng sâu */
+.cust-theme .bg-surface-container-lowest {
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 18px 44px rgba(0, 0, 0, 0.45);
+}
+
+/* Nút / mục đang chọn màu nhấn: gradient đỏ chuyển động như nút Đăng nhập */
+.cust-theme .bg-primary-container {
+  background-image: linear-gradient(120deg, #dc2626, #991b1b, #ef4444);
+  background-size: 200% 200%;
+  animation: cust-gradient 4s ease infinite;
+}
+
+/* Khối nền gradient "chảy" (banner chào, thẻ ví...) */
+.cust-flow {
+  background-size: 220% 220%;
+  animation: cust-gradient 10s ease infinite;
+}
+@keyframes cust-gradient {
+  0%,
+  100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+/* ===== Nền chất lỏng (LiquidBackground) ===== */
+.cust-liquid {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background-color: #0b0b0f;
+}
+.cust-liquid-logo {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  opacity: 0.1;
+  filter: blur(6px) saturate(1.2);
+}
+.cust-liquid-blobs {
+  position: absolute;
+  inset: -10%;
+  filter: blur(60px);
+}
+.cust-blob {
+  position: absolute;
+  opacity: 0.55;
+  border-radius: 42% 58% 63% 37% / 41% 44% 56% 59%;
+  animation:
+    cust-morph 18s ease-in-out infinite,
+    cust-drift 26s ease-in-out infinite alternate;
+}
+.cust-blob--1 { top: 2%; left: 6%; width: 38vw; height: 38vw; background: radial-gradient(circle at 30% 30%, #ef4444, #7f1d1d 70%); }
+.cust-blob--2 { top: 40%; right: 2%; width: 42vw; height: 42vw; background: radial-gradient(circle at 60% 40%, #6d28d9, #2e1065 70%); animation-delay: -6s, -10s; opacity: 0.45; }
+.cust-blob--3 { bottom: -6%; left: 28%; width: 34vw; height: 34vw; background: radial-gradient(circle at 40% 60%, #be123c, #4c0519 70%); animation-delay: -12s, -4s; }
+.cust-blob--4 { top: 18%; left: 48%; width: 20vw; height: 20vw; background: radial-gradient(circle, #f59e0b, #78350f 70%); opacity: 0.22; animation-delay: -3s, -16s; }
+@keyframes cust-morph {
+  0%, 100% { border-radius: 42% 58% 63% 37% / 41% 44% 56% 59%; }
+  33% { border-radius: 63% 37% 41% 59% / 57% 61% 39% 43%; }
+  66% { border-radius: 38% 62% 55% 45% / 35% 52% 48% 65%; }
+}
+@keyframes cust-drift {
+  0% { transform: translate(0, 0) rotate(0deg) scale(1); }
+  50% { transform: translate(6vw, 4vh) rotate(60deg) scale(1.12); }
+  100% { transform: translate(-4vw, -3vh) rotate(-30deg) scale(0.92); }
+}
+/* Lớp phủ tối như màn Đăng nhập để chữ luôn đọc rõ */
+.cust-liquid-veil {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, rgba(11, 11, 15, 0.35), rgba(11, 11, 15, 0.78));
+}
+
+/* ===== Thẻ hội viên: kim loại lỏng gợn chảy qua ===== */
+.cust-liquid-metal {
+  position: absolute;
+  inset: -40%;
+  pointer-events: none;
+  background:
+    radial-gradient(closest-side, rgba(254, 191, 20, 0.22), transparent 70%) 20% 30% / 45% 45% no-repeat,
+    radial-gradient(closest-side, rgba(239, 68, 68, 0.35), transparent 70%) 75% 65% / 55% 55% no-repeat,
+    linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, 0.12) 48%, transparent 56%);
+  mix-blend-mode: screen;
+  animation: cust-metal 9s ease-in-out infinite alternate;
+}
+@keyframes cust-metal {
+  0% { transform: translate(-8%, -4%) rotate(0deg); }
+  100% { transform: translate(8%, 6%) rotate(12deg); }
+}
+
+/* ===== Thanh tiến độ hạng: chất lỏng đỏ có sóng ===== */
+.cust-wave-track {
+  position: relative;
+  height: 14px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+.cust-wave-fill {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #991b1b, #ef4444 70%, #fbbf24);
+  transition: width 1.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cust-wave-fill svg {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  width: 200%;
+  height: 10px;
+  animation: cust-wave 2.4s linear infinite;
+}
+@keyframes cust-wave {
+  to { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cust-theme .bg-primary-container,
+  .cust-flow,
+  .cust-blob,
+  .cust-liquid-metal,
+  .cust-wave-fill svg {
+    animation: none !important;
+  }
+  .cust-wave-fill {
+    transition: none;
+  }
+}

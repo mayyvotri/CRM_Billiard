@@ -1,0 +1,131 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+Điểm Hẹn CRM: customer, loyalty-point and voucher management for a billiards club (areas POCKET / CARAM).
+Roles: ADMIN (system admin), BOSS (store owner), STAFF, CUSTOMER. Multi-store since 14/12/2026 (see "Multi-store" below). The source of truth for business rules is
+`Diem_Hen_CRM_Tai_lieu_Dac_ta_UC_Ke_hoach_Trien_khai.docx` (80 use cases; §7 DB, §8 API, §10 sprints, §16 security).
+Sprint progress is tracked in `Diem_Hen_CRM_Theo_doi_Sprint.xlsx`. Do not edit the `_backup_` docx.
+The folder is not a git repo yet.
+
+Stack:
+- `frontend/`: React 19 + Vite + TypeScript + Tailwind v4. It runs on http://localhost:5173 (= CLIENT_URL, `strictPort`),
+  and Vite proxies `/api` → `http://localhost:5001`. Tests use vitest + Testing Library + MSW (`npm test`); lint uses `oxlint`.
+- `backend/`: Node.js + Express + Mongoose on MongoDB Atlas (db name `diem_hen_crm`).
+
+## Working style (user preference)
+
+Build step by step. Before creating any file/folder or installing/upgrading a package, propose it,
+explain in Vietnamese what it is and why it's needed, and wait for approval. Code comments and
+user-facing messages are in Vietnamese.
+
+## Commands (run inside `backend/`)
+
+- `npm run dev`: start with `--watch`, loads `.env` via Node's `--env-file` (no dotenv package)
+- `npm start`: start without watch
+- `npm test`: run all `tests/*.test.js` (node:test + supertest)
+- `node --test tests/customers.create.test.js`: run a single test file
+- `npm run seed [-- --only=<module>] [--customer=KH000002]`: write dev demo data ("db ảo") from `scripts/seeds/*.seed.js`;
+  `npm run seed:reset` removes it, `--list` lists modules. Refuses `NODE_ENV=production`. Don't run it against the real `.env` DB unless asked.
+- No lint script yet.
+
+Requires `backend/.env` (copy from `.env.example`). Default PORT is 5001.
+Tests don't use `.env`: `tests/setup.js` starts an in-memory MongoDB replica set (mongodb-memory-server,
+so transactions work), sets a test JWT secret, and provides `signToken({ role, permissions })`.
+Import `./setup.js` before `../src/app.js` in test files.
+
+## Adding an API
+
+Use the `/api-feature` skill (`.claude/skills/api-feature/`). It runs the workflow
+read → analyze (ask for approval) → implement → test (fix loop) → write OpenAPI YAML to `docs-api/<module>.yaml` → demo data (`/seed-feature`).
+Reference implementation: `POST /api/v1/customers` (UC-12) across `src/**/customer.*`,
+`tests/customers.create.test.js`, `docs-api/customers.yaml`.
+
+Every feature also gets demo data (step 6 of `/api-feature`, skill `/seed-feature`, `.claude/skills/seed-feature/`):
+one module `backend/scripts/seeds/<module>.seed.js` registered in `seeds/index.js`, covering every UI state,
+idempotent upserts, reset by name or `DEMO-` code. `tests/seed.test.js` checks every registered module automatically.
+
+## Building a UI screen (frontend/)
+
+Both skills take a `docs-api/*.yaml` file plus an operationId or feature name, and run
+read YAML → read design → analyze (ask for approval) → implement → test (fix loop, max 3 rounds) → report success.
+- `/ui-stitch` (`.claude/skills/ui-stitch/`): design from Google Stitch (MCP `mcp__stitch__*`). Default project
+  `2005663056981468792` ("Gradient SaaS CRM Dashboard"). It reuses an existing screen or generates one from the feature.
+  Tokens come from each screen's `tailwind-config`, not the project `designTheme`, and go into `src/styles/stitch-theme.css`.
+  Its appendix has a tested sample for `POST /customers` (UC-12).
+- `/ui-feature` (`.claude/skills/ui-feature/`): same workflow, also reading the design from Google Stitch (shorter version of `/ui-stitch`; no screen generation, asks when no matching screen exists).
+
+## Backend architecture
+
+ES modules (`"type": "module"`), so imports need the `.js` extension. Express 4: wrap every async
+controller with `asyncHandler` (from `middlewares/errorHandler.js`) or errors hang the request.
+`src/server.js` connects to MongoDB and then listens. `src/app.js` only builds the app
+(requestId → json → `/api/v1` routes → notFound → errorHandler), so tests can import it.
+
+Shared building blocks:
+- `utils/AppError.js` (error codes → HTTP status, §8.5) and `utils/response.js` (`sendSuccess`)
+- `utils/permissions.js` (role → default permissions, §3.1) and `utils/phone.js` (normalize/mask VN phone numbers)
+- `middlewares/authenticate.js` (JWT payload `{ sub, role, permissions[] }` → `req.user` with a permission Set)
+- `middlewares/authorize.js` (`authorize('customer.write')`, checks permissions, not roles)
+- `middlewares/validate.js` (Zod 4 → `req.validated.{body,query,params}`)
+
+Auth (`services/auth.service.js`, `docs-api/auth.yaml`) works like this:
+- Register by email; the user is PENDING_VERIFICATION until the 6-digit email code is verified.
+- Verifying the code creates the Customer and returns tokens.
+- The access JWT lives 2h (`JWT_ACCESS_EXPIRES_IN`, overriding the spec's 15m).
+- The refresh token is opaque (`<sessionId>.<secret>`); only its sha256 is stored in `sessions`. It rotates on every refresh, and reusing an old one revokes all of the user's sessions.
+- `utils/mailer.js` sends through Gmail (`GMAIL`, `APP_PASSWORD_GMAIL`). In tests it writes to an in-memory `outbox` instead.
+- Register needs `acceptTerms: true` (UC-65). `recordConsents()` writes versioned `consents` rows (`models/Consent.js`) and is reused by Google sign-up.
+- Forgot/reset password (UC-06) sends a 6-digit `PASSWORD_RESET` code by Gmail. `forgot-password` always returns 200, so it doesn't reveal which emails exist. A reset revokes all sessions.
+- Google login (UC-03, `POST /auth/google`) verifies the GIS ID token in `utils/googleAuth.js` (`GOOGLE_CLIENT_ID`). Tests swap the verifier with `setGoogleVerifierForTest`.
+  - An existing @gmail.com account is auto-linked.
+  - A new email creates the CUSTOMER account at once (since 20/12/2026): no phone needed (`phone = null`, added later in the profile), and consents are recorded because the line under the Google button says signing in means agreeing. `PROFILE_REQUIRED` no longer exists.
+  - The customer phone unique index `{storeId, phone}` only covers customers that have a phone (`$type: 'string'`).
+  - Google-only users have `passwordHash: null`.
+- Scope: accounts are Gmail + OTP only. UC-60 counter-profile activation is out of scope.
+- Not built yet: `Idempotency-Key` middleware, IP rate limiting, logout, and `/me/consents`.
+
+Folders under `src/` follow spec §8.1 and the request pipeline in §8.3:
+Route → auth middleware → role/permission middleware → validation (`validators/`, Zod/Joi) → controller → service → model.
+- Routes only declare endpoints; controllers only map request/response; **services own business logic and transactions**; models own schemas + indexes.
+- `integrations/` = POS webhook and Excel/CSV adapters. Manual and integrated invoices must go through the same Invoice Service and Loyalty Service.
+- `jobs/` = expiry, retry, and scheduled tasks; `sockets/` = optional realtime.
+
+## Multi-store (decided 14/12/2026)
+
+- `stores` collection (`models/Store.js`, API `/stores`, `docs-api/stores.yaml`). ADMIN opens stores together with the owner account,
+  locks/unlocks stores, and manages owner accounts through `/users` (scope: role BOSS of all stores). ADMIN has no business permissions.
+- One owner (BOSS) and every STAFF belong to exactly one store (`users.storeId`). A customer has one login and one `customers` doc
+  (membership: own code, points, tier, vouchers) **per store**; points are never shared. `users.lastStoreId` = last chosen store.
+- Tenant isolation is automatic: `models/plugins/tenant.plugin.js` adds `storeId` to business models and scopes every
+  query/aggregate/create to the store in `utils/tenant.js` (AsyncLocalStorage). `authenticate` opens that context
+  (BOSS/STAFF: store from DB; CUSTOMER: `storeId` in the JWT; ADMIN: none = unscoped). New business models must use the plugin.
+- `users` is NOT plugin-scoped: filter with `storeFilter()`. Per-store settings use `storeSettingKey(key)`.
+  Jobs run per store via `jobs/perStore.js`. Code outside a request (scripts, jobs) has no store context unless wrapped in `runWithStore`.
+- Unique indexes that are per store: customer phone, `{userId, storeId}` membership, table code, SKU, running reconciliation.
+- No store context and no stores in DB = legacy single-store mode (existing tests sign tokens without a store).
+
+## API conventions (spec §8.5)
+
+- Prefix `/api/v1`.
+- Success: `{ success: true, data, meta: { page, limit, total } }`. Error: `{ success: false, error: { code, message, details } }`. The frontend branches on `error.code`.
+- Pagination `?page=1&limit=20` (max 100); sort `?sort=-createdAt`.
+- Money = integer VND, points = integer. Times are ISO 8601 UTC; display in Asia/Ho_Chi_Minh.
+- Every response carries an `X-Request-Id` header.
+- Mutations touching money, points or vouchers (create invoice, pay, refunds, redeem, claim, adjustments, verify, attach-customer) accept an `Idempotency-Key` header. Store it in the `idempotencyKeys` collection (unique `{key, userId}`, TTL on `expiresAt`) and replay the stored response.
+- POS webhook auth: `X-Signature = HMAC-SHA256(secret, timestamp + "." + rawBody)` with at most 5 min timestamp skew. Raw body must be preserved for this route.
+
+## Non-negotiable business rules
+
+- Never trust `totalAmount`, points or `remainingQuantity` from the client; the backend recomputes them.
+- Only PAID invoices with a `customerId` earn points, and EARN happens at most once per invoice.
+  Points = `floor(eligibleAmount / conversionAmount) × pointsPerUnit`, using the pointConfig in effect at `paidAt`.
+- An invoice-level discount is allocated pro-rata across lines, rounded down per line; the remainder goes to the largest line.
+- Refunds recompute the deserved points and create a REVERSAL for the difference.
+- Never update or delete point or financial history. Corrections are ADJUSTMENT transactions with a reason.
+  Customers are MERGED or ANONYMIZED, never hard-deleted.
+- Point deduction plus voucher/reward issuance must be atomic (Mongo transaction). Voucher stock and AVAILABLE→REDEEMED must be race-safe (conditional updates, unique indexes).
+- Write `auditLogs` for admin actions, with before/after values and no personal data.
+- Don't change the formula of a pointConfig that already has transactions; create a new config instead.

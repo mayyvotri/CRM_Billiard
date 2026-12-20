@@ -1,0 +1,19 @@
+@import "tailwindcss";
+@import "./styles/stitch-theme.css";
+@import "./styles/animations.css";
+@import "./styles/customer-theme.css";
+
+/* Token màu + font lấy từ Figma (Login Form - Customer Management) */
+@theme {
+  --font-sans: "Inter", system-ui, "Segoe UI", Roboto, sans-serif;
+  --color-brand: #2563eb;
+  --color-ink: #0f172a;
+  --color-muted: #64748b;
+  --color-placeholder: #94a3b8;
+  --color-line: #cbd5e1;
+  --color-canvas: #f1f5f9;
+}
+
+body {
+  @apply bg-surface font-sans text-on-surface antialiased;
+}

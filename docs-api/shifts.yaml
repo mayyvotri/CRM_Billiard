@@ -1,0 +1,244 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Shifts API (ca làm việc & kết ca)
+  version: 0.1.0
+  description: |
+    UC-70 Quản lý ca làm việc + UC-B03 Kết ca & bàn giao tiền (M36: nút "Kết ca" F4, "Lịch ca của tôi tuần này").
+
+    **Quy ước chung:** Base URL `http://localhost:5001/api/v1`; `Authorization: Bearer <accessToken>`;
+    thành công `{ success: true, data }`, lỗi `{ success: false, error: { code, message, details? } }`;
+    tiền số nguyên VND; thời gian ISO 8601 UTC (hiển thị giờ VN); header `X-Request-Id`.
+
+    **Quyền:** nhân viên quầy (`invoice.create` – Boss + Staff): mở ca, xem ca hiện tại, xem / kết ca mình tham gia, lịch tuần.
+    Boss (`shift.manage`): xếp ca, xem mọi ca, huỷ ca chưa mở, kết ca hộ. Customer → 403.
+
+    **Quy tắc:**
+    - Trạng thái ca: SCHEDULED (Boss xếp) → OPEN (đang mở) → CLOSED (đã kết). Mỗi nhân viên tối đa **1 ca OPEN**.
+    - Mở ca: nếu có ca SCHEDULED của mình bắt đầu trong khoảng −4h … +2h quanh hiện tại → nhận ca đó; không thì tạo ca mới
+      (tên theo giờ: Ca sáng < 12h, Ca chiều < 17h, Ca tối), dự kiến 8 giờ, mã `CA-YYYYMMDD-NN`.
+    - Hóa đơn tạo khi đang mở ca được gắn `shiftId` (module hóa đơn). Tổng kết ca = tổng HĐ PAID / PARTIALLY_REFUNDED / REFUNDED
+      gắn ca, **trừ phần đã hoàn**, tách theo phương thức CASH / TRANSFER / CARD / khác. `cash + transfer + card + other = totalRevenue`.
+    - Kết ca khi còn HĐ lưu tạm (PENDING của ca hoặc của nhân viên trong ca) → `409 INVALID_STATE`, `details[0].reason = PENDING_INVOICES`
+      kèm danh sách; gửi lại với `force: true` để vẫn kết ca (TC-M36-18). `cashDifference = countedCash − cash`.
+servers:
+  - url: http://localhost:5001/api/v1
+tags:
+  - name: Shifts
+
+paths:
+  /shifts/current:
+    get:
+      tags: [Shifts]
+      operationId: getCurrentShift
+      summary: Ca đang mở của tôi + tổng kết tạm
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: '`shift = null` khi chưa mở ca'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurrentShiftResponse' }
+              example:
+                success: true
+                data:
+                  shift: { id: 6740f1c2a9b3e5d4c2a60001, code: CA-20261123-02, name: Ca tối, shiftDate: '2026-11-23', status: OPEN, startAt: '2026-11-23T09:00:00.000Z', plannedEndAt: '2026-11-23T17:00:00.000Z', endAt: null, staff: [{ id: 6740f1c2a9b3e5d4c2a20001, fullName: Nhân viên 1 }], closingSummary: null, workedMinutes: 205 }
+                  summary: { invoiceCount: 28, totalRevenue: 14850000, cash: 5200000, transfer: 9650000, card: 0, other: 0, pendingInvoices: [{ id: 6740f1c2a9b3e5d4c2a50009, invoiceCode: HD-20261123-0049, tableCode: P06, totalAmount: 220000 }] }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /shifts/open:
+    post:
+      tags: [Shifts]
+      operationId: openShift
+      summary: Mở ca (nhận ca Boss đã xếp hoặc tạo ca mới)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: false
+        content: { application/json: { schema: { type: object, properties: { name: { type: string, minLength: 2, maxLength: 40, description: 'Tên ca khi tạo mới; bỏ trống → theo giờ' } } } } }
+      responses:
+        '201': { description: Đã mở ca (cùng dạng /shifts/current), content: { application/json: { schema: { $ref: '#/components/schemas/CurrentShiftResponse' } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: Đã có ca đang mở
+          content: { application/json: { example: { success: false, error: { code: INVALID_STATE, message: Bạn đang có ca làm việc chưa kết thúc, details: [{ reason: SHIFT_ALREADY_OPEN, shiftId: 6740f1c2a9b3e5d4c2a60001 }] } } } }
+  /shifts/my-week:
+    get:
+      tags: [Shifts]
+      operationId: getMyWeek
+      summary: Lịch ca của tôi trong tuần (Thứ 2 → CN, giờ VN) – TC-M36-20
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: date, in: query, schema: { type: string, example: '2026-11-23' }, description: Ngày bất kỳ trong tuần (mặc định hôm nay) }
+      responses:
+        '200':
+          description: 'Thành công. `totalMinutes` – ca đã kết theo giờ thực, ca đang mở / đã xếp theo giờ dự kiến'
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  weekStart: '2026-11-23'
+                  weekEnd: '2026-11-29'
+                  totalMinutes: 2280
+                  days:
+                    - { date: '2026-11-23', isToday: true, shifts: [{ id: 6740f1c2a9b3e5d4c2a60001, code: CA-20261123-02, name: Ca tối, shiftDate: '2026-11-23', status: OPEN, startAt: '2026-11-23T09:00:00.000Z', plannedEndAt: '2026-11-23T19:00:00.000Z', endAt: null, staff: [{ id: 6740f1c2a9b3e5d4c2a20001, fullName: null }], closingSummary: null }] }
+                    - { date: '2026-11-24', isToday: false, shifts: [] }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /shifts/{id}/summary:
+    get:
+      tags: [Shifts]
+      operationId: getShiftSummary
+      summary: Xem trước tổng kết ca (ca đã kết trả closingSummary đã lưu)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Thành công, content: { application/json: { schema: { type: object, properties: { success: { const: true }, data: { type: object, properties: { shift: { $ref: '#/components/schemas/Shift' }, summary: { $ref: '#/components/schemas/ShiftSummary' } } } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Không tìm thấy hoặc không thuộc ca của bạn }
+  /shifts/{id}/close:
+    post:
+      tags: [Shifts]
+      operationId: closeShift
+      summary: Kết ca & bàn giao tiền (UC-B03, F4)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [countedCash]
+              properties:
+                countedCash: { type: integer, minimum: 0, description: Tiền mặt thực đếm (VND) }
+                note: { type: string, maxLength: 500 }
+                force: { type: boolean, default: false, description: Vẫn kết ca khi còn HĐ lưu tạm }
+            example: { countedCash: 5180000, note: Thiếu 20k tiền lẻ, force: false }
+      responses:
+        '200': { description: Đã kết ca, content: { application/json: { schema: { type: object, properties: { success: { const: true }, data: { $ref: '#/components/schemas/Shift' } } } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Không tìm thấy hoặc không thuộc ca của bạn }
+        '409':
+          description: Còn HĐ lưu tạm (PENDING_INVOICES) hoặc ca không còn mở (SHIFT_NOT_OPEN)
+          content: { application/json: { example: { success: false, error: { code: INVALID_STATE, message: 'Còn 1 hóa đơn đang lưu tạm, xử lý hoặc xác nhận vẫn kết ca', details: [{ reason: PENDING_INVOICES, count: 1, invoices: [{ id: 6740f1c2a9b3e5d4c2a50009, invoiceCode: HD-20261123-0049, tableCode: P06, totalAmount: 220000 }] }] } } } }
+  /shifts:
+    get:
+      tags: [Shifts]
+      operationId: listShifts
+      summary: Boss xem danh sách ca (tối đa 200, mới nhất trước)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: status, in: query, schema: { type: string, enum: [SCHEDULED, OPEN, CLOSED] } }
+      responses:
+        '200': { description: Thành công, content: { application/json: { schema: { type: object, properties: { success: { const: true }, data: { type: array, items: { $ref: '#/components/schemas/Shift' } } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Shifts]
+      operationId: scheduleShift
+      summary: Boss xếp ca cho nhân viên (TC-70-01)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, startAt, plannedEndAt, staffIds]
+              properties:
+                name: { type: string }
+                startAt: { type: string, format: date-time }
+                plannedEndAt: { type: string, format: date-time, description: Phải sau startAt }
+                staffIds: { type: array, items: { type: string }, minItems: 1, maxItems: 20 }
+      responses:
+        '201': { description: Đã xếp ca (status SCHEDULED), content: { application/json: { schema: { type: object, properties: { success: { const: true }, data: { $ref: '#/components/schemas/Shift' } } } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /shifts/{id}:
+    delete:
+      tags: [Shifts]
+      operationId: cancelScheduledShift
+      summary: Boss huỷ ca chưa mở
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Đã huỷ }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Không tìm thấy ca }
+        '409': { description: 'Ca đã mở / đã kết (SHIFT_NOT_SCHEDULED)' }
+
+components:
+  securitySchemes:
+    BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{24}$' } }
+  schemas:
+    ShiftSummary:
+      type: object
+      properties:
+        invoiceCount: { type: integer }
+        totalRevenue: { type: integer }
+        cash: { type: integer }
+        transfer: { type: integer }
+        card: { type: integer }
+        other: { type: integer }
+        pendingInvoices:
+          type: array
+          description: Ca chưa kết – danh sách HĐ lưu tạm. Ca đã kết (closingSummary) là số lượng (integer)
+          items: { type: object, properties: { id: { type: string }, invoiceCode: { type: string }, tableCode: { type: [string, 'null'] }, totalAmount: { type: integer } } }
+    ClosingSummary:
+      type: [object, 'null']
+      properties:
+        invoiceCount: { type: integer }
+        totalRevenue: { type: integer }
+        cash: { type: integer }
+        transfer: { type: integer }
+        card: { type: integer }
+        other: { type: integer }
+        countedCash: { type: integer }
+        cashDifference: { type: integer, description: 'countedCash − cash (âm = thiếu)' }
+        pendingInvoices: { type: integer }
+        note: { type: string }
+    Shift:
+      type: object
+      properties:
+        id: { type: string }
+        code: { type: [string, 'null'] }
+        name: { type: string }
+        shiftDate: { type: string }
+        status: { type: string, enum: [SCHEDULED, OPEN, CLOSED] }
+        startAt: { type: string, format: date-time }
+        plannedEndAt: { type: [string, 'null'], format: date-time }
+        endAt: { type: [string, 'null'], format: date-time }
+        staff: { type: array, items: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } } }
+        closingSummary: { $ref: '#/components/schemas/ClosingSummary' }
+    CurrentShiftResponse:
+      type: object
+      properties:
+        success: { const: true }
+        data:
+          type: object
+          properties:
+            shift:
+              oneOf:
+                - { type: 'null' }
+                - allOf: [{ $ref: '#/components/schemas/Shift' }, { type: object, properties: { workedMinutes: { type: integer } } }]
+            summary: { oneOf: [{ type: 'null' }, { $ref: '#/components/schemas/ShiftSummary' }] }
+    ErrorResponse:
+      type: object
+      properties:
+        success: { const: false }
+        error: { type: object, properties: { code: { type: string }, message: { type: string }, details: { type: array, items: { type: object } } } }
+  responses:
+    ValidationError:
+      description: Dữ liệu sai (`details` theo trường `body.*` / `query.*`)
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' }, example: { success: false, error: { code: VALIDATION_ERROR, message: Dữ liệu không hợp lệ, details: [{ field: body.countedCash, message: Tiền mặt không được âm }] } } } }
+    Unauthenticated:
+      description: Chưa đăng nhập
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+    Forbidden:
+      description: Thiếu quyền (Customer; Staff gọi API xếp ca)
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }

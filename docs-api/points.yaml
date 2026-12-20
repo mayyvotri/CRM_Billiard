@@ -1,0 +1,761 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Points API (sổ điểm toàn hệ thống)
+  version: 0.2.0
+  description: |
+    Màn M21 "Nhật ký giao dịch điểm thưởng" (UC-29 phía quản trị, UC-57).
+    - Quyền `point.view`: Boss mặc định; Staff chỉ xem khi được Boss cấp thêm. Customer / Staff thường → 403.
+    - Sổ cái **chỉ thêm**: không có API sửa / xoá giao dịch.
+    - Điều chỉnh thủ công dùng `POST /customers/{id}/point-adjustments` (docs-api/customers.yaml, UC-30):
+      Boss áp dụng ngay; người chỉ có `point.adjust` → yêu cầu chờ Boss duyệt (quyết định F-06: Staff luôn cần duyệt).
+    - Xuất báo cáo (UC-59): làm sau.
+
+    Màn M24 "Cấu hình tích điểm" (UC-26/27/28, quyền `point.config`), M23 "Duyệt điều chỉnh điểm" (UC-30, quyền `point.approve`),
+    M22 "Đối soát sổ cái" (UC-32, quyền `point.reconcile`). Cả 3 quyền mặc định chỉ Boss có.
+
+    **Quy ước chung:** Base URL `http://localhost:5001/api/v1`; `Authorization: Bearer <accessToken>`;
+    thành công `{ success: true, data, meta }`, lỗi `{ success: false, error: { code, message, details? } }` (xử lý theo `error.code`);
+    điểm là số nguyên; thời gian ISO 8601 UTC, hiển thị theo Asia/Ho_Chi_Minh.
+servers:
+  - url: http://localhost:5001/api/v1
+    description: Local
+
+tags:
+  - name: Points
+    description: Sổ điểm toàn hệ thống (M21)
+  - name: PointConfigs
+    description: Cấu hình tích điểm (M24)
+  - name: PointApprovals
+    description: Duyệt yêu cầu điều chỉnh điểm (M23)
+  - name: PointReconciliation
+    description: Đối soát sổ cái điểm (M22)
+
+paths:
+  /points/transactions:
+    get:
+      tags: [Points]
+      operationId: listPointLedger
+      summary: Nhật ký giao dịch điểm toàn hệ thống
+      description: |
+        Mới → cũ. Lọc kết hợp:
+        - `q`: tìm khách theo tên (có / không dấu), SĐT (đầy đủ / một phần), mã KH.
+        - `type`: loại giao dịch. `actor`: người tạo – `STAFF` (thu ngân), `BOSS`, `CUSTOMER` (khách tự đổi), `SYSTEM` (không có người thực hiện, vd POS / job).
+        - `from` / `to`: ngày theo giờ VN, bao gồm 2 đầu (giao dịch 23:30 thuộc đúng ngày đó); tối đa 366 ngày; `to ≥ from`.
+
+        `meta.counts`: số giao dịch theo từng loại + `all` – tính theo `q` / `actor` / khoảng ngày, **không** theo `type` (chip lọc nhanh).
+        `meta.canAdjust`: người xem có `point.adjust` → hiện nút "Tạo điều chỉnh thủ công".
+        `customer.phone`: che (`0912***678`) nếu thiếu `customer.viewFullPhone`; `null` khi khách đã ẩn danh.
+        `reference`: chứng từ liên quan – `VOUCHER` (mã voucher), `REDEMPTION` (mã RED), `INVOICE` (`code = null` tới khi có module hóa đơn).
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: type, in: query, schema: { type: string, enum: [EARN, REDEEM, CLAIM_VOUCHER, REVERSAL, REDEEM_REFUND, ADJUSTMENT, MERGE_IN, MERGE_OUT] } }
+        - { name: actor, in: query, schema: { type: string, enum: [STAFF, BOSS, CUSTOMER, SYSTEM] } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, enum: [20, 50, 100], default: 20 } }
+      responses:
+        '200':
+          description: Danh sách giao dịch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LedgerListResponse' }
+              example:
+                success: true
+                data:
+                  - id: 6741a0c2e4b0a1b2c3d4e5f6
+                    transactionCode: PT00001428
+                    type: ADJUSTMENT
+                    points: 200
+                    balanceBefore: 5620
+                    balanceAfter: 5820
+                    description: '[Bù sự cố] Bù điểm do sự cố chập bóng đèn Carom C.01'
+                    createdAt: '2026-05-20T04:02:18.000Z'
+                    customer: { id: 6740a1f2c3b4d5e6f7a8b9c0, customerCode: KH000088, fullName: Hoàng Quang Huy, phone: '0903111902', status: ACTIVE }
+                    actor: { type: BOSS, name: Trần Hoàng Long }
+                    reference: null
+                  - id: 6741a0c2e4b0a1b2c3d4e5f7
+                    transactionCode: PT00001427
+                    type: CLAIM_VOUCHER
+                    points: -300
+                    balanceBefore: 2710
+                    balanceAfter: 2410
+                    description: Đổi điểm lấy voucher Giảm 50.000đ
+                    createdAt: '2026-05-20T06:15:04.000Z'
+                    customer: { id: 6740a1f2c3b4d5e6f7a8b9c1, customerCode: KH000412, fullName: Trần Lê Quốc Bảo, phone: '0988332119', status: ACTIVE }
+                    actor: { type: CUSTOMER, name: Trần Lê Quốc Bảo }
+                    reference: { kind: VOUCHER, code: VCAB23CD45EF }
+                meta:
+                  page: 1
+                  limit: 20
+                  total: 2
+                  counts: { all: 2, ADJUSTMENT: 1, CLAIM_VOUCHER: 1 }
+                  canAdjust: true
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /points/summary:
+    get:
+      tags: [Points]
+      operationId: getPointLedgerSummary
+      summary: KPI + biểu đồ điểm theo kỳ
+      description: |
+        Kỳ theo giờ VN, `[from, to)`: `7d` / `14d` (mặc định) / `30d` = số ngày gần nhất tính cả hôm nay, cột theo ngày;
+        `quarter` = từ đầu quý hiện tại, cột theo tuần (7 ngày tính từ đầu quý).
+        - `issued` (phát hành) = EARN + ADJUSTMENT dương. `spent` (đã tiêu) = REDEEM + CLAIM_VOUCHER.
+          `revoked` (thu hồi / hoàn tác) = REVERSAL + ADJUSTMENT âm. `revokedRate` = revoked / issued × 100 (%).
+          REDEEM_REFUND, MERGE_IN / MERGE_OUT không tính vào 3 số này.
+        - `outstanding` (đang lưu hành) = tổng `pointBalance` của khách ACTIVE + LOCKED (thời điểm hiện tại, không theo kỳ).
+        - `issuedChangePercent`: so với kỳ trước cùng độ dài; `null` khi kỳ trước = 0.
+        - `buckets[]`: `earn` = EARN, `redeem` = REDEEM + CLAIM_VOUCHER (số dương), `adjust` = tổng ADJUSTMENT (có dấu), `count` = số giao dịch.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: range, in: query, schema: { type: string, enum: [7d, 14d, 30d, quarter], default: 14d } }
+      responses:
+        '200':
+          description: KPI + biểu đồ
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  range: 7d
+                  from: '2026-11-15T17:00:00.000Z'
+                  to: '2026-11-22T17:00:00.000Z'
+                  bucket: day
+                  kpi: { issued: 1845, spent: 1120, revoked: 42, transactionCount: 96, outstanding: 681950, issuedChangePercent: 14.2, revokedRate: 2.3 }
+                  buckets:
+                    - { start: '2026-11-15T17:00:00.000Z', earn: 420, redeem: 180, adjust: 0, count: 12 }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------- M24: cấu hình tích điểm (UC-26/27/28), quyền point.config ----------------
+  /points/configs:
+    get:
+      tags: [PointConfigs]
+      operationId: listPointConfigs
+      summary: Danh sách cấu hình tích điểm theo tab + timeline
+      description: |
+        Trước khi trả, hệ thống đồng bộ trạng thái theo thời gian (hết hạn → INACTIVE, tới startAt → ACTIVE).
+        Tab `status`: `all` | `ACTIVE` (Đang chạy) | `SCHEDULED` (Lên lịch) | `INACTIVE` (Đã dừng). `q`: tìm theo tên / mã (không phân biệt hoa thường).
+        `meta.counts`: số theo tab (không theo `q`). `meta.timeline`: `ended` (vừa kết thúc gần nhất), `active`, `scheduled` (sắp chạy gần nhất); mỗi phần có thể `null`.
+        `locked = true` khi cấu hình đã có giao dịch điểm (không sửa công thức, chỉ nhân bản).
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [all, ACTIVE, SCHEDULED, INACTIVE], default: all } }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data: { type: array, items: { $ref: '#/components/schemas/PointConfig' } }
+                  meta:
+                    type: object
+                    properties:
+                      counts: { type: object, properties: { all: { type: integer }, ACTIVE: { type: integer }, SCHEDULED: { type: integer }, INACTIVE: { type: integer } } }
+                      timeline:
+                        type: object
+                        properties:
+                          ended: { oneOf: [{ $ref: '#/components/schemas/PointConfig' }, { type: 'null' }] }
+                          active: { oneOf: [{ $ref: '#/components/schemas/PointConfig' }, { type: 'null' }] }
+                          scheduled: { oneOf: [{ $ref: '#/components/schemas/PointConfig' }, { type: 'null' }] }
+              example:
+                success: true
+                data:
+                  - { id: 6b0311d69187a8ebd88d7b60, code: DEMO-CFG-02, name: '[Mẫu] Quy tắc tích điểm hiện hành', conversionAmount: 10000, pointsPerUnit: 1, minimumEligibleAmount: 50000, eligibleCategories: [TABLE_POCKET, TABLE_CARAM, DRINK, FOOD], pointValue: 100, startAt: '2026-09-23T16:01:26.553Z', endAt: null, status: ACTIVE, transactionCount: 0, pointsIssued: 0, locked: false, createdAt: '2026-11-22T16:01:26.862Z' }
+                meta: { counts: { all: 3, ACTIVE: 1, SCHEDULED: 1, INACTIVE: 1 }, timeline: { ended: null, active: null, scheduled: null } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [PointConfigs]
+      operationId: createPointConfig
+      summary: Tạo cấu hình mới (kể cả "Nhân bản")
+      description: |
+        `startAt ≤ hiện tại` → ACTIVE ngay, cấu hình ACTIVE cũ chuyển INACTIVE (`endAt = startAt` mới). `startAt` tương lai → SCHEDULED.
+        Mã tự sinh `CR-<năm>-<nn>`. "Nhân bản" = frontend điền sẵn dữ liệu cấu hình cũ rồi gọi API này (cấu hình cũ giữ nguyên).
+        Trùng khoảng hiệu lực với cấu hình ACTIVE / SCHEDULED khác → 409 `INVALID_STATE` reason `TIME_CONFLICT`
+        (cấu hình không có ngày kết thúc coi như tự đóng khi cấu hình sau bắt đầu). Audit `POINT_CONFIG_CREATE`.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PointConfigInput' }
+            example: { name: Quy tắc Tiêu Chuẩn 2026, conversionAmount: 10000, pointsPerUnit: 1, minimumEligibleAmount: 50000, eligibleCategories: [TABLE_POCKET, TABLE_CARAM, DRINK], startAt: '2026-12-01T00:00:00+07:00', endAt: null }
+      responses:
+        '201':
+          description: Đã tạo
+          content:
+            application/json:
+              schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/PointConfig' } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: Xung đột thời gian
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: INVALID_STATE, message: 'Cảnh báo xung đột thời gian (Conflict Alert): khoảng hiệu lực trùng với cấu hình khác', details: [{ field: body.startAt, reason: TIME_CONFLICT, message: 'Trùng thời gian với "[Mẫu] Khuyến mãi x2 điểm cuối năm" (DEMO-CFG-03)', conflictId: 6b0311d69187a8ebd88d7b61, conflictName: '[Mẫu] Khuyến mãi x2 điểm cuối năm' }] } }
+  /points/configs/history:
+    get:
+      tags: [PointConfigs]
+      operationId: listPointConfigHistory
+      summary: Lịch sử thay đổi quy tắc (50 mục mới nhất)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        action: { type: string, enum: [CREATE, UPDATE, ACTIVATE, END] }
+                        configId: { type: string }
+                        code: { type: [string, 'null'] }
+                        name: { type: [string, 'null'] }
+                        actorName: { type: [string, 'null'], description: Họ tên người thực hiện }
+                        before: { type: [object, 'null'] }
+                        after: { type: [object, 'null'] }
+                        createdAt: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /points/configs/{id}:
+    put:
+      tags: [PointConfigs]
+      operationId: updatePointConfig
+      summary: Sửa cấu hình (chỉ SCHEDULED, chưa có giao dịch)
+      description: |
+        Có giao dịch → 409 reason `FORMULA_LOCKED` (dùng Nhân bản). Không phải SCHEDULED → 409 `NOT_EDITABLE`.
+        `startAt` phải ở tương lai (400). Kiểm tra xung đột như khi tạo. Audit `POINT_CONFIG_UPDATE`.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PointConfigInput' } } } }
+      responses:
+        '200': { description: Đã lưu, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/PointConfig' } } } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 'FORMULA_LOCKED / NOT_EDITABLE / TIME_CONFLICT', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /points/configs/{id}/activate:
+    patch:
+      tags: [PointConfigs]
+      operationId: activatePointConfig
+      summary: Kích hoạt ngay cấu hình SCHEDULED
+      description: Cấu hình ACTIVE hiện tại → INACTIVE; cấu hình này `startAt = now`, ACTIVE. Không phải SCHEDULED → 409 `NOT_SCHEDULED`.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/PointConfig' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: NOT_SCHEDULED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /points/configs/{id}/end:
+    patch:
+      tags: [PointConfigs]
+      operationId: endPointConfig
+      summary: Kết thúc đợt (ACTIVE → INACTIVE, endAt = now)
+      description: Không phải ACTIVE → 409 `NOT_ACTIVE`. Sau khi kết thúc, hóa đơn mới không tích điểm cho tới khi có cấu hình ACTIVE khác.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/PointConfig' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: NOT_ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  # ---------------- M23: duyệt điều chỉnh điểm (UC-30), quyền point.approve ----------------
+  /points/adjustments:
+    get:
+      tags: [PointApprovals]
+      operationId: listAdjustmentRequests
+      summary: Hàng đợi yêu cầu điều chỉnh điểm
+      description: |
+        Tab `status`: PENDING_APPROVAL (cũ → mới), APPROVED / REJECTED (mới duyệt → cũ).
+        Lọc: `requestedBy` (id nhân viên, lấy từ `meta.requesters`), `direction` PLUS/MINUS, `minPoints` / `maxPoints` (theo |điểm|).
+        `requiresOtp`: |điểm| ≥ `meta.thresholds.otp` (500). `projectedBalance`: số dư sau duyệt (đề xuất đối soát: ví không đổi).
+        `selfRequested`: yêu cầu do chính người xem gửi → không được tự duyệt (trừ `source = RECONCILIATION`).
+        `meta.stats`: số liệu trong tháng hiện tại (giờ VN): approved, rejected, approvalRate (%; null khi chưa có), avgProcessingMinutes, pointsAdded, pointsDeducted (âm).
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [PENDING_APPROVAL, APPROVED, REJECTED], default: PENDING_APPROVAL } }
+        - { name: requestedBy, in: query, schema: { type: string } }
+        - { name: direction, in: query, schema: { type: string, enum: [PLUS, MINUS] } }
+        - { name: minPoints, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: maxPoints, in: query, schema: { type: integer, minimum: 0 }, description: '≥ minPoints' }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/AdjustmentRequest' } }
+                  meta: { $ref: '#/components/schemas/AdjustmentListMeta' }
+              example:
+                success: true
+                data:
+                  - { id: de2300000000000000000014, points: 150, reasonType: OTHER, reasonLabel: Khác, reason: '[Mẫu] Bù giờ chờ bàn quá 30 phút', status: PENDING_APPROVAL, source: MANUAL, requiresOtp: false, customer: { id: 6b0311d69187a8ebd88d7b3b, customerCode: KH900004, fullName: Võ Minh Tuấn, phone: '0390000004', customerTier: MEMBER, status: ACTIVE, pointBalance: 12500 }, projectedBalance: 12650, requester: { id: de2300000000000000000001, fullName: '[Mẫu] Nhân viên quầy', role: STAFF }, reviewer: null, reviewedAt: null, reviewNote: '', selfRequested: false, createdAt: '2026-11-21T14:01:26.553Z' }
+                meta: { page: 1, limit: 20, total: 4, counts: { PENDING_APPROVAL: 4, APPROVED: 2, REJECTED: 1 }, requesters: [{ id: de2300000000000000000001, fullName: '[Mẫu] Nhân viên quầy' }], thresholds: { otp: 500, smallBatch: 100 }, stats: { approved: 2, rejected: 1, approvalRate: 66.7, avgProcessingMinutes: 204, pointsAdded: 200, pointsDeducted: 0 } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /points/adjustments/bulk-approve:
+    post:
+      tags: [PointApprovals]
+      operationId: bulkApproveSmallAdjustments
+      summary: Duyệt nhanh lô nhỏ (|điểm| ≤ 100)
+      description: |
+        Duyệt lần lượt mọi yêu cầu đang chờ có |điểm| ≤ 100. Bỏ qua (kèm lý do): `ABOVE_SMALL_BATCH`, `SELF_APPROVAL`,
+        `INSUFFICIENT_POINTS`, `CUSTOMER_NOT_ACTIVE`, `ALREADY_REVIEWED`. Header `Idempotency-Key` bắt buộc.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '200':
+          description: Kết quả
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      approved: { type: array, items: { type: object, properties: { id: { type: string }, points: { type: integer }, customerCode: { type: string } } } }
+                      skipped: { type: array, items: { type: object, properties: { id: { type: string }, reason: { type: string } } } }
+                      approvedCount: { type: integer }
+                      skippedCount: { type: integer }
+              example: { success: true, data: { approved: [{ id: de2300000000000000000012, points: -80, customerCode: KH900001 }, { id: de2300000000000000000011, points: 50, customerCode: KH900002 }], skipped: [{ id: de2300000000000000000013, reason: ABOVE_SMALL_BATCH }], approvedCount: 2, skippedCount: 1 } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /points/adjustments/{id}/otp:
+    post:
+      tags: [PointApprovals]
+      operationId: sendAdjustmentApprovalOtp
+      summary: Lấy mã OTP ký duyệt (yêu cầu |điểm| ≥ 500)
+      description: Gửi 6 số về Gmail của người duyệt, hiệu lực 10 phút; mã cũ chưa dùng bị huỷ. Dưới ngưỡng → 409 `OTP_NOT_REQUIRED`; tự gửi → 409 `SELF_APPROVAL`; đã xử lý → 409 `ALREADY_REVIEWED`.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Đã gửi
+          content: { application/json: { example: { success: true, data: { sentTo: 'bo***@gmail.com', expiresInSeconds: 600 } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: OTP_NOT_REQUIRED / SELF_APPROVAL / ALREADY_REVIEWED / NO_EMAIL, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /points/adjustments/{id}/approve:
+    post:
+      tags: [PointApprovals]
+      operationId: approveAdjustmentRequest
+      summary: Phê duyệt yêu cầu
+      description: |
+        Cập nhật có điều kiện PENDING → APPROVED trong transaction (2 người duyệt cùng lúc chỉ ghi sổ 1 lần).
+        Ghi giao dịch ADJUSTMENT (performedBy = người gửi, approvedBy = người duyệt), báo người gửi + khách.
+        `otp` bắt buộc khi `requiresOtp`: thiếu / sai / hết hạn → 400 field `body.otp` (sai tối đa 5 lần).
+        Trừ quá số dư hiện tại → 422 `INSUFFICIENT_POINTS` (yêu cầu vẫn chờ). Tự duyệt → 409 `SELF_APPROVAL`. Đã xử lý → 409 `ALREADY_REVIEWED`.
+        Header `Idempotency-Key` bắt buộc.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, properties: { otp: { type: string, pattern: '^\d{6}$' } } }
+      responses:
+        '200':
+          description: Đã duyệt
+          content:
+            application/json:
+              schema: { type: object, properties: { success: { type: boolean }, data: { type: object, properties: { request: { $ref: '#/components/schemas/AdjustmentRequest' }, pointBalance: { type: integer }, transactionCode: { type: string } } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: SELF_APPROVAL / ALREADY_REVIEWED / CUSTOMER_NOT_ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422':
+          description: Số dư không đủ
+          content: { application/json: { example: { success: false, error: { code: INSUFFICIENT_POINTS, message: 'Số dư hiện tại nhỏ hơn mức trừ, không thể duyệt', details: [{ field: points, message: Vượt quá số dư, pointsRequested: 200, pointBalance: 100 }] } } } }
+  /points/adjustments/{id}/reject:
+    post:
+      tags: [PointApprovals]
+      operationId: rejectAdjustmentRequest
+      summary: Từ chối yêu cầu (bắt buộc lý do 5–500 ký tự)
+      description: Số dư giữ nguyên; người gửi nhận thông báo kèm lý do. Tự từ chối → 409 `SELF_APPROVAL`; đã xử lý → 409.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 5, maxLength: 500 } } }, example: { reason: Thiếu chứng từ hủy hóa đơn } } }
+      responses:
+        '200': { description: Đã từ chối, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/AdjustmentRequest' } } } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: SELF_APPROVAL / ALREADY_REVIEWED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  # ---------------- M22: đối soát sổ cái (UC-32), quyền point.reconcile ----------------
+  /points/reconciliations:
+    get:
+      tags: [PointReconciliation]
+      operationId: listReconciliations
+      summary: Lịch sử đối soát `days` ngày gần nhất (mặc định 7), mới → cũ
+      description: |
+        `badge`: `MATCHED` (KHỚP 100%), `BALANCED_BY_BOSS` (mọi sai lệch đã có đề xuất được duyệt), `HAS_MISMATCH`, hoặc `RUNNING` / `FAILED`.
+        `matchRate`: % khách khớp, làm tròn xuống 2 chữ số.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: days, in: query, schema: { type: integer, minimum: 1, maximum: 90, default: 7 } }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { success: { type: boolean }, data: { type: array, items: { $ref: '#/components/schemas/ReconciliationSummary' } } } }
+              example: { success: true, data: [{ id: de2200000000000000000003, runAt: '2026-11-22T14:01:26.553Z', finishedAt: '2026-11-22T14:01:27.953Z', triggeredBy: MANUAL, status: DONE, badge: HAS_MISMATCH, totalCustomers: 9, matchedCustomers: 7, totalTransactions: 24, mismatchCount: 2, totalDiff: 100, missingDebitCount: 0, matchRate: 77.77, durationMs: 1400 }] }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [PointReconciliation]
+      operationId: runReconciliation
+      summary: Chạy đối soát ngay
+      description: |
+        So sánh số dư ví với tổng sổ cái từng khách (Chênh lệch = Ví − Sổ cái); tìm voucher đổi điểm / lượt đổi quà thiếu giao dịch trừ (`missingDebits`).
+        Không tự sửa số dư. Đang có lần chạy khác → 409 reason `ALREADY_RUNNING`. Trả chi tiết như `GET /{id}`.
+      security: [{ BearerAuth: [] }]
+      responses:
+        '201': { description: Kết quả, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ReconciliationDetail' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: ALREADY_RUNNING, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /points/reconciliations/latest:
+    get:
+      tags: [PointReconciliation]
+      operationId: getLatestReconciliation
+      summary: Kết quả lần quét gần nhất (đã xong); `data = null` khi chưa có
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Q' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { oneOf: [{ $ref: '#/components/schemas/ReconciliationDetail' }, { type: 'null' }] } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /points/reconciliations/schedule:
+    get:
+      tags: [PointReconciliation]
+      operationId: getReconciliationSchedule
+      summary: Lịch tự động (mặc định bật, 02:00 giờ VN)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ScheduleResponse' }, example: { success: true, data: { enabled: true, time: '02:00' } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [PointReconciliation]
+      operationId: updateReconciliationSchedule
+      summary: Cấu hình lịch tự động
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/Schedule' }, example: { enabled: true, time: '03:30' } } }
+      responses:
+        '200': { description: Đã lưu, content: { application/json: { schema: { $ref: '#/components/schemas/ScheduleResponse' } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /points/reconciliations/{id}:
+    get:
+      tags: [PointReconciliation]
+      operationId: getReconciliation
+      summary: Chi tiết 1 lần quét (lọc sai lệch theo `q`)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Q' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ReconciliationDetail' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /points/reconciliations/{id}/export:
+    get:
+      tags: [PointReconciliation]
+      operationId: exportReconciliation
+      summary: Tải log chi tiết (CSV UTF-8 có BOM / JSON)
+      description: 'Trả file đính kèm `doi-soat-<thời gian>.csv|json`. Cột CSV: Mã KH, Họ tên, SĐT, Ví hiện tại, Tổng sổ cái, Chênh lệch, Số dư sau GD cuối, Số giao dịch, Đề xuất.'
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Id' }
+        - { name: format, in: query, schema: { type: string, enum: [csv, json], default: csv } }
+      responses:
+        '200': { description: File, content: { text/csv: { schema: { type: string } }, application/json: { schema: { $ref: '#/components/schemas/ReconciliationDetail' } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /points/reconciliations/{id}/proposals:
+    post:
+      tags: [PointReconciliation]
+      operationId: createReconciliationProposals
+      summary: Tạo đề xuất điều chỉnh từ sai lệch (1 dòng hoặc hàng loạt)
+      description: |
+        Mỗi mục → 1 yêu cầu `source = RECONCILIATION`, `points = Chênh lệch`, chờ duyệt ở màn M23; số dư **chưa** đổi.
+        Khi được duyệt: ghi dòng ADJUSTMENT bổ sung sổ cái cho khớp ví (ví không đổi).
+        Bỏ qua: `NOT_IN_REPORT`, `ALREADY_PROPOSED` (đã có đề xuất chờ / đã duyệt). Header `Idempotency-Key` bắt buộc.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items: { type: object, required: [customerId, reason], properties: { customerId: { type: string }, reason: { type: string, minLength: 5, maxLength: 500 } } }
+            example: { items: [{ customerId: 6b0311d69187a8ebd88d7b31, reason: Cân bằng sổ cái sau đối soát }] }
+      responses:
+        '201':
+          description: Kết quả
+          content:
+            application/json:
+              example: { success: true, data: { created: [{ id: 6740a1f2c3b4d5e6f7a8b9c0, customerId: 6b0311d69187a8ebd88d7b31, customerCode: KH900001, points: 150, status: PENDING_APPROVAL }], skipped: [] } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{24}$' } }
+    Q: { name: q, in: query, schema: { type: string, maxLength: 100 }, description: Tìm theo tên / mã KH / SĐT }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string }, description: UUID mỗi lượt bấm; gửi lại cùng key → trả lại kết quả cũ }
+
+  schemas:
+    LedgerItem:
+      type: object
+      required: [id, transactionCode, type, points, balanceBefore, balanceAfter, description, createdAt, customer, actor, reference]
+      properties:
+        id: { type: string }
+        transactionCode: { type: string }
+        type: { type: string, enum: [EARN, REDEEM, CLAIM_VOUCHER, REVERSAL, REDEEM_REFUND, ADJUSTMENT, MERGE_IN, MERGE_OUT] }
+        points: { type: integer }
+        balanceBefore: { type: integer }
+        balanceAfter: { type: integer, description: Số dư sau giao dịch }
+        description: { type: string, description: Mô tả / lý do }
+        createdAt: { type: string, format: date-time }
+        customer:
+          type: [object, 'null']
+          properties:
+            id: { type: string }
+            customerCode: { type: string }
+            fullName: { type: string }
+            phone: { type: [string, 'null'] }
+            status: { type: string }
+        actor:
+          type: object
+          properties:
+            type: { type: string, enum: [STAFF, BOSS, CUSTOMER, SYSTEM] }
+            name: { type: [string, 'null'] }
+        reference:
+          type: [object, 'null']
+          properties:
+            kind: { type: string, enum: [VOUCHER, REDEMPTION, INVOICE] }
+            code: { type: [string, 'null'] }
+
+    LedgerListResponse:
+      type: object
+      properties:
+        success: { type: boolean, const: true }
+        data: { type: array, items: { $ref: '#/components/schemas/LedgerItem' } }
+        meta:
+          type: object
+          properties:
+            page: { type: integer }
+            limit: { type: integer }
+            total: { type: integer }
+            counts: { type: object, additionalProperties: { type: integer }, description: '`all` + số theo từng type (chỉ type có giao dịch)' }
+            canAdjust: { type: boolean }
+
+    PointConfig:
+      type: object
+      properties:
+        id: { type: string }
+        code: { type: [string, 'null'], description: 'CR-<năm>-<nn>' }
+        name: { type: string }
+        conversionAmount: { type: integer, description: Số tiền (VND) cho 1 đơn vị }
+        pointsPerUnit: { type: integer }
+        minimumEligibleAmount: { type: integer, description: Hóa đơn tối thiểu (VND) }
+        eligibleCategories: { type: array, items: { $ref: '#/components/schemas/PointCategory' } }
+        pointValue: { type: integer, description: Giá trị 1 điểm (VND) }
+        startAt: { type: string, format: date-time }
+        endAt: { type: [string, 'null'], format: date-time }
+        status: { type: string, enum: [SCHEDULED, ACTIVE, INACTIVE] }
+        transactionCount: { type: integer }
+        pointsIssued: { type: integer }
+        locked: { type: boolean, description: Đã có giao dịch → khoá công thức }
+        createdAt: { type: string, format: date-time }
+    PointCategory:
+      type: string
+      enum: [TABLE_POCKET, TABLE_CARAM, DRINK, FOOD, OTHER]
+      description: 'TABLE_POCKET Giờ chơi Pocket; TABLE_CARAM Giờ chơi Carom; DRINK Đồ uống; FOOD Đồ ăn; OTHER Dịch vụ khác'
+    PointConfigInput:
+      type: object
+      additionalProperties: false
+      required: [name, conversionAmount, pointsPerUnit, eligibleCategories, startAt]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        conversionAmount: { type: integer, minimum: 1, maximum: 100000000 }
+        pointsPerUnit: { type: integer, minimum: 1, maximum: 1000 }
+        minimumEligibleAmount: { type: integer, minimum: 0, default: 0 }
+        eligibleCategories: { type: array, minItems: 1, uniqueItems: true, items: { $ref: '#/components/schemas/PointCategory' } }
+        pointValue: { type: integer, minimum: 0, default: 100 }
+        startAt: { type: string, format: date-time, description: 'ISO 8601 có múi giờ' }
+        endAt: { type: [string, 'null'], format: date-time, description: '> startAt; null = vô thời hạn' }
+
+    AdjustmentRequest:
+      type: object
+      properties:
+        id: { type: string }
+        points: { type: integer, description: Có dấu (+ cộng / − trừ) }
+        reasonType: { type: string, enum: [INCIDENT, PROMOTION, CORRECTION, RECONCILIATION, OTHER] }
+        reasonLabel: { type: string }
+        reason: { type: string }
+        status: { type: string, enum: [PENDING_APPROVAL, APPROVED, REJECTED] }
+        source: { type: string, enum: [MANUAL, RECONCILIATION] }
+        requiresOtp: { type: boolean }
+        customer:
+          type: [object, 'null']
+          properties:
+            id: { type: string }
+            customerCode: { type: string }
+            fullName: { type: string }
+            phone: { type: [string, 'null'] }
+            customerTier: { type: string }
+            status: { type: string }
+            pointBalance: { type: integer }
+        projectedBalance: { type: integer }
+        requester: { type: [object, 'null'], properties: { id: { type: string }, fullName: { type: string }, role: { type: string } } }
+        reviewer: { type: [object, 'null'], properties: { id: { type: string }, fullName: { type: string } } }
+        reviewedAt: { type: [string, 'null'], format: date-time }
+        reviewNote: { type: string, description: Lý do từ chối }
+        selfRequested: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    AdjustmentListMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        limit: { type: integer }
+        total: { type: integer }
+        counts: { type: object, properties: { PENDING_APPROVAL: { type: integer }, APPROVED: { type: integer }, REJECTED: { type: integer } } }
+        requesters: { type: array, items: { type: object, properties: { id: { type: string }, fullName: { type: string } } } }
+        thresholds: { type: object, properties: { otp: { type: integer }, smallBatch: { type: integer } } }
+        stats:
+          type: object
+          properties:
+            approved: { type: integer }
+            rejected: { type: integer }
+            approvalRate: { type: [number, 'null'] }
+            avgProcessingMinutes: { type: [integer, 'null'] }
+            pointsAdded: { type: integer }
+            pointsDeducted: { type: integer }
+
+    ReconciliationSummary:
+      type: object
+      properties:
+        id: { type: string }
+        runAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+        triggeredBy: { type: string, enum: [SYSTEM, MANUAL] }
+        status: { type: string, enum: [RUNNING, DONE, FAILED] }
+        badge: { type: string, enum: [MATCHED, BALANCED_BY_BOSS, HAS_MISMATCH, RUNNING, FAILED] }
+        totalCustomers: { type: integer }
+        matchedCustomers: { type: integer }
+        totalTransactions: { type: integer }
+        mismatchCount: { type: integer }
+        totalDiff: { type: integer, description: Tổng (Ví − Sổ cái) }
+        missingDebitCount: { type: integer }
+        matchRate: { type: number }
+        durationMs: { type: [integer, 'null'] }
+    ReconciliationDetail:
+      allOf:
+        - $ref: '#/components/schemas/ReconciliationSummary'
+        - type: object
+          properties:
+            mismatches:
+              type: array
+              items:
+                type: object
+                properties:
+                  customerId: { type: string }
+                  customerCode: { type: string }
+                  fullName: { type: string }
+                  phone: { type: [string, 'null'] }
+                  walletBalance: { type: integer }
+                  ledgerBalance: { type: integer }
+                  diff: { type: integer }
+                  lastBalanceAfter: { type: [integer, 'null'] }
+                  transactionCount: { type: integer }
+                  proposal: { type: [object, 'null'], properties: { id: { type: string }, status: { type: string }, points: { type: integer } } }
+            missingDebits: { type: array, items: { type: object, properties: { kind: { type: string, enum: [VOUCHER, REDEMPTION] }, customerCode: { type: string }, code: { type: string }, points: { type: integer } } } }
+            error: { type: [string, 'null'] }
+    Schedule:
+      type: object
+      required: [enabled, time]
+      properties:
+        enabled: { type: boolean }
+        time: { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$', description: 'Giờ VN HH:mm' }
+    ScheduleResponse:
+      type: object
+      properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/Schedule' } }
+
+    ErrorResponse:
+      type: object
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { type: array, items: { type: object } }
+
+  responses:
+    ValidationError:
+      description: Tham số sai (field `query.*`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: VALIDATION_ERROR, message: Dữ liệu không hợp lệ, details: [{ field: query.limit, message: 'limit chỉ nhận: 20, 50, 100' }] } }
+    Unauthenticated:
+      description: Chưa đăng nhập
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: UNAUTHENTICATED, message: Bạn chưa đăng nhập } }
+    NotFound:
+      description: Không tìm thấy
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: NOT_FOUND, message: Không tìm thấy yêu cầu điều chỉnh } }
+    Forbidden:
+      description: Thiếu quyền (point.view / point.config / point.approve / point.reconcile)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: FORBIDDEN, message: Bạn không có quyền thực hiện thao tác này } }

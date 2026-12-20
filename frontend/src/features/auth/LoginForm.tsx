@@ -1,0 +1,428 @@
+import { useState } from 'react'
+import type { FormEvent } from 'react'
+import { ApiError, saveTokens } from '../../api/client'
+import { changeTempPassword, login, loginTwoFactor } from '../../api/auth'
+import type { AuthTokens, AuthUser, CodeSent } from '../../api/auth'
+import { GoogleButton } from '../../components/GoogleButton'
+import { mmss } from '../../utils/stitch'
+import { useCountdown } from '../../hooks/useCountdown'
+import { useGoogleSignIn } from '../../hooks/useGoogleSignIn'
+import { EMAIL_RE, PASSWORD_RULES } from '../../utils/validators'
+import { GlassAlert, GlassButton, GlassDivider, GlassField, GlassPage, GlassTitle, glassCardClass, glassLinkClass } from './GlassAuth'
+import RegisterForm from './RegisterForm'
+
+// Màn hình Đăng nhập (UC-02 + nút Google UC-03) + Đăng ký (UC-01) trên một thẻ lật 3D, theo Stitch
+// "Đăng Nhập Hội Viên - Điểm Hẹn CRM (Desktop 1440)": projects/2005663056981468792/screens/e33aba4060d842a89dce016eb447f411
+// Mặt trước = Đăng nhập, mặt sau = Đăng ký (RegisterForm). "Đăng ký ngay" / "Đăng nhập" lật thẻ.
+
+type Field = 'email' | 'password'
+type FieldErrors = Partial<Record<Field, string>>
+
+const DEFAULT_ERROR = 'Có lỗi xảy ra, vui lòng thử lại.'
+
+function validate(email: string, password: string): FieldErrors {
+  const e: FieldErrors = {}
+  if (!email.trim()) e.email = 'Vui lòng nhập email.'
+  else if (!EMAIL_RE.test(email.trim())) e.email = 'Email không hợp lệ.'
+  if (!password) e.password = 'Vui lòng nhập mật khẩu.'
+  return e
+}
+
+// Đổi lỗi API thành thông báo tiếng Việt, rẽ nhánh theo error.code (+ details[0].reason)
+function errorMessage(err: ApiError): string {
+  const reason = err.details[0]?.reason
+  switch (err.code) {
+    case 'VALIDATION_ERROR':
+      return 'Thông tin chưa hợp lệ, vui lòng kiểm tra lại.'
+    case 'UNAUTHENTICATED':
+      return 'Email hoặc mật khẩu không đúng. Vui lòng kiểm tra lại.'
+    case 'INVALID_STATE':
+      return reason === 'EMAIL_NOT_VERIFIED'
+        ? 'Email chưa được xác thực. Vui lòng nhập mã xác thực đã gửi tới email.'
+        : DEFAULT_ERROR
+    case 'ACCOUNT_LOCKED':
+      return reason === 'ACCOUNT_DISABLED'
+        ? 'Tài khoản đã bị khoá, vui lòng liên hệ quản lý.'
+        : reason === 'TEMP_PASSWORD_EXPIRED'
+          ? 'Mật khẩu tạm đã hết hạn (quá 24 giờ). Vui lòng liên hệ quản lý để được cấp lại.'
+          : 'Sai mật khẩu nhiều lần. Tài khoản đang tạm khóa, vui lòng thử lại sau.'
+    case 'NETWORK_ERROR':
+      return 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.'
+    default:
+      return DEFAULT_ERROR
+  }
+}
+
+type Mode = 'login' | 'register'
+
+type Props = {
+  initialMode?: Mode // 'register': mở sẵn mặt Đăng ký (vd quay lại từ màn nhập mã)
+  onSuccess?: (user: AuthUser) => void // đăng nhập mật khẩu hoặc Google thành công
+  onNeedVerify?: (email: string) => void // 409 EMAIL_NOT_VERIFIED → màn nhập mã
+  onForgotPassword?: () => void
+  onRegistered?: (sent: CodeSent) => void // đăng ký 201 → màn nhập mã
+}
+
+// Chỉ chạy hiệu ứng lật khi trình duyệt hỗ trợ và người dùng không bật "giảm chuyển động"
+// (jsdom trong test không có matchMedia → đổi mặt ngay)
+const canAnimate = () =>
+  typeof window.matchMedia === 'function' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+export default function LoginForm({ initialMode = 'login', onRegistered, ...loginProps }: Props) {
+  const [mode, setMode] = useState<Mode>(initialMode)
+  const [flipping, setFlipping] = useState(false) // đang lật: giữ cả 2 mặt trong DOM
+
+  const flipTo = (next: Mode) => {
+    if (next === mode) return
+    setMode(next)
+    setFlipping(canAnimate())
+  }
+
+  // Mặt đang hiện: relative (quyết định chiều cao thẻ); mặt còn lại: absolute, inert (không focus/đọc được)
+  const face = (m: Mode, back: boolean) =>
+    `${glassCardClass} w-full backface-hidden ${back ? 'rotate-y-180' : ''} ${mode === m ? 'relative' : 'absolute inset-x-0 top-0'}`
+
+  return (
+    <GlassPage>
+      <div className="animate-fade-slide-up relative z-10 mx-auto w-full max-w-[480px] perspective-[1200px]">
+        <div
+          onTransitionEnd={(e) => {
+            if (e.target === e.currentTarget) setFlipping(false)
+          }}
+          className={`relative w-full transform-3d transition-transform duration-700 ease-[cubic-bezier(0.4,0.2,0.2,1)] ${
+            mode === 'register' ? 'rotate-y-180' : ''
+          }`}
+        >
+          {(mode === 'login' || flipping) && (
+            <section aria-label="Đăng nhập" inert={mode !== 'login'} className={face('login', false)}>
+              <LoginFace {...loginProps} onRegister={() => flipTo('register')} />
+            </section>
+          )}
+          {(mode === 'register' || flipping) && (
+            <section aria-label="Đăng ký hội viên" inert={mode !== 'register'} className={face('register', true)}>
+              <RegisterForm onRegistered={onRegistered} onLogin={() => flipTo('login')} />
+            </section>
+          )}
+        </div>
+      </div>
+    </GlassPage>
+  )
+}
+
+// ===== Mặt trước: Đăng nhập =====
+
+type LoginFaceProps = Omit<Props, 'initialMode' | 'onRegistered'> & { onRegister: () => void }
+
+function LoginFace({ onSuccess, onNeedVerify, onForgotPassword, onRegister }: LoginFaceProps) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [remember, setRemember] = useState(true) // Stitch: mặc định đã tích
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [formError, setFormError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [lockLeft, setLockLeft] = useCountdown(0) // 423 TOO_MANY_FAILED_LOGINS → đếm ngược tới lockedUntil
+  // M32: bước phụ sau khi mật khẩu đúng – đổi mật khẩu tạm (nhân viên) / nhập mã 2 lớp (Boss)
+  const [challenge, setChallenge] = useState<Challenge | null>(null)
+
+  const google = useGoogleSignIn({ remember, onSuccess })
+  const [googleErrorClosed, setGoogleErrorClosed] = useState<string | null>(null)
+
+  const finish = (tokens: AuthTokens) => {
+    saveTokens(tokens, remember)
+    onSuccess?.(tokens.user)
+  }
+
+  if (challenge) {
+    return (
+      <ChallengeForm
+        kind={challenge}
+        email={email.trim()}
+        currentPassword={password}
+        onDone={finish}
+        onTwoFactor={() => setChallenge('twoFactor')}
+        onBack={(msg) => {
+          setChallenge(null)
+          setPassword('')
+          setFormError(msg ?? null)
+        }}
+      />
+    )
+  }
+
+  async function handleSubmit(ev: FormEvent) {
+    ev.preventDefault()
+    if (submitting) return
+    setFormError(null)
+
+    const errors = validate(email, password)
+    setFieldErrors(errors)
+    if (Object.keys(errors).length > 0) return
+
+    setSubmitting(true)
+    try {
+      const tokens = await login({ email: email.trim(), password })
+      setLockLeft(0)
+      finish(tokens)
+    } catch (err) {
+      if (!(err instanceof ApiError)) {
+        setFormError(DEFAULT_ERROR)
+        return
+      }
+      const detail = err.details[0]
+      // VALIDATION_ERROR: details[].field = "body.email" → lỗi dưới ô Email
+      if (err.code === 'VALIDATION_ERROR') {
+        const fe: FieldErrors = {}
+        for (const d of err.details) {
+          const key = d.field?.split('.').pop()
+          if ((key === 'email' || key === 'password') && d.message) fe[key] = d.message
+        }
+        setFieldErrors(fe)
+      }
+      if (err.code === 'INVALID_STATE' && detail?.reason === 'EMAIL_NOT_VERIFIED') {
+        onNeedVerify?.(email.trim())
+      }
+      // M32: mật khẩu tạm → form đổi mật khẩu; Boss bật 2FA → ô nhập mã
+      if (err.code === 'INVALID_STATE' && detail?.reason === 'PASSWORD_CHANGE_REQUIRED') {
+        setChallenge('changePassword')
+        return
+      }
+      if (err.code === 'INVALID_STATE' && detail?.reason === 'TWO_FACTOR_REQUIRED') {
+        setChallenge('twoFactor')
+        return
+      }
+      // Tạm khoá: banner vàng đếm ngược thay cho banner đỏ
+      if (
+        err.code === 'ACCOUNT_LOCKED' &&
+        detail?.reason === 'TOO_MANY_FAILED_LOGINS' &&
+        typeof detail.lockedUntil === 'string'
+      ) {
+        const seconds = Math.ceil((new Date(detail.lockedUntil).getTime() - Date.now()) / 1000)
+        if (seconds > 0) {
+          setLockLeft(seconds)
+          return
+        }
+      }
+      setFormError(errorMessage(err))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const googleError = google.error && google.error !== googleErrorClosed ? google.error : null
+
+  return (
+    <>
+      <GlassTitle>Đăng nhập</GlassTitle>
+
+      <form onSubmit={handleSubmit} noValidate className="space-y-space-md">
+        <GlassField
+          id="email"
+          label="Địa chỉ Email"
+          placeholder="Nhập Gmail"
+          error={fieldErrors.email}
+          inputProps={{ type: 'email', autoComplete: 'email', value: email, onChange: (e) => setEmail(e.target.value) }}
+        />
+        <GlassField
+          id="password"
+          label="Mật khẩu"
+          placeholder="Nhập mật khẩu"
+          password
+          error={fieldErrors.password}
+          inputProps={{ autoComplete: 'current-password', value: password, onChange: (e) => setPassword(e.target.value) }}
+        />
+
+        <div className="flex items-center justify-between gap-4 pt-1">
+          <label htmlFor="remember" className="flex cursor-pointer items-center gap-2 select-none">
+            <input
+              id="remember"
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => setRemember(e.target.checked)}
+              className="h-4 w-4 cursor-pointer rounded accent-red-500"
+            />
+            <span className="text-body-sm text-slate-300">Ghi nhớ đăng nhập</span>
+          </label>
+          <button
+            type="button"
+            onClick={onForgotPassword}
+            className="text-body-sm-medium text-red-300 transition-colors hover:text-red-200 hover:underline"
+          >
+            Quên mật khẩu?
+          </button>
+        </div>
+
+        <GlassButton busy={submitting} busyLabel="Đang đăng nhập...">
+          Đăng nhập
+        </GlassButton>
+      </form>
+
+      {formError && (
+        <GlassAlert tone="error" onClose={() => setFormError(null)}>
+          {formError}
+        </GlassAlert>
+      )}
+      {googleError && (
+        <GlassAlert tone="error" onClose={() => setGoogleErrorClosed(googleError)}>
+          {googleError}
+        </GlassAlert>
+      )}
+      {lockLeft > 0 && (
+        <GlassAlert tone="warning">
+          Tài khoản tạm khóa 15 phút do nhập sai 5 lần liên tiếp. Thời gian mở khóa còn lại:{' '}
+          <span className="font-mono text-[14px] font-bold text-amber-900">{mmss(lockLeft)}</span>
+        </GlassAlert>
+      )}
+
+      <GlassDivider>hoặc tiếp tục với</GlassDivider>
+      <GoogleButton onCredential={google.signIn} appearance="glass" disabled={google.busy} />
+      {/* UC-65: tài khoản mới tạo bằng Google không có ô tick → đồng ý qua dòng chú thích (backend ghi consents) */}
+      <p className="text-center text-caption text-slate-400">
+        Tiếp tục với Google là bạn đồng ý với Thể lệ tích điểm, Điều khoản dịch vụ và Chính sách quyền riêng tư của Điểm Hẹn Club.
+      </p>
+
+      <div className="pt-space-xs text-center">
+        <p className="text-body-sm text-slate-300">
+          Chưa có tài khoản?
+          <button type="button" onClick={onRegister} className={`ml-1 ${glassLinkClass}`}>
+            Đăng ký ngay
+          </button>
+        </p>
+      </div>
+    </>
+  )
+}
+
+// ===== M32: bước phụ của đăng nhập (trong cùng thẻ kính) =====
+
+type Challenge = 'changePassword' | 'twoFactor'
+
+function ChallengeForm({
+  kind,
+  email,
+  currentPassword,
+  onDone,
+  onTwoFactor,
+  onBack,
+}: {
+  kind: Challenge
+  email: string
+  currentPassword: string
+  onDone: (tokens: AuthTokens) => void
+  onTwoFactor: () => void
+  onBack: (msg?: string) => void
+}) {
+  const [newPassword, setNewPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [code, setCode] = useState('')
+  const [errors, setErrors] = useState<{ newPassword?: string[]; confirm?: string; code?: string }>({})
+  const [formError, setFormError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const isChange = kind === 'changePassword'
+
+  async function handleSubmit(ev: FormEvent) {
+    ev.preventDefault()
+    if (submitting) return
+    setFormError(null)
+
+    // Validate phía client theo quy tắc mật khẩu / mã 6 số trong auth.yaml
+    const e: typeof errors = {}
+    if (isChange) {
+      const failed = PASSWORD_RULES.filter((r) => !r.test(newPassword)).map((r) => r.label)
+      if (failed.length) e.newPassword = failed
+      else if (newPassword === currentPassword) e.newPassword = ['Mật khẩu mới phải khác mật khẩu tạm.']
+      if (confirm !== newPassword) e.confirm = 'Mật khẩu nhập lại không khớp.'
+    } else if (!/^\d{6}$/.test(code.trim())) {
+      e.code = 'Mã xác thực gồm 6 chữ số.'
+    }
+    setErrors(e)
+    if (Object.keys(e).length) return
+
+    setSubmitting(true)
+    try {
+      const tokens = isChange
+        ? await changeTempPassword({ email, currentPassword, newPassword })
+        : await loginTwoFactor({ email, code: code.trim() })
+      onDone(tokens)
+    } catch (err) {
+      if (!(err instanceof ApiError)) return setFormError(DEFAULT_ERROR)
+      const detail = err.details[0]
+      if (err.code === 'INVALID_STATE' && detail?.reason === 'TWO_FACTOR_REQUIRED') return onTwoFactor()
+      if (err.code === 'VALIDATION_ERROR') {
+        const field = detail?.field?.split('.').pop()
+        if (field === 'code') return setErrors({ code: detail?.message ?? 'Mã xác thực không đúng.' })
+        if (field === 'newPassword') return setErrors({ newPassword: err.details.map((d) => d.message ?? '').filter(Boolean) })
+      }
+      if (err.code === 'RATE_LIMITED') return onBack('Bạn đã nhập sai mã quá 5 lần. Vui lòng đăng nhập lại để nhận mã mới.')
+      if (err.code === 'UNAUTHENTICATED') return onBack('Mật khẩu tạm không còn đúng. Vui lòng đăng nhập lại.')
+      setFormError(errorMessage(err))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <>
+      <GlassTitle>{isChange ? 'Đổi mật khẩu tạm' : 'Nhập mã đăng nhập'}</GlassTitle>
+      <p className="-mt-2 text-center text-body-sm text-slate-300">
+        {isChange
+          ? 'Tài khoản của bạn đang dùng mật khẩu tạm do quản lý cấp. Hãy đặt mật khẩu mới để tiếp tục.'
+          : `Mã 6 số đã được gửi tới ${email}. Mã có hiệu lực trong 10 phút.`}
+      </p>
+
+      <form onSubmit={handleSubmit} noValidate className="space-y-space-md">
+        {isChange ? (
+          <>
+            <GlassField
+              id="newPassword"
+              label="Mật khẩu mới"
+              placeholder="Mật khẩu mới"
+              password
+              toggleLabel="mật khẩu mới"
+              error={errors.newPassword}
+              inputProps={{ autoComplete: 'new-password', value: newPassword, onChange: (e) => setNewPassword(e.target.value) }}
+            />
+            <GlassField
+              id="confirmPassword"
+              label="Nhập lại mật khẩu mới"
+              placeholder="Nhập lại mật khẩu mới"
+              password
+              toggleLabel="mật khẩu nhập lại"
+              error={errors.confirm}
+              inputProps={{ autoComplete: 'new-password', value: confirm, onChange: (e) => setConfirm(e.target.value) }}
+            />
+          </>
+        ) : (
+          <GlassField
+            id="twoFactorCode"
+            label="Mã xác thực"
+            placeholder="Nhập mã 6 số"
+            error={errors.code}
+            inputProps={{
+              inputMode: 'numeric',
+              autoComplete: 'one-time-code',
+              maxLength: 6,
+              value: code,
+              onChange: (e) => setCode(e.target.value.replace(/\D/g, '')),
+            }}
+          />
+        )}
+
+        <GlassButton busy={submitting} busyLabel={isChange ? 'Đang đổi mật khẩu...' : 'Đang xác thực...'}>
+          {isChange ? 'Đổi mật khẩu & đăng nhập' : 'Xác nhận'}
+        </GlassButton>
+      </form>
+
+      {formError && (
+        <GlassAlert tone="error" onClose={() => setFormError(null)}>
+          {formError}
+        </GlassAlert>
+      )}
+
+      <p className="text-center text-body-sm">
+        <button type="button" onClick={() => onBack()} className={glassLinkClass}>
+          Quay lại đăng nhập
+        </button>
+      </p>
+    </>
+  )
+}

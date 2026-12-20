@@ -1,0 +1,182 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Hồ sơ cá nhân (UC-07)
+  version: 1.0.0
+  description: |
+    Mọi vai trò (CUSTOMER / STAFF / BOSS / ADMIN) xem và sửa hồ sơ của chính mình.
+    Sửa được: họ tên, địa chỉ (lưu ngay); số điện thoại (phải nhập mã 6 số gửi về email tài khoản).
+    Không tự sửa được: email, vai trò, điểm, mã khách / mã nhân viên, trạng thái (gửi trường lạ → 400).
+    Khách: họ tên / địa chỉ / SĐT đồng bộ sang thẻ hội viên ở mọi quán đã tham gia.
+    Nhật ký (auditLogs USER_PROFILE_UPDATE, USER_PHONE_CHANGE) chỉ ghi tên trường đã đổi, không ghi giá trị.
+servers:
+  - url: /api/v1
+paths:
+  /me/profile:
+    get:
+      tags: [Profile]
+      operationId: getMyProfile
+      summary: Xem hồ sơ cá nhân
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Profile
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/Profile' }
+        '401': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [Profile]
+      operationId: updateMyProfile
+      summary: Sửa họ tên / địa chỉ (ít nhất 1 trường); meta.changedFields = trường thực sự đổi
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                fullName: { type: string, minLength: 2, maxLength: 100 }
+                address: { type: [string, 'null'], maxLength: 255, description: 'Chuỗi rỗng / null = xoá địa chỉ' }
+      responses:
+        '200': { description: 'data: Profile; meta: { changedFields: string[] }' }
+        '400': { description: 'VALIDATION_ERROR (trường lạ như role / pointBalance, họ tên < 2 ký tự, không có trường nào)' }
+  /me/profile/phone/request:
+    post:
+      tags: [Profile]
+      operationId: requestPhoneChange
+      summary: Bước 1 đổi SĐT – kiểm tra trùng rồi gửi mã 6 số về email tài khoản (hạn 10 phút)
+      description: |
+        Khách: SĐT không được trùng hội viên khác ở mọi quán mình tham gia. Nhân sự: không trùng tài khoản khác.
+        Mỗi 60 giây chỉ gửi 1 mã. Mã gắn với đúng SĐT đã yêu cầu.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [phone], properties: { phone: { type: string, examples: ['0987654321', '+84 987 654 321'] } } }
+      responses:
+        '200': { description: '{ email, phone (đã chuẩn hoá), codeExpiresAt, codeExpiresIn }' }
+        '400': { description: 'SĐT không hợp lệ hoặc trùng số hiện tại' }
+        '409': { description: 'DUPLICATE, details[0].reason PHONE_TAKEN' }
+        '429': { description: 'RATE_LIMITED, details[0].retryAfter (giây)' }
+  /me/profile/phone/verify:
+    post:
+      tags: [Profile]
+      operationId: verifyPhoneChange
+      summary: Bước 2 đổi SĐT – nhập mã; đúng thì đổi SĐT ở tài khoản và mọi thẻ hội viên
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code]
+              properties:
+                phone: { type: string }
+                code: { type: string, pattern: '^\\d{6}$' }
+      responses:
+        '200': { description: 'Profile sau khi đổi' }
+        '400': { description: 'Mã sai (details[0].remainingAttempts) / hết hạn / đã dùng / khác SĐT đã yêu cầu' }
+        '409': { description: 'PHONE_TAKEN (số vừa bị người khác dùng trong lúc chờ mã)' }
+        '429': { description: 'Sai quá 5 lần' }
+  /me/profile/avatar:
+    put:
+      tags: [Profile]
+      operationId: setMyAvatar
+      summary: Đổi ảnh đại diện (mọi vai trò) – JPG/PNG/WEBP ≤ 2MB, lưu Cloudinary thư mục diem-hen-crm/avatars
+      description: Ảnh cũ bị xoá trên Cloudinary sau khi lưu (xoá lỗi chỉ ghi log). Audit USER_AVATAR_UPDATE (không ghi link ảnh).
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [dataUrl], properties: { dataUrl: { type: string, description: 'data:image/png;base64,...' } } }
+      responses:
+        '200': { description: 'Profile (avatarUrl mới)' }
+        '400': { description: 'VALIDATION_ERROR field body.dataUrl: sai định dạng / không phải ảnh thật / quá 2MB' }
+        '500': { description: 'Cloudinary lỗi / chưa cấu hình (ảnh cũ giữ nguyên)' }
+    delete:
+      tags: [Profile]
+      operationId: removeMyAvatar
+      summary: Gỡ ảnh đại diện (xoá ảnh trên Cloudinary); audit USER_AVATAR_REMOVE
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: 'Profile (avatarUrl null)' }
+  /me/store:
+    patch:
+      tags: [Profile]
+      operationId: renameMyStore
+      summary: Chủ quán sửa tên / địa chỉ / SĐT quán của mình (settings.manage); audit STORE_UPDATE before/after
+      description: |
+        Ít nhất 1 trường. address rỗng / null = xoá. phone nhận di động 10 số hoặc số bàn 11 số (02x…), tự chuẩn hoá (+84 → 0, bỏ khoảng trắng).
+        Trạng thái quán / chủ quán vẫn do Admin (gửi trường khác → 400). meta.changed = có đổi thật. Nhân viên / Admin → 403.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+                address: { type: [string, 'null'], maxLength: 200 }
+                phone: { type: [string, 'null'], examples: ['0912345678', '028 3822 1234'] }
+      responses:
+        '200': { description: 'Profile (store.name mới); meta: { changed }' }
+        '400': { description: VALIDATION_ERROR }
+        '403': { description: Không phải chủ quán }
+  /me/store/logo:
+    put:
+      tags: [Profile]
+      operationId: setMyStoreLogo
+      summary: Chủ quán đổi logo quán của mình (settings.manage) – hiện ở giao diện khách
+      description: Thư mục diem-hen-crm/store-logos; logo cũ bị xoá trên Cloudinary. Audit STORE_LOGO_UPDATE (before/after logoUrl). Nhân viên / Admin → 403.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [dataUrl], properties: { dataUrl: { type: string } } }
+      responses:
+        '200': { description: 'Profile (store.logoUrl mới)' }
+        '400': { description: VALIDATION_ERROR }
+        '403': { description: Không phải chủ quán }
+    delete:
+      tags: [Profile]
+      operationId: removeMyStoreLogo
+      summary: Gỡ logo quán; audit STORE_LOGO_REMOVE
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: 'Profile (store.logoUrl null)' }
+components:
+  securitySchemes:
+    BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Error:
+      description: '{ success: false, error: { code, message, details } }'
+  schemas:
+    Profile:
+      type: object
+      properties:
+        id: { type: string }
+        email: { type: string }
+        fullName: { type: string }
+        phone: { type: [string, 'null'] }
+        address: { type: [string, 'null'] }
+        avatarUrl: { type: [string, 'null'], description: Ảnh đại diện (Cloudinary) }
+        role: { type: string, enum: [CUSTOMER, STAFF, BOSS, ADMIN] }
+        hasPassword: { type: boolean }
+        googleLinked: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        store: { type: [object, 'null'], properties: { id: { type: string }, code: { type: string }, name: { type: string }, address: { type: [string, 'null'] }, phone: { type: [string, 'null'] }, logoUrl: { type: [string, 'null'] } } }
+        staff: { type: [object, 'null'], properties: { employeeCode: { type: string }, position: { type: [string, 'null'] } } }
+        customer: { type: [object, 'null'], description: 'Thẻ hội viên ở quán đang chọn (cùng dạng MyCustomer của /me/dashboard)' }

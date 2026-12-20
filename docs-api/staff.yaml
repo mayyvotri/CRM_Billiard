@@ -1,0 +1,423 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Staff API (màn dành cho nhân viên quầy)
+  version: 0.1.0
+  description: |
+    API cho nhân viên quầy (Staff) xem số liệu ca **của chính mình**.
+
+    **Quy ước chung (áp dụng mọi API):**
+    - Base URL: `http://localhost:5001/api/v1`
+    - Gửi token: header `Authorization: Bearer <accessToken>`
+    - Thành công: `{ "success": true, "data": ..., "meta": ... }`
+    - Lỗi: `{ "success": false, "error": { "code", "message", "details?" } }`.
+      Frontend xử lý theo `error.code`, KHÔNG theo `message`.
+    - Tiền là số nguyên VND, điểm là số nguyên. Thời gian ISO 8601 UTC; hiển thị theo Asia/Ho_Chi_Minh.
+    - Mọi response có header `X-Request-Id` (gửi kèm khi báo lỗi để tra log).
+servers:
+  - url: http://localhost:5001/api/v1
+    description: Local
+
+tags:
+  - name: Staff
+    description: Dashboard ca cá nhân của nhân viên (M36, UC-B09)
+
+paths:
+  /staff/dashboard:
+    get:
+      tags: [Staff]
+      operationId: getStaffDashboard
+      summary: Dashboard nhân viên – số liệu ca cá nhân (M36, UC-B09)
+      description: |
+        Trang đầu của Staff sau đăng nhập. **Mọi số liệu chỉ của nhân viên trong token**: API không nhận
+        `staffId`, tham số lạ bị bỏ qua (TC-M36-02).
+
+        **Quyền:** `report.shift` (mặc định có ở STAFF). Boss không có quyền này → `403`, frontend chuyển Boss về
+        Dashboard M30. Customer → `403`.
+
+        **Phạm vi (`range`):**
+        - `shift` (mặc định): từ lúc bắt đầu ca đang mở có nhân viên này tới hiện tại. Chưa mở ca → `shift = null`,
+          số liệu tính theo hôm nay và `period.effectiveRange = "today"`.
+        - `today`: từ 00:00 giờ Việt Nam tới hiện tại.
+        - `7d`: 7 ngày gần nhất.
+        - Kỳ so sánh = khoảng liền trước, cùng độ dài. Kỳ trước = 0 → `changePercent = null` (không hiện %).
+
+        **KPI:**
+        - `paidInvoices.value`: số HĐ PAID / PARTIALLY_REFUNDED / REFUNDED do nhân viên thu (`invoices.staffId`)
+          có `paidAt` trong phạm vi. `pendingCount`: số HĐ PENDING của nhân viên (không theo phạm vi).
+        - `revenue`: tổng `totalAmount − refundedAmount`; tách `cash` (CASH), `transfer` (TRANSFER), `other`
+          (phương thức khác). `cash + transfer + other = value`. Frontend tự tính %.
+        - `membersServed.value`: số khách khác nhau trên các HĐ trên (khách vãng lai không tính);
+          `newMembers`: số hồ sơ khách nhân viên tạo tại quầy trong phạm vi.
+        - `handedOut`: voucher REDEEMED (`verifiedBy` = mình, theo `usedAt`) + quà COMPLETED (`verifiedBy` = mình,
+          theo `verifiedAt`).
+
+        **Biểu đồ (`chart`):** theo giờ (`shift`, `today`) hoặc theo ngày (`7d`). Tổng `invoices` các cột = KPI
+        `paidInvoices.value`. `future = true`: khung chưa tới (hiện "--"). `current = true`: khung hiện tại.
+        Ca có tối thiểu 8 khung giờ; hôm nay có 24 khung.
+
+        **Tình trạng bàn chơi (`tables`)**: tổng hợp như `summary` của `GET /catalog/tables` (bỏ bàn ngừng dùng):
+        `total / available / playing / reserved / maintenance` toàn quán và theo khu `areas.POCKET`, `areas.CARAM`.
+
+        **Việc cần làm (`tasks`)**, gộp 5 loại (mỗi loại tối đa 10, không phụ thuộc `range`):
+        - `PENDING_INVOICE`: HĐ đang lưu tạm của mình → nút "Tiếp tục" (mở M16 – chưa có).
+        - `UNATTACHED_INVOICE`: HĐ PAID chưa gắn khách, trong 24h kể từ `paidAt`; `attachDeadline` để đếm ngược.
+          Quá 24h thì biến khỏi danh sách (chỉ Boss gắn được, UC-62).
+        - `REDEMPTION_PICKUP`: lượt đổi quà PENDING còn hạn **của cả quán** (ai đứng quầy cũng trao được).
+        - `ADJUSTMENT_REQUEST`: yêu cầu điều chỉnh điểm của mình đang chờ duyệt, hoặc vừa được duyệt / từ chối
+          trong 24h (`status` cho biết kết quả).
+        - `RESERVATION_SOON`: bàn giữ chỗ **của cả quán** tới giờ trong 60 phút tới (hoặc đã qua giờ mà chưa nhận
+          bàn), bàn đang kinh doanh và chưa có khách chơi; kèm tiền cọc `depositAmount` (UC-B02, TC-M36-14).
+        Badge "N việc" = `tasks.length`.
+
+        **Hoạt động gần đây (`activities`)**: 10 thao tác mới nhất của chính nhân viên (thu HĐ, xác nhận voucher,
+        trao quà, tạo khách, gửi yêu cầu điểm), mới → cũ. Gọi lại định kỳ (vd 30 giây) để cập nhật.
+
+        **Chiến dịch đang chạy (`campaigns`)**: tối đa 3 chiến dịch đang mở (PUBLISHED, không tạm dừng, trong thời
+        gian nhận) còn mã; `remainingQuantity` = tổng `campaignVouchers.remainingQuantity`.
+
+        **SĐT khách luôn bị che** (`0912***456`) ở mọi khối.
+
+        **Lấy ở API khác:** lịch ca tuần `GET /shifts/my-week`, kết ca `POST /shifts/{id}/close` (shifts.yaml),
+        gắn khách vào HĐ `POST /invoices/{id}/attach-customer`.
+        **Chưa có** (chưa có đặc tả): đổi ca, chỉ tiêu và ghi chú giao ca (F-32), trạng thái kết nối POS (UC-68, F-29).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: range
+          in: query
+          required: false
+          schema: { type: string, enum: [shift, today, 7d], default: shift }
+          description: Phạm vi số liệu
+      responses:
+        '200':
+          description: Thành công
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffDashboardResponse' }
+              example:
+                success: true
+                data:
+                  staff: { id: 6740f1c2a9b3e5d4c2a20001, fullName: Trần Thảo, employeeCode: NV-0904, position: Thu ngân ca tối }
+                  shift:
+                    id: 6740f1c2a9b3e5d4c2a20002
+                    name: Ca tối
+                    shiftDate: '2026-11-23'
+                    startAt: '2026-11-23T09:00:00.000Z'
+                    endAt: null
+                    status: OPEN
+                    workedMinutes: 205
+                  period:
+                    range: shift
+                    effectiveRange: shift
+                    from: '2026-11-23T09:00:00.000Z'
+                    to: '2026-11-23T12:25:00.000Z'
+                    previousFrom: '2026-11-23T05:35:00.000Z'
+                    previousTo: '2026-11-23T09:00:00.000Z'
+                  kpis:
+                    paidInvoices: { value: 28, previous: 25, changePercent: 12, pendingCount: 3 }
+                    revenue: { value: 14850000, previous: 13686636, changePercent: 8.5, cash: 5200000, transfer: 9650000, other: 0 }
+                    membersServed: { value: 22, previous: 19, changePercent: 15.8, newMembers: 4 }
+                    handedOut: { value: 16, previous: 0, changePercent: null, vouchers: 11, gifts: 5 }
+                  chart:
+                    granularity: hour
+                    peakStartAt: '2026-11-23T12:00:00.000Z'
+                    buckets:
+                      - { startAt: '2026-11-23T09:00:00.000Z', label: '16:00', invoices: 2, revenue: 680000, future: false, current: false }
+                      - { startAt: '2026-11-23T12:00:00.000Z', label: '19:00', invoices: 7, revenue: 4350000, future: false, current: true }
+                      - { startAt: '2026-11-23T13:00:00.000Z', label: '20:00', invoices: 0, revenue: 0, future: true, current: false }
+                  tasks:
+                    - { type: PENDING_INVOICE, id: 6740f1c2a9b3e5d4c2a20010, invoiceCode: HD-TEMP-04, area: POCKET, tableCode: P06, summary: Giờ chơi Pocket + 2 Monster lon, totalAmount: 220000, createdAt: '2026-11-23T11:40:00.000Z' }
+                    - { type: UNATTACHED_INVOICE, id: 6740f1c2a9b3e5d4c2a20011, invoiceCode: HD-8921, area: CARAM, tableCode: C02, totalAmount: 340000, paidAt: '2026-11-23T07:10:00.000Z', attachDeadline: '2026-11-24T07:10:00.000Z' }
+                    - type: REDEMPTION_PICKUP
+                      id: 6740f1c2a9b3e5d4c2a20012
+                      redemptionCode: RED-2026-00992
+                      rewardName: Cà phê Muối
+                      customer: { id: 6740f1c2a9b3e5d4c2a10001, customerCode: KH000001, fullName: Hoàng Nam, phone: 0912***456 }
+                      pickupDeadline: '2026-11-30T16:59:59.000Z'
+                      createdAt: '2026-11-23T10:00:00.000Z'
+                    - type: ADJUSTMENT_REQUEST
+                      id: 6740f1c2a9b3e5d4c2a20013
+                      status: PENDING_APPROVAL
+                      points: 200
+                      reason: Lỗi hệ thống tích giờ bàn P.04
+                      reviewNote: null
+                      customer: { id: 6740f1c2a9b3e5d4c2a10001, customerCode: KH000001, fullName: Hoàng Nam, phone: 0912***456 }
+                      createdAt: '2026-11-23T10:30:00.000Z'
+                      reviewedAt: null
+                    - { type: RESERVATION_SOON, id: 6740f1c2a9b3e5d4c2a20014, tableCode: P03, area: POCKET, customerName: Hoàng Nam, phone: 0390***003, reserveAt: '2026-11-23T12:40:00.000Z', depositAmount: 100000, note: Khách đặt qua điện thoại }
+                  tables:
+                    total: 24
+                    available: 11
+                    playing: 10
+                    reserved: 2
+                    maintenance: 1
+                    areas:
+                      POCKET: { total: 12, available: 6, playing: 5, reserved: 1, maintenance: 0 }
+                      CARAM: { total: 12, available: 5, playing: 5, reserved: 1, maintenance: 1 }
+                  activities:
+                    - { type: INVOICE_PAID, at: '2026-11-23T12:22:00.000Z', referenceId: 6740f1c2a9b3e5d4c2a20020, referenceCode: HD-9088, area: POCKET, tableCode: P02, amount: 340000, paymentMethod: TRANSFER, customer: null }
+                    - type: GIFT_HANDED
+                      at: '2026-11-23T11:50:00.000Z'
+                      referenceId: 6740f1c2a9b3e5d4c2a20021
+                      referenceCode: RED-2026-00882
+                      name: Cà phê Muối
+                      customer: { id: 6740f1c2a9b3e5d4c2a10002, customerCode: KH000002, fullName: Anh Tuấn, phone: 0908***812 }
+                  campaigns:
+                    - id: 6740f1c2a9b3e5d4c2a20030
+                      code: CMP-2026-001
+                      name: Săn Giờ Vàng Hè 2026
+                      description: Giảm 20% tiền bàn Pocket trước 17:00
+                      claimMode: FREE
+                      pointsRequired: 0
+                      claimEndAt: '2026-11-30T16:59:59.000Z'
+                      remainingQuantity: 72
+                      voucher: { name: Giảm 20% bàn Pocket, discountType: PERCENT, discountValue: 20, maxDiscountAmount: 50000 }
+                  generatedAt: '2026-11-23T12:25:00.000Z'
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  headers:
+    X-Request-Id:
+      description: Mã request để tra log
+      schema: { type: string, format: uuid }
+
+  schemas:
+    Change:
+      type: object
+      required: [value, previous, changePercent]
+      properties:
+        value: { type: integer }
+        previous: { type: integer, description: Giá trị kỳ trước cùng độ dài }
+        changePercent: { type: [number, 'null'], description: '% thay đổi, 1 chữ số thập phân; null khi kỳ trước = 0' }
+
+    CustomerBrief:
+      type: [object, 'null']
+      properties:
+        id: { type: string }
+        customerCode: { type: string }
+        fullName: { type: string }
+        phone: { type: string, description: Luôn bị che, vd 0912***456 }
+
+    StaffDashboard:
+      type: object
+      required: [staff, shift, period, kpis, chart, tables, tasks, activities, campaigns, generatedAt]
+      properties:
+        staff:
+          type: object
+          properties:
+            id: { type: string }
+            fullName: { type: [string, 'null'] }
+            employeeCode: { type: [string, 'null'] }
+            position: { type: [string, 'null'] }
+        shift:
+          type: [object, 'null']
+          description: Ca đang mở có nhân viên này; null = chưa mở ca
+          properties:
+            id: { type: string }
+            name: { type: string }
+            shiftDate: { type: string, description: YYYY-MM-DD giờ VN }
+            startAt: { type: string, format: date-time }
+            endAt: { type: [string, 'null'], format: date-time }
+            status: { type: string, enum: [OPEN, CLOSED] }
+            workedMinutes: { type: integer }
+        period:
+          type: object
+          properties:
+            range: { type: string, enum: [shift, today, 7d] }
+            effectiveRange: { type: string, enum: [shift, today, 7d], description: 'Phạm vi thực tế (shift chưa mở ca → today)' }
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
+            previousFrom: { type: string, format: date-time }
+            previousTo: { type: string, format: date-time }
+        kpis:
+          type: object
+          properties:
+            paidInvoices:
+              allOf:
+                - { $ref: '#/components/schemas/Change' }
+                - { type: object, properties: { pendingCount: { type: integer } } }
+            revenue:
+              allOf:
+                - { $ref: '#/components/schemas/Change' }
+                - type: object
+                  properties:
+                    cash: { type: integer }
+                    transfer: { type: integer }
+                    other: { type: integer }
+            membersServed:
+              allOf:
+                - { $ref: '#/components/schemas/Change' }
+                - { type: object, properties: { newMembers: { type: integer } } }
+            handedOut:
+              allOf:
+                - { $ref: '#/components/schemas/Change' }
+                - type: object
+                  properties:
+                    vouchers: { type: integer }
+                    gifts: { type: integer }
+        chart:
+          type: object
+          properties:
+            granularity: { type: string, enum: [hour, day] }
+            peakStartAt: { type: [string, 'null'], format: date-time, description: Khung có nhiều HĐ nhất }
+            buckets:
+              type: array
+              items:
+                type: object
+                properties:
+                  startAt: { type: string, format: date-time }
+                  label: { type: string, description: '"HH:00" (giờ) hoặc "dd/MM" (ngày), giờ VN' }
+                  invoices: { type: integer }
+                  revenue: { type: integer }
+                  future: { type: boolean }
+                  current: { type: boolean }
+        tasks:
+          type: array
+          items:
+            type: object
+            required: [type, id]
+            properties:
+              type: { type: string, enum: [PENDING_INVOICE, UNATTACHED_INVOICE, REDEMPTION_PICKUP, ADJUSTMENT_REQUEST, RESERVATION_SOON] }
+              id: { type: string }
+              invoiceCode: { type: string, description: PENDING_INVOICE / UNATTACHED_INVOICE }
+              area: { type: [string, 'null'] }
+              tableCode: { type: [string, 'null'] }
+              summary: { type: string, description: 'PENDING_INVOICE: tóm tắt dòng hàng' }
+              totalAmount: { type: integer }
+              paidAt: { type: string, format: date-time }
+              attachDeadline: { type: string, format: date-time, description: 'UNATTACHED_INVOICE: paidAt + 24h' }
+              redemptionCode: { type: string }
+              rewardName: { type: [string, 'null'] }
+              pickupDeadline: { type: string, format: date-time }
+              status: { type: string, enum: [PENDING_APPROVAL, APPROVED, REJECTED], description: ADJUSTMENT_REQUEST }
+              points: { type: integer, description: 'ADJUSTMENT_REQUEST: dương = cộng, âm = trừ' }
+              reason: { type: string }
+              reviewNote: { type: [string, 'null'] }
+              customer: { $ref: '#/components/schemas/CustomerBrief' }
+              createdAt: { type: string, format: date-time }
+              reviewedAt: { type: [string, 'null'], format: date-time }
+              customerName: { type: string, description: 'RESERVATION_SOON: tên khách giữ chỗ' }
+              phone: { type: [string, 'null'], description: 'RESERVATION_SOON: SĐT đã che' }
+              reserveAt: { type: string, format: date-time, description: 'RESERVATION_SOON: giờ hẹn' }
+              depositAmount: { type: integer, description: 'RESERVATION_SOON: tiền cọc (VND)' }
+              note: { type: [string, 'null'] }
+        tables:
+          type: object
+          description: Tình trạng bàn chơi (TC-M36-10)
+          properties:
+            total: { type: integer }
+            available: { type: integer }
+            playing: { type: integer }
+            reserved: { type: integer }
+            maintenance: { type: integer }
+            areas:
+              type: object
+              additionalProperties:
+                type: object
+                properties:
+                  total: { type: integer }
+                  available: { type: integer }
+                  playing: { type: integer }
+                  reserved: { type: integer }
+                  maintenance: { type: integer }
+        activities:
+          type: array
+          items:
+            type: object
+            required: [type, at, referenceId]
+            properties:
+              type: { type: string, enum: [INVOICE_PAID, VOUCHER_REDEEMED, GIFT_HANDED, CUSTOMER_CREATED, ADJUSTMENT_REQUESTED] }
+              at: { type: string, format: date-time }
+              referenceId: { type: string }
+              referenceCode: { type: [string, 'null'] }
+              name: { type: [string, 'null'], description: Tên voucher / quà }
+              area: { type: [string, 'null'] }
+              tableCode: { type: [string, 'null'] }
+              amount: { type: integer, description: 'INVOICE_PAID: số tiền thực thu (đã trừ hoàn)' }
+              paymentMethod: { type: [string, 'null'] }
+              points: { type: integer }
+              status: { type: string }
+              customer: { $ref: '#/components/schemas/CustomerBrief' }
+        campaigns:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              code: { type: [string, 'null'] }
+              name: { type: string }
+              description: { type: string }
+              claimMode: { type: string, enum: [FREE, POINTS] }
+              pointsRequired: { type: integer }
+              claimEndAt: { type: [string, 'null'], format: date-time, description: null = không thời hạn }
+              remainingQuantity: { type: integer }
+              voucher:
+                type: [object, 'null']
+                properties:
+                  name: { type: string }
+                  discountType: { type: string, enum: [PERCENT, FIXED] }
+                  discountValue: { type: integer }
+                  maxDiscountAmount: { type: [integer, 'null'] }
+        generatedAt: { type: string, format: date-time }
+
+    StaffDashboardResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/StaffDashboard' }
+
+    ErrorResponse:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Mã lỗi chuẩn (mục 8.5). Frontend xử lý theo trường này.
+            message: { type: string, description: Thông báo tiếng Việt, chỉ để tham khảo }
+            details: { type: array, items: { type: object } }
+
+  responses:
+    ValidationError:
+      description: Tham số query sai. `details` liệt kê lỗi theo từng trường (field dạng `query.<tên>`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error:
+              code: VALIDATION_ERROR
+              message: Dữ liệu không hợp lệ
+              details:
+                - { field: query.range, message: range chỉ nhận shift, today hoặc 7d }
+    Forbidden:
+      description: Không có quyền `report.shift` (Boss, Customer, hoặc Staff bị thu hồi quyền). Boss → chuyển về Dashboard M30.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: FORBIDDEN, message: Bạn không có quyền thực hiện thao tác này }
+    Unauthenticated:
+      description: Thiếu token, token sai / hết hạn, hoặc tài khoản nhân viên vừa bị khóa. Frontend gọi /auth/refresh rồi thử lại, thất bại thì về màn đăng nhập.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: UNAUTHENTICATED, message: Bạn chưa đăng nhập }

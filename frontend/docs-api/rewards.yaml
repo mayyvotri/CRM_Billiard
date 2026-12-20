@@ -1,0 +1,759 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Rewards API (phần thưởng đổi điểm)
+  version: 0.3.0
+  description: |
+    API danh mục quà đổi bằng điểm. Phía khách: xem (UC-34), đổi quà (UC-36). Phía quản trị M29:
+    danh mục quà `/rewards/manage` (UC-33, UC-35, quyền `reward.manage`), lượt đổi `/rewards/redemptions`
+    (xem + trao quà UC-37 quyền `reward.verify` – Staff mặc định có; hủy & hoàn UC-38 quyền `reward.cancelRedemption`).
+    Job UC-66 mỗi phút: lượt quá hạn nhận → EXPIRED (+ hoàn điểm nếu quà bật `autoRefundOnExpiry`), không trả lại kho.
+    Luật đổi của mỗi khách (422 `CLAIM_LIMIT_REACHED`):
+    - Không giữ trùng quà: khách đang có lượt PENDING còn hạn nhận của quà đó → reason `HOLDING_UNUSED`
+      (nhận quà / bị hủy / quá hạn thì đổi tiếp được).
+    - `redeemLimit` (Boss đặt, sửa được): `null` = không giới hạn; `{ count, period }` = tối đa `count` lượt mỗi
+      `DAY` / `WEEK` (từ thứ Hai) / `MONTH`, giờ VN. Đếm lượt COMPLETED + PENDING còn hạn tạo trong chu kỳ
+      (lượt hủy / hết hạn không tính). Vượt → reason `PERIOD_LIMIT` (details: `limit`, `period`, `used`).
+    "Quà của tôi" (lượt đã đổi) nằm ở `GET /me/redemptions` (docs-api/me.yaml).
+
+    **Quy ước chung (áp dụng mọi API):**
+    - Base URL: `http://localhost:5001/api/v1`
+    - Gửi token: header `Authorization: Bearer <accessToken>`
+    - Thành công: `{ "success": true, "data": ..., "meta": ... }`
+    - Lỗi: `{ "success": false, "error": { "code", "message", "details?" } }`.
+      Frontend xử lý theo `error.code`, KHÔNG theo `message`.
+    - Tiền là số nguyên VND, điểm là số nguyên. Thời gian ISO 8601 UTC; hiển thị theo Asia/Ho_Chi_Minh.
+    - Mọi response có header `X-Request-Id` (gửi kèm khi báo lỗi để tra log).
+servers:
+  - url: http://localhost:5001/api/v1
+    description: Local
+
+tags:
+  - name: Rewards
+    description: Danh mục quà (UC-33..UC-36)
+  - name: RewardManage
+    description: Quản lý quà tặng & lượt đổi (M29)
+
+paths:
+  /rewards:
+    get:
+      tags: [Rewards]
+      operationId: listRewards
+      summary: Danh sách quà cho khách (UC-34)
+      description: |
+        Quyền cần có: role `CUSTOMER` (khách lấy từ JWT). Boss/Staff hiện nhận 403 (danh sách quản trị làm sau).
+
+        - Chỉ trả quà `ACTIVE` đang trong thời gian hiệu lực (`startAt` null hoặc ≤ hiện tại, `endAt` null hoặc > hiện tại).
+        - Quà hết hàng **vẫn trả** với `outOfStock = true`: frontend hiện "Hết quà" và khoá nút Đổi.
+        - `canRedeem` do backend tính = còn quà **và** `pointBalance ≥ requiredPoints` **và** `blockedReason = null`
+          (không đang giữ quà này, chưa hết lượt trong chu kỳ). Kết quả đổi thật do API đổi quà quyết định.
+        - `redeemLimit`, `myUsage { holding, used }`, `blockedReason` để hiện "2 lần/tháng · bạn đã đổi 1".
+        - `meta.pointBalance` = số dư điểm hiện tại của khách, để hiện "còn thiếu N điểm".
+        - Khối "Quà gợi ý cho bạn" trên trang chủ dùng `?limit=4&sort=requiredPoints`.
+        - Màn M13: `q` tìm theo tên (không phân biệt hoa thường); `minPoints`/`maxPoints` lọc khoảng điểm (bao gồm 2 đầu);
+          `affordable=true` chỉ trả quà có `requiredPoints ≤ pointBalance` (kết hợp được với khoảng điểm).
+        - `pickupDays`: số ngày được nhận quà tại quầy sau khi đổi (mặc định 7).
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - name: sort
+          in: query
+          required: false
+          description: requiredPoints = điểm tăng dần (mặc định), -requiredPoints = giảm dần, -createdAt = mới nhất.
+          schema: { type: string, enum: [requiredPoints, -requiredPoints, -createdAt], default: requiredPoints }
+        - { name: q, in: query, required: false, description: Tìm theo tên quà, schema: { type: string, maxLength: 100 } }
+        - { name: minPoints, in: query, required: false, schema: { type: integer, minimum: 0 } }
+        - name: maxPoints
+          in: query
+          required: false
+          description: Phải ≥ minPoints (sai → 400, field query.maxPoints)
+          schema: { type: integer, minimum: 0 }
+        - { name: affordable, in: query, required: false, description: 'true = chỉ quà đủ điểm đổi', schema: { type: string, enum: ['true', 'false'] } }
+      responses:
+        '200':
+          description: Thành công (mảng rỗng nếu không có quà)
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RewardListResponse' }
+              example:
+                success: true
+                data:
+                  - id: 6741a0c2a9b3e5d4c2a20001
+                    name: Cà phê Muối Cung Đình quầy Bar
+                    description: Hạt Arabica Cầu Đất.
+                    imageUrl: null
+                    requiredPoints: 180
+                    remainingQuantity: 12
+                    startAt: null
+                    endAt: null
+                    conditions: Nhận tại quầy bar trong ngày.
+                    pickupDays: 7
+                    outOfStock: false
+                    redeemLimit: { count: 2, period: MONTH }
+                    myUsage: { holding: false, used: 1 }
+                    blockedReason: null
+                    canRedeem: true
+                  - id: 6741a0c2a9b3e5d4c2a20002
+                    name: Voucher Giảm 50.000đ tổng bill Carom
+                    description: Áp dụng trực tiếp vào tiền giờ.
+                    imageUrl: null
+                    requiredPoints: 200
+                    remainingQuantity: 0
+                    startAt: '2026-11-01T00:00:00.000Z'
+                    endAt: '2026-12-31T16:59:59.000Z'
+                    conditions: ''
+                    pickupDays: 30
+                    outOfStock: true
+                    redeemLimit: null
+                    myUsage: { holding: false, used: 0 }
+                    blockedReason: null
+                    canRedeem: false
+                meta: { page: 1, limit: 20, total: 2, pointBalance: 1250 }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '423':
+          $ref: '#/components/responses/AccountLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /rewards/{id}/redeem:
+    post:
+      tags: [Rewards]
+      operationId: redeemReward
+      summary: Đổi điểm lấy quà (UC-36)
+      description: |
+        Quyền cần có: role `CUSTOMER` (khách lấy từ JWT). **Bắt buộc header `Idempotency-Key`**
+        (UUID mới cho mỗi lần xác nhận đổi; thử lại sau lỗi mạng thì gửi lại **cùng** key).
+
+        - Body không cần. Số điểm trừ luôn lấy `requiredPoints` trong DB, bỏ qua mọi giá trị client gửi.
+        - Thành công → backend tạo thông báo "Đổi quà thành công" cho tài khoản khách (UC-52, xem docs-api/notifications.yaml).
+        - Trong **một transaction**: trừ tồn kho (chỉ khi còn > 0), trừ điểm (chỉ khi đủ), ghi giao dịch điểm `REDEEM`,
+          tạo lượt đổi `PENDING`. Lỗi ở bất kỳ bước nào → không thay đổi gì.
+        - `redemptionCode` dạng `RED-<năm>-<5 số>`: nội dung QR khách đưa cho nhân viên khi nhận quà.
+        - `pickupDeadline` = 23:59:59 (giờ VN) của ngày đổi + `pickupDays` của quà.
+        - Nhiều khách cùng đổi phần quà cuối: chỉ một người thành công, người còn lại nhận `SOLD_OUT` và không bị trừ điểm.
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[0-9a-fA-F]{24}$' } }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: 8–100 ký tự (chữ, số, `-`, `_`), khuyến nghị `crypto.randomUUID()`.
+          schema: { type: string, minLength: 8, maxLength: 100 }
+      responses:
+        '201':
+          description: Đổi thành công
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            Idempotent-Replay: { description: '"true" khi đây là response phát lại', schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RedeemResponse' }
+              example:
+                success: true
+                data:
+                  redemption:
+                    id: 6741d0e4a9b3e5d4c2a60001
+                    redemptionCode: RED-2026-00001
+                    status: PENDING
+                    pointsUsed: 450
+                    createdAt: '2026-11-22T07:20:00.000Z'
+                    pickupDeadline: '2026-12-22T16:59:59.999Z'
+                    verifiedAt: null
+                    verifiedByName: null
+                    cancelReason: ''
+                    cancelledAt: null
+                    refundedPoints: 0
+                    reward: { id: 6741a0c2a9b3e5d4c2a20003, name: 01 Giờ chơi Bida Pocket tiêu chuẩn, description: '', imageUrl: null }
+                  pointBalance: 800
+                  remainingQuantity: 17
+        '400':
+          description: '`params.id` sai định dạng, hoặc thiếu/sai `Idempotency-Key` (field `header.Idempotency-Key`), hoặc key đã dùng cho request khác.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Quà không tồn tại, đang ẩn, chưa mở hoặc đã hết thời gian đổi (hoặc không tìm thấy hồ sơ khách).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: NOT_FOUND, message: Quà không tồn tại hoặc đã ngừng đổi }
+        '409':
+          description: '`SOLD_OUT` = hết quà. `INVALID_STATE` = request trước với cùng key đang xử lý.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: SOLD_OUT, message: Quà đã hết }
+        '422':
+          description: |
+            `INSUFFICIENT_POINTS`: `details[0]` có `pointsRequired`, `pointBalance`.
+            `CLAIM_LIMIT_REACHED`: `details[0].reason` = `HOLDING_UNUSED` (đang giữ quà này chưa nhận)
+            hoặc `PERIOD_LIMIT` (hết lượt trong chu kỳ; có `limit`, `period`, `used`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                insufficient:
+                  value:
+                    success: false
+                    error:
+                      code: INSUFFICIENT_POINTS
+                      message: Không đủ điểm (cần 350 điểm, ví hiện có 120 điểm)
+                      details:
+                        - { field: pointBalance, message: Không đủ điểm, pointsRequired: 350, pointBalance: 120 }
+                holding:
+                  value:
+                    success: false
+                    error:
+                      code: CLAIM_LIMIT_REACHED
+                      message: Bạn đang giữ quà này chưa nhận. Hãy nhận / sử dụng quà trước khi đổi tiếp
+                      details:
+                        - { field: reward, message: Đang giữ quà chưa nhận, reason: HOLDING_UNUSED }
+                periodLimit:
+                  value:
+                    success: false
+                    error:
+                      code: CLAIM_LIMIT_REACHED
+                      message: Quà này mỗi khách chỉ đổi 2 lần mỗi tháng
+                      details:
+                        - { field: reward, message: Đã đổi 2/2 lần trong tháng này, reason: PERIOD_LIMIT, limit: 2, period: MONTH, used: 2 }
+        '423':
+          $ref: '#/components/responses/AccountLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /rewards/manage:
+    get:
+      tags: [RewardManage]
+      operationId: listManagedRewards
+      summary: M29 – Danh mục quà + KPI
+      description: |
+        Lọc `category`, `stock` (VISIBLE Đang hiển thị | LOW_STOCK Sắp hết hàng (còn ≤ 20%) | OUT_OF_STOCK Hết hàng | HIDDEN Đang tạm ẩn), tìm `q` theo tên.
+        `meta.kpis`: quà đang hiển thị, tổng tồn kho (quà hiển thị), lượt đổi + điểm trong tháng (giờ VN, trừ lượt hủy) và quy đổi tiền
+        (`monthPointsValue` = điểm × giá trị 1 điểm của cấu hình đang chạy), số lượt chờ nhận, số lượt chờ hết hạn trong 24 giờ.
+        `meta.pointValue`: giá trị 1 điểm (VND) cho gợi ý "Ước tính: ~X đ".
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: category, in: query, schema: { $ref: '#/components/schemas/RewardCategory' } }
+        - { name: stock, in: query, schema: { type: string, enum: [VISIBLE, LOW_STOCK, OUT_OF_STOCK, HIDDEN] } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/ManagedReward' } }
+                  meta:
+                    type: object
+                    properties:
+                      page: { type: integer }
+                      limit: { type: integer }
+                      total: { type: integer }
+                      pointValue: { type: integer }
+                      kpis: { type: object, properties: { visibleCount: { type: integer }, totalStock: { type: integer }, monthRedemptions: { type: integer }, monthPoints: { type: integer }, monthPointsValue: { type: integer }, pendingCount: { type: integer }, urgentPendingCount: { type: integer } } }
+              example:
+                success: true
+                data:
+                  - { id: 6b0311d69187a8ebd88d7b70, name: 01 Giờ chơi Bida Pocket tiêu chuẩn, description: '', category: TABLE_TIME, categoryLabel: Giờ chơi Bida, imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/diem-hen-crm/rewards/a.png', imagePublicId: diem-hen-crm/rewards/a, requiredPoints: 450, quantity: 50, remainingQuantity: 35, pickupDays: 30, autoRefundOnExpiry: true, redeemLimit: { count: 1, period: MONTH }, visible: true, stockStatus: VISIBLE, redemptionCount: 15, canDelete: false, createdAt: '2026-11-01T00:00:00.000Z' }
+                meta: { page: 1, limit: 20, total: 18, pointValue: 100, kpis: { visibleCount: 18, totalStock: 342, monthRedemptions: 254, monthPoints: 186500, monthPointsValue: 18650000, pendingCount: 12, urgentPendingCount: 2 } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [RewardManage]
+      operationId: createReward
+      summary: M29 – Tạo quà tặng
+      description: '`visible` = "Kích hoạt hiển thị lên Loyalty App ngay". Ảnh: tải trước qua `POST /rewards/manage/images` rồi gửi `imageUrl` (https) + `imagePublicId`. Audit `REWARD_CREATE`.'
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RewardInput' }
+            example: { name: 01 Giờ chơi Bida Pocket tiêu chuẩn, description: 'Áp dụng bàn Pocket 09:00–18:00', category: TABLE_TIME, imageUrl: null, imagePublicId: null, requiredPoints: 450, quantity: 50, pickupDays: 30, autoRefundOnExpiry: true, redeemLimit: { count: 2, period: MONTH }, visible: true }
+      responses:
+        '201': { description: Đã tạo, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ManagedReward' } } } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /rewards/manage/images:
+    post:
+      tags: [RewardManage]
+      operationId: uploadRewardImage
+      summary: M29 – Tải ảnh quà lên Cloudinary
+      description: 'Body JSON `{ dataUrl: "data:image/png;base64,..." }` (route này nhận tới 5MB). Chỉ JPG / PNG / WEBP (kiểm tra cả nội dung file), tối đa 3MB → 400 field `body.dataUrl`. Trả URL https của Cloudinary.'
+      security: [{ BearerAuth: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [dataUrl], properties: { dataUrl: { type: string } } } } } }
+      responses:
+        '201': { description: Đã tải lên, content: { application/json: { example: { success: true, data: { url: 'https://res.cloudinary.com/demo/image/upload/v1/diem-hen-crm/rewards/a.png', publicId: diem-hen-crm/rewards/a } } } } }
+        '400':
+          description: Sai định dạng / quá 3MB
+          content: { application/json: { example: { success: false, error: { code: VALIDATION_ERROR, message: Ảnh không hợp lệ, details: [{ field: body.dataUrl, message: 'Chỉ nhận ảnh JPG, PNG hoặc WEBP' }] } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /rewards/manage/{id}:
+    put:
+      tags: [RewardManage]
+      operationId: updateReward
+      summary: M29 – Sửa quà (không gồm tồn kho)
+      description: Như tạo nhưng không có `quantity` (tồn kho đổi qua "Nhập thêm kho"). Audit `REWARD_UPDATE`.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/RewardId' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RewardUpdateInput' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ManagedReward' } } } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [RewardManage]
+      operationId: deleteReward
+      summary: M29 – Xóa quà (chỉ khi chưa có lượt đổi)
+      description: Có lượt đổi → 409 `INVALID_STATE` reason `HAS_REDEMPTIONS` (chỉ ẩn được).
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/RewardId' }]
+      responses:
+        '200': { description: Đã xóa, content: { application/json: { example: { success: true, data: { id: 6b0311d69187a8ebd88d7b70, deleted: true } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: HAS_REDEMPTIONS, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /rewards/manage/{id}/visibility:
+    patch:
+      tags: [RewardManage]
+      operationId: setRewardVisibility
+      summary: M29 – Công tắc Hiển thị
+      description: '`visible = false` → quà biến mất khỏi M13 ngay; lượt đổi cũ không ảnh hưởng.'
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/RewardId' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [visible], properties: { visible: { type: boolean } } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ManagedReward' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /rewards/manage/{id}/restock:
+    post:
+      tags: [RewardManage]
+      operationId: restockReward
+      summary: M29 – Nhập thêm kho
+      description: '`quantity` ≥ 1 cộng vào tổng và còn lại.'
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/RewardId' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [quantity], properties: { quantity: { type: integer, minimum: 1 } } }, example: { quantity: 20 } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ManagedReward' } } } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /rewards/redemptions:
+    get:
+      tags: [RewardManage]
+      operationId: listRedemptionsAdmin
+      summary: M29 – Lịch sử & lượt đổi
+      description: |
+        Quyền `reward.verify`. Lọc `status` (PENDING còn hạn | COMPLETED | CANCELLED | EXPIRED gồm PENDING đã quá hạn), `rewardId`;
+        tìm `q` theo khách (tên / SĐT / mã KH) hoặc mã RED. `meta.counts` theo trạng thái (không áp q).
+        Hết hạn do job: `autoProcessed = true` → "Hệ thống xử lý tự động"; `refundedPoints` > 0 → "Đã tự hoàn điểm".
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [PENDING, COMPLETED, CANCELLED, EXPIRED] } }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: rewardId, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/AdminRedemption' } }
+                  meta: { type: object, properties: { page: { type: integer }, limit: { type: integer }, total: { type: integer }, counts: { type: object, properties: { all: { type: integer }, PENDING: { type: integer }, COMPLETED: { type: integer }, CANCELLED: { type: integer }, EXPIRED: { type: integer } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /rewards/redemptions/export:
+    get:
+      tags: [RewardManage]
+      operationId: exportRedemptions
+      summary: M29 – Xuất báo cáo đổi quà (CSV, theo bộ lọc)
+      description: 'File `bao-cao-doi-qua-<thời gian>.csv`. Cột: Mã nhận quà, Mã KH, Khách hàng, SĐT, Quà tặng, Điểm đổi, Thời gian đổi, Hạn nhận, Trạng thái, Nhân viên trao, Thời gian trao, Điểm hoàn, Ghi chú.'
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [PENDING, COMPLETED, CANCELLED, EXPIRED] } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: rewardId, in: query, schema: { type: string } }
+      responses:
+        '200': { description: File CSV, content: { text/csv: { schema: { type: string } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /rewards/redemptions/by-code/{code}:
+    get:
+      tags: [RewardManage]
+      operationId: findRedemptionByCode
+      summary: M29 – Quét QR nhận quà (tra theo mã RED)
+      description: '`code` dạng `RED-2026-00001` (không phân biệt hoa thường, có thể kèm `#`). Không thấy → 404.'
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: code, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/AdminRedemption' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /rewards/redemptions/{id}/verify:
+    post:
+      tags: [RewardManage]
+      operationId: verifyRedemption
+      summary: M29 – Trao quà
+      description: PENDING còn hạn → COMPLETED + nhân viên trao + thời gian. Đã xử lý / quá hạn → 409 `ALREADY_<STATUS>`.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/RedemptionId' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/AdminRedemption' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Đã xử lý / quá hạn, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /rewards/redemptions/{id}/cancel:
+    post:
+      tags: [RewardManage]
+      operationId: cancelRedemption
+      summary: M29 – Hủy & hoàn điểm
+      description: 'Quyền `reward.cancelRedemption`. PENDING → CANCELLED, hoàn đủ điểm (REDEEM_REFUND), kho +1. Đã trao → 409 `ALREADY_COMPLETED`. `reason` 5–500 ký tự. Bắt buộc `Idempotency-Key`. `data.pointBalance` = số dư mới của khách.'
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/RedemptionId' }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 5, maxLength: 500 } } }, example: { reason: Khách đổi ý không lấy quà } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { allOf: [{ $ref: '#/components/schemas/AdminRedemption' }, { type: object, properties: { pointBalance: { type: integer } } }] } } } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: ALREADY_COMPLETED / ALREADY_CANCELLED / ALREADY_EXPIRED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /customers/{id}/redemptions:
+    post:
+      tags: [Rewards]
+      operationId: redeemAtCounter
+      summary: Đổi quà hộ khách tại quầy (màn "Tích & Đổi điểm", UC-36)
+      description: |
+        Quyền cần có: `customer.read` + `reward.verify` (Boss; Staff mặc định có). **Bắt buộc header `Idempotency-Key`**.
+
+        - Giống `redeemReward` nhưng khách lấy từ `params.id` (chủ quán / nhân viên đổi giúp khách đang ở quầy).
+        - Body chỉ có `rewardId`. Số điểm trừ luôn lấy `requiredPoints` trong DB, bỏ qua mọi giá trị client gửi.
+        - Cùng 1 transaction: trừ tồn kho (chỉ khi còn > 0), trừ điểm (chỉ khi đủ), sổ cái `REDEEM` (`performedBy` = người thao tác),
+          lượt đổi `PENDING` có `redemptionCode`, audit log `REWARD_REDEEM_AT_COUNTER`. Lỗi ở bất kỳ bước nào → không thay đổi gì.
+        - Khách có tài khoản → nhận thông báo "Đổi quà thành công".
+        - Trao quà ngay: gọi tiếp `POST /rewards/redemptions/{id}/verify` với `redemption.id`.
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, description: 'Mã hồ sơ khách (customers._id)', schema: { type: string, pattern: '^[0-9a-fA-F]{24}$' } }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 8, maxLength: 100 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rewardId]
+              properties:
+                rewardId: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+            example: { rewardId: 6741a0c2a9b3e5d4c2a20003 }
+      responses:
+        '201':
+          description: Đổi thành công (cùng dạng với redeemReward)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RedeemResponse' }
+        '400':
+          description: '`params.id` / `rewardId` sai định dạng, hoặc thiếu/sai `Idempotency-Key`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Không tìm thấy hội viên (hoặc đã gộp / ẩn danh), hoặc quà không tồn tại / đã ngừng đổi.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: '`SOLD_OUT` = hết quà.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: '`INSUFFICIENT_POINTS` (details: pointsRequired, pointBalance) hoặc `CLAIM_LIMIT_REACHED` (HOLDING_UNUSED / PERIOD_LIMIT), như redeemReward.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: '`ACCOUNT_LOCKED`: hội viên đang bị khóa.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  headers:
+    X-Request-Id:
+      description: Mã request để tra log
+      schema: { type: string, format: uuid }
+
+  parameters:
+    RewardId: { name: id, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{24}$' } }
+    RedemptionId: { name: id, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{24}$' } }
+
+  schemas:
+    RedeemLimit:
+      type: [object, 'null']
+      description: 'null = không giới hạn; ngược lại mỗi khách đổi tối đa count lần mỗi period (giờ VN)'
+      required: [count, period]
+      properties:
+        count: { type: integer, minimum: 1, maximum: 1000 }
+        period: { type: string, enum: [DAY, WEEK, MONTH] }
+    RewardCategory:
+      type: string
+      enum: [TABLE_TIME, DRINK, ACCESSORY, CASH_VOUCHER, OTHER]
+      description: 'TABLE_TIME Giờ chơi Bida; DRINK Đồ uống & F&B; ACCESSORY Phụ kiện cơ thủ; CASH_VOUCHER Voucher tiền mặt; OTHER Khác'
+    ManagedReward:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        category: { $ref: '#/components/schemas/RewardCategory' }
+        categoryLabel: { type: string }
+        imageUrl: { type: [string, 'null'] }
+        imagePublicId: { type: [string, 'null'] }
+        requiredPoints: { type: integer }
+        quantity: { type: integer }
+        remainingQuantity: { type: integer }
+        pickupDays: { type: integer }
+        autoRefundOnExpiry: { type: boolean }
+        redeemLimit: { $ref: '#/components/schemas/RedeemLimit' }
+        visible: { type: boolean }
+        stockStatus: { type: string, enum: [VISIBLE, LOW_STOCK, OUT_OF_STOCK, HIDDEN] }
+        redemptionCount: { type: integer }
+        canDelete: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    RewardUpdateInput:
+      type: object
+      additionalProperties: false
+      required: [name, requiredPoints, pickupDays]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 1000 }
+        category: { $ref: '#/components/schemas/RewardCategory' }
+        imageUrl: { type: [string, 'null'], description: URL https (Cloudinary) }
+        imagePublicId: { type: [string, 'null'] }
+        requiredPoints: { type: integer, minimum: 1 }
+        pickupDays: { type: integer, minimum: 1, maximum: 365 }
+        autoRefundOnExpiry: { type: boolean, default: true }
+        redeemLimit: { $ref: '#/components/schemas/RedeemLimit' }
+        visible: { type: boolean, default: true }
+    RewardInput:
+      allOf:
+        - $ref: '#/components/schemas/RewardUpdateInput'
+        - type: object
+          required: [quantity]
+          properties: { quantity: { type: integer, minimum: 0, description: Tồn kho ban đầu } }
+    AdminRedemption:
+      type: object
+      properties:
+        id: { type: string }
+        redemptionCode: { type: string }
+        status: { type: string, enum: [PENDING, COMPLETED, CANCELLED, EXPIRED] }
+        pointsUsed: { type: integer }
+        createdAt: { type: string, format: date-time }
+        pickupDeadline: { type: string, format: date-time }
+        verifiedAt: { type: [string, 'null'], format: date-time }
+        verifiedByName: { type: [string, 'null'] }
+        cancelledAt: { type: [string, 'null'], format: date-time }
+        cancelledByName: { type: [string, 'null'] }
+        cancelReason: { type: string }
+        refundedPoints: { type: integer }
+        expiredAt: { type: [string, 'null'], format: date-time }
+        autoProcessed: { type: boolean }
+        customer: { type: [object, 'null'], properties: { id: { type: string }, customerCode: { type: string }, fullName: { type: string }, phone: { type: [string, 'null'] }, customerTier: { type: string } } }
+        reward: { type: [object, 'null'], properties: { id: { type: string }, name: { type: string }, category: { type: string }, imageUrl: { type: [string, 'null'] } } }
+        canVerify: { type: boolean }
+        canCancel: { type: boolean }
+    Reward:
+      type: object
+      required: [id, name, description, imageUrl, requiredPoints, remainingQuantity, startAt, endAt, conditions, pickupDays, outOfStock, redeemLimit, myUsage, blockedReason, canRedeem]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        imageUrl: { type: [string, 'null'] }
+        requiredPoints: { type: integer, minimum: 1 }
+        remainingQuantity: { type: integer, minimum: 0, description: Tồn kho tham khảo }
+        startAt: { type: [string, 'null'], format: date-time, description: null = không giới hạn }
+        endAt: { type: [string, 'null'], format: date-time, description: null = không giới hạn }
+        conditions: { type: string }
+        pickupDays: { type: integer, minimum: 1, description: Số ngày được nhận quà sau khi đổi }
+        outOfStock: { type: boolean, description: remainingQuantity = 0 }
+        redeemLimit: { $ref: '#/components/schemas/RedeemLimit' }
+        myUsage:
+          type: object
+          description: Tình trạng của chính khách với quà này
+          properties:
+            holding: { type: boolean, description: Đang giữ lượt PENDING còn hạn nhận }
+            used: { type: integer, description: Số lượt đã đổi trong chu kỳ hiện tại (0 nếu không giới hạn) }
+        blockedReason: { type: [string, 'null'], enum: [HOLDING_UNUSED, PERIOD_LIMIT, null] }
+        canRedeem: { type: boolean, description: 'Còn quà, khách đủ điểm và blockedReason = null' }
+
+    RewardListResponse:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Reward' }
+        meta:
+          type: object
+          required: [page, limit, total, pointBalance]
+          properties:
+            page: { type: integer }
+            limit: { type: integer }
+            total: { type: integer }
+            pointBalance: { type: integer, description: Số dư điểm hiện tại của khách }
+
+    Redemption:
+      type: object
+      description: Lượt đổi quà của chính khách (dùng chung với GET /me/redemptions)
+      required: [id, redemptionCode, status, pointsUsed, createdAt, pickupDeadline, verifiedAt, verifiedByName, cancelReason, cancelledAt, refundedPoints, reward]
+      properties:
+        id: { type: string }
+        redemptionCode: { type: string, examples: [RED-2026-00001], description: Nội dung QR nhận quà }
+        status:
+          type: string
+          enum: [PENDING, COMPLETED, CANCELLED, EXPIRED]
+          description: EXPIRED gồm cả lượt PENDING đã quá pickupDeadline (job hết hạn UC-66 chưa chạy)
+        pointsUsed: { type: integer }
+        createdAt: { type: string, format: date-time, description: Thời điểm đổi }
+        pickupDeadline: { type: string, format: date-time }
+        verifiedAt: { type: [string, 'null'], format: date-time, description: Thời điểm nhận quà }
+        verifiedByName: { type: [string, 'null'], description: Tên nhân viên trao quà }
+        cancelReason: { type: string }
+        cancelledAt: { type: [string, 'null'], format: date-time }
+        refundedPoints: { type: integer, description: Số điểm đã hoàn (0 = không hoàn) }
+        reward:
+          type: [object, 'null']
+          properties:
+            id: { type: string }
+            name: { type: string }
+            description: { type: string }
+            imageUrl: { type: [string, 'null'] }
+
+    RedeemResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          required: [redemption, pointBalance, remainingQuantity]
+          properties:
+            redemption: { $ref: '#/components/schemas/Redemption' }
+            pointBalance: { type: integer, description: Số dư điểm sau khi đổi }
+            remainingQuantity: { type: integer, description: Tồn kho quà sau khi đổi }
+
+    ErrorResponse:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Mã lỗi chuẩn (mục 8.5). Frontend xử lý theo trường này.
+            message: { type: string, description: Thông báo tiếng Việt, chỉ để tham khảo }
+
+  responses:
+    ValidationError:
+      description: Tham số query sai. `details` liệt kê lỗi theo từng trường (field dạng `query.<tên>`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error:
+              code: VALIDATION_ERROR
+              message: Dữ liệu không hợp lệ
+              details:
+                - { field: query.sort, message: "sort chỉ nhận: requiredPoints, -requiredPoints, -createdAt" }
+    Forbidden:
+      description: Người đăng nhập không phải khách hàng (Boss/Staff) hoặc token không gắn hồ sơ khách.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: FORBIDDEN, message: Chức năng này chỉ dành cho khách hàng }
+    NotFound:
+      description: Không tìm thấy hồ sơ khách, hoặc hồ sơ đã MERGED / ANONYMIZED.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: NOT_FOUND, message: Không tìm thấy hồ sơ khách hàng }
+    AccountLocked:
+      description: Hồ sơ khách đang bị khóa.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: ACCOUNT_LOCKED, message: 'Tài khoản đang bị khóa, vui lòng liên hệ quán' }
+    Unauthenticated:
+      description: Thiếu token, token sai hoặc hết hạn. Frontend gọi /auth/refresh rồi thử lại, thất bại thì về màn đăng nhập.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: UNAUTHENTICATED, message: Bạn chưa đăng nhập }
+    InternalError:
+      description: Lỗi hệ thống
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: INTERNAL_ERROR, message: Đã có lỗi xảy ra, vui lòng thử lại }

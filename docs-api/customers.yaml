@@ -1,0 +1,795 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Customers API
+  version: 0.3.0
+  description: |
+    API quản lý hồ sơ khách hàng: danh sách / tìm / lọc (UC-10, UC-11, màn M19), tạo tại quầy (UC-12) và
+    chi tiết khách (màn M20): xem (UC-14), sửa (UC-13), lịch sử (UC-16), điều chỉnh điểm (UC-30), khoá tích điểm,
+    gán voucher thủ công (UC-76), gộp hồ sơ (UC-61).
+    Chưa có (làm sau): cấp mã kích hoạt (UC-60), xuất lịch sử (UC-59), lịch sử hóa đơn (UC-15, cần module hóa đơn),
+    duyệt / từ chối yêu cầu điều chỉnh điểm (màn M23).
+
+    **Quy ước chung (áp dụng mọi API):**
+    - Base URL: `http://localhost:5001/api/v1`
+    - Gửi token: header `Authorization: Bearer <accessToken>`
+    - Thành công: `{ "success": true, "data": ..., "meta": ... }`
+    - Lỗi: `{ "success": false, "error": { "code", "message", "details?" } }`.
+      Frontend xử lý theo `error.code`, KHÔNG theo `message`.
+    - Tiền là số nguyên VND, điểm là số nguyên. Thời gian ISO 8601 UTC; hiển thị theo Asia/Ho_Chi_Minh.
+    - Mọi response có header `X-Request-Id` (gửi kèm khi báo lỗi để tra log).
+servers:
+  - url: http://localhost:5001/api/v1
+    description: Local
+
+tags:
+  - name: Customers
+    description: Hồ sơ khách hàng (nhóm B trong tài liệu đặc tả)
+
+paths:
+  /customers:
+    get:
+      tags: [Customers]
+      operationId: listCustomers
+      summary: Danh sách, tìm kiếm và lọc khách hàng (UC-10, UC-11)
+      description: |
+        Quyền cần có: `customer.read` (Boss, Staff). Customer → 403.
+
+        - **Tìm `q`:** SĐT đầy đủ hoặc một phần (chấp nhận `+84`, dấu cách, dấu chấm), tên có dấu hoặc không dấu
+          ("nguyen van" khớp "Nguyễn Văn"), mã khách (không phân biệt hoa thường).
+        - **Tab:** `all` (mọi trạng thái) · `activated` (ACTIVE/LOCKED đã có tài khoản) · `unactivated` (ACTIVE/LOCKED chưa có tài khoản)
+          · `merged` (MERGED) · `anonymized` (ANONYMIZED).
+        - **Lọc nhanh:** `minPoints` / `maxPoints` (bao gồm 2 đầu, so với `pointBalance`), `createdWithinDays` (7 / 30 / 90 ngày gần nhất).
+        - `meta.counts`: số khách từng tab, tính theo đúng `q` + bộ lọc hiện tại (không theo `tab`).
+        - `meta.stats` (KPI đầu trang, không theo bộ lọc): `total` khách ACTIVE + LOCKED, `newLast30Days`,
+          `activeLast7Days` = số khách có giao dịch điểm trong 7 ngày.
+        - **SĐT:** Boss (`customer.viewFullPhone`) nhận đầy đủ – giao diện vẫn che sẵn, bấm 👁 mới hiện; Staff luôn nhận bản che `0912***678`;
+          hồ sơ ANONYMIZED trả `null`.
+        - `mergedIntoCode`: mã hồ sơ đích khi đã gộp (hiện "KH000891 → sang KH000123").
+        - Chưa có: lần ghé cuối, lọc theo lần ghé, hạng thành viên (cần module hóa đơn / hạng).
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: tab, in: query, schema: { type: string, enum: [all, activated, unactivated, merged, anonymized], default: all } }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [-createdAt, createdAt, fullName, -fullName, pointBalance, -pointBalance, totalSpent, -totalSpent], default: -createdAt }
+          description: Tên sắp theo bảng chữ cái tiếng Việt
+        - { name: minPoints, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: maxPoints, in: query, schema: { type: integer, minimum: 0 }, description: '≥ minPoints' }
+        - { name: createdWithinDays, in: query, schema: { type: integer, enum: [7, 30, 90] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, enum: [20, 50, 100], default: 20 } }
+      responses:
+        '200':
+          description: Danh sách khách
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerListResponse' }
+              example:
+                success: true
+                data:
+                  - id: 6740a1f2c3b4d5e6f7a8b9c0
+                    customerCode: KH000123
+                    fullName: Nguyễn Văn Minh
+                    phone: '0987654321'
+                    birthday: '1992-08-15'
+                    note: ''
+                    favoriteGame: POCKET
+                    pointBalance: 1250
+                    totalSpent: 18450000
+                    totalVisits: 24
+                    customerTier: MEMBER
+                    status: ACTIVE
+                    hasAccount: true
+                    createdAt: '2026-01-10T03:00:00.000Z'
+                    mergedIntoCode: null
+                  - id: 6740a1f2c3b4d5e6f7a8b9c1
+                    customerCode: KH000891
+                    fullName: Đặng Quốc Bảo
+                    phone: '0938111222'
+                    birthday: null
+                    note: Hồ sơ trùng
+                    favoriteGame: null
+                    pointBalance: 0
+                    totalSpent: 4100000
+                    totalVisits: 6
+                    customerTier: MEMBER
+                    status: MERGED
+                    hasAccount: false
+                    createdAt: '2026-02-18T03:00:00.000Z'
+                    mergedIntoCode: KH000123
+                meta:
+                  page: 1
+                  limit: 20
+                  total: 2
+                  counts: { all: 2, activated: 1, unactivated: 0, merged: 1, anonymized: 0 }
+                  stats: { total: 1, newLast30Days: 0, activeLast7Days: 1 }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Customers]
+      operationId: createCustomer
+      summary: Tạo hồ sơ khách hàng tại quầy (UC-12)
+      description: |
+        Staff/Boss tạo nhanh hồ sơ cho khách chưa có tài khoản. Khách được tạo với
+        `pointBalance = 0`, chưa có tài khoản đăng nhập (`hasAccount = false`);
+        khách tự kích hoạt sau (UC-60).
+
+        **Nếu số điện thoại đã có hồ sơ** thì API KHÔNG báo lỗi mà trả về hồ sơ cũ với
+        status `200` và `meta.created = false`. Frontend nên thông báo
+        "Khách đã có hồ sơ" và dùng luôn hồ sơ này.
+
+        Số điện thoại được chuẩn hoá (`+84 912 345 678` → `0912345678`). Người không có
+        quyền `customer.viewFullPhone` (Staff mặc định) nhận số bị che: `0912***678`.
+
+        **Quyền cần có:** `customer.write` (Boss, Staff).
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCustomerRequest'
+            examples:
+              full:
+                summary: Đủ thông tin
+                value: { fullName: Nguyễn Văn A, phone: '0912345678', birthday: '1995-03-20', note: Khách quen bàn Pool 3, favoriteGame: POCKET }
+              minimal:
+                summary: Chỉ trường bắt buộc
+                value: { fullName: Trần Thị B, phone: '+84 987 654 321' }
+      responses:
+        '201':
+          description: Tạo khách mới thành công
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerCreatedResponse'
+              example:
+                success: true
+                data:
+                  id: 6740a1f2c3b4d5e6f7a8b9c0
+                  customerCode: KH000001
+                  fullName: Nguyễn Văn A
+                  phone: '0912345678'
+                  birthday: '1995-03-20'
+                  note: Khách quen bàn Pool 3
+                  favoriteGame: POCKET
+                  pointBalance: 0
+                  totalSpent: 0
+                  totalVisits: 0
+                  customerTier: MEMBER
+                  status: ACTIVE
+                  hasAccount: false
+                  createdAt: '2026-11-19T08:30:00.000Z'
+                meta: { created: true }
+        '200':
+          description: Số điện thoại đã có hồ sơ, trả về hồ sơ hiện có (không tạo mới)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerCreatedResponse'
+              example:
+                success: true
+                data:
+                  id: 6740a1f2c3b4d5e6f7a8b9c0
+                  customerCode: KH000001
+                  fullName: Nguyễn Văn A
+                  phone: '0912***678'
+                  birthday: '1995-03-20'
+                  note: ''
+                  favoriteGame: null
+                  pointBalance: 120
+                  totalSpent: 1500000
+                  totalVisits: 4
+                  customerTier: MEMBER
+                  status: ACTIVE
+                  hasAccount: true
+                  createdAt: '2026-10-02T12:00:00.000Z'
+                meta: { created: false }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /customers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/CustomerId'
+    get:
+      tags: [Customers]
+      operationId: getCustomer
+      summary: Chi tiết khách hàng (UC-14)
+      description: |
+        Quyền: `customer.read` (Boss, Staff). SĐT che với người không có `customer.viewFullPhone` (Staff).
+        - 404 khi id không tồn tại. Hồ sơ **MERGED vẫn trả 200** kèm `mergedInto` → giao diện chuyển sang hồ sơ chính (TC-M20-19).
+        - `stats.invoiceCount = 0`, `stats.lastVisitAt = null`: chưa có module hóa đơn.
+        - `balanceHistory`: số dư cuối mỗi tháng (6 tháng gần nhất theo giờ VN, tháng cuối = tháng hiện tại) lấy từ sổ điểm.
+        - `recentActivities`: 5 giao dịch điểm mới nhất.
+        - `pointsLock`: trạng thái khoá tích điểm (hóa đơn PAID khi đang khoá sẽ không cộng điểm – áp dụng khi có module hóa đơn).
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Hồ sơ chi tiết
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data: { $ref: '#/components/schemas/CustomerDetail' }
+              example:
+                success: true
+                data:
+                  id: 6740a1f2c3b4d5e6f7a8b9c0
+                  customerCode: KH000123
+                  fullName: Nguyễn Văn Minh
+                  phone: '0987654321'
+                  birthday: '1992-08-15'
+                  note: ''
+                  favoriteGame: POCKET
+                  pointBalance: 1250
+                  totalSpent: 28450000
+                  totalVisits: 46
+                  customerTier: MEMBER
+                  status: ACTIVE
+                  hasAccount: true
+                  createdAt: '2024-01-12T03:00:00.000Z'
+                  totalPointsEarned: 1500
+                  totalPointsSpent: 250
+                  updatedAt: '2026-11-22T03:00:00.000Z'
+                  mergedInto: null
+                  pointsLock: { locked: false, reason: '', lockedAt: null }
+                  stats: { availableVoucherCount: 3, voucherCount: 5, redemptionCount: 2, pendingRedemptionCount: 1, pointTransactionCount: 46, pendingAdjustmentCount: 0, invoiceCount: 0, lastVisitAt: null }
+                  balanceHistory:
+                    - { month: '2026-06', balance: 200 }
+                    - { month: '2026-07', balance: 380 }
+                    - { month: '2026-08', balance: 750 }
+                    - { month: '2026-09', balance: 900 }
+                    - { month: '2026-10', balance: 1100 }
+                    - { month: '2026-11', balance: 1250 }
+                  recentActivities:
+                    - { id: 6741a0c2e4b0a1b2c3d4e5f6, transactionCode: PT00000046, type: EARN, points: 150, balanceBefore: 1100, balanceAfter: 1250, description: Tích điểm hóa đơn HD-9082, performedByName: null, createdAt: '2026-11-22T07:30:00.000Z' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Customers]
+      operationId: updateCustomer
+      summary: Sửa hồ sơ khách (UC-13)
+      description: |
+        Quyền: `customer.write`. Chỉ gửi trường cần đổi. `birthday` / `favoriteGame` = `null` để xoá.
+        - **SĐT:** chỉ người có `customer.viewFullPhone` (Boss) → Staff gửi `phone` nhận 403. Trùng hồ sơ đang hoạt động khác → 409 `DUPLICATE`.
+        - Trường lạ (`pointBalance`, `totalSpent`, `status`...) bị bỏ qua (TC-M20-04).
+        - `meta.changed`: danh sách trường thực sự thay đổi (rỗng = không đổi gì, không ghi audit).
+        - Hồ sơ MERGED / ANONYMIZED → 409 `INVALID_STATE`. Ghi audit `CUSTOMER_UPDATE` (SĐT được che).
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateCustomerRequest' }
+            example: { fullName: Nguyễn Văn Minh, birthday: '1992-08-15', note: Khách VIP, favoriteGame: CARAM }
+      responses:
+        '200':
+          description: Hồ sơ sau khi sửa
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data: { $ref: '#/components/schemas/Customer' }
+                  meta: { type: object, properties: { changed: { type: array, items: { type: string } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /customers/{id}/point-transactions:
+    get:
+      tags: [Customers]
+      operationId: listCustomerPointTransactions
+      summary: Nhật ký điểm của khách (UC-16)
+      description: Quyền `customer.read`. Mới → cũ. Lọc `type`. Cột "trước ➔ sau" dùng `balanceBefore` / `balanceAfter`.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+        - { name: type, in: query, schema: { type: string, enum: [EARN, REDEEM, CLAIM_VOUCHER, REVERSAL, REDEEM_REFUND, ADJUSTMENT, MERGE_IN, MERGE_OUT] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses:
+        '200':
+          description: Danh sách giao dịch
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data: { type: array, items: { $ref: '#/components/schemas/PointTransactionAdmin' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /customers/{id}/vouchers:
+    get:
+      tags: [Customers]
+      operationId: listCustomerVouchers
+      summary: Kho voucher của khách
+      description: |
+        Quyền `customer.read`. Mới cấp trước. `status` theo trạng thái hiệu lực (AVAILABLE quá hạn tính là EXPIRED).
+        Mỗi phần tử cùng cấu trúc `MyVoucher` trong docs-api/vouchers.yaml.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+        - { name: status, in: query, schema: { type: string, enum: [AVAILABLE, RESERVED, REDEEMED, EXPIRED, CANCELLED] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses:
+        '200':
+          description: Danh sách voucher (xem schema MyVoucher – vouchers.yaml)
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Customers]
+      operationId: assignVoucher
+      summary: Gán voucher thủ công cho khách (UC-76)
+      description: |
+        Quyền `customer.write` (Boss, Staff). **Bắt buộc `Idempotency-Key`.**
+        - Chỉ mẫu voucher ACTIVE (lấy từ `GET /customers/voucher-templates`); không có → 404.
+        - Khách phải ACTIVE (LOCKED / MERGED / ANONYMIZED → 409 `INVALID_STATE`).
+        - Khách đang có voucher cùng mẫu còn dùng được → 409 `DUPLICATE` (không nhận trùng).
+        - Tạo voucher AVAILABLE, hạn = hiện tại + `validDurationDays`; thông báo cho khách (nếu có tài khoản); audit `VOUCHER_ASSIGN`.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [voucherId], properties: { voucherId: { type: string } } }
+      responses:
+        '201': { description: Voucher đã cấp (cấu trúc MyVoucher) }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /customers/{id}/redemptions:
+    get:
+      tags: [Customers]
+      operationId: listCustomerRedemptions
+      summary: Lượt đổi quà của khách
+      description: Quyền `customer.read`. Mới → cũ. Mỗi phần tử cùng cấu trúc `Redemption` trong docs-api/rewards.yaml.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses:
+        '200': { description: Danh sách lượt đổi quà (xem schema Redemption – rewards.yaml) }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /customers/{id}/point-adjustments:
+    post:
+      tags: [Customers]
+      operationId: adjustPoints
+      summary: Điều chỉnh cộng / trừ điểm có lý do (UC-30)
+      description: |
+        Quyền `point.adjust`. **Bắt buộc `Idempotency-Key`.**
+        - Người có `point.approve` (Boss): **201** áp dụng ngay → PointTransaction `ADJUSTMENT` (performedBy = approvedBy), cập nhật số dư,
+          audit `POINT_ADJUST`, thông báo cho khách. `description` = `[<loại lý do>] <lý do>`.
+        - Chỉ có `point.adjust` (Staff được cấp): **202** tạo yêu cầu `PENDING_APPROVAL`, số dư CHƯA đổi, báo các Boss. Duyệt ở M23 (làm sau).
+        - Trừ quá số dư → 422 `INSUFFICIENT_POINTS` (`details[0].pointBalance`). Hồ sơ MERGED / ANONYMIZED → 409.
+        - Cộng: tăng `totalPointsEarned`; trừ: không đổi `totalPointsSpent`.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [direction, points, reasonType, reason]
+              properties:
+                direction: { type: string, enum: [PLUS, MINUS] }
+                points: { type: integer, minimum: 1, maximum: 1000000 }
+                reasonType: { type: string, enum: [INCIDENT, PROMOTION, CORRECTION, RECONCILIATION, OTHER], description: 'Bù sự cố / Khuyến mãi / Sửa sai / Đối soát / Khác' }
+                reason: { type: string, minLength: 5, maxLength: 500 }
+            example: { direction: PLUS, points: 200, reasonType: INCIDENT, reason: Lỗi quét QR ca tối }
+      responses:
+        '201':
+          description: Đã áp dụng
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  applied: true
+                  pointBalance: 1450
+                  transaction: { id: 6741a0c2e4b0a1b2c3d4e5f6, transactionCode: PT00000047, type: ADJUSTMENT, points: 200, balanceBefore: 1250, balanceAfter: 1450, description: '[Bù sự cố] Lỗi quét QR ca tối', performedByName: Trần Hoàng Long, createdAt: '2026-11-22T07:30:00.000Z' }
+        '202':
+          description: Đã gửi yêu cầu chờ Boss duyệt
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  applied: false
+                  pointBalance: 1250
+                  request: { id: 6741a0c2e4b0a1b2c3d4e5f7, customerId: 6740a1f2c3b4d5e6f7a8b9c0, points: -100, reasonType: RECONCILIATION, reason: Đối soát cuối ngày, status: PENDING_APPROVAL, createdAt: '2026-11-22T07:30:00.000Z' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: Trừ quá số dư
+          content:
+            application/json:
+              example: { success: false, error: { code: INSUFFICIENT_POINTS, message: Số điểm trừ vượt quá số dư hiện tại, details: [{ field: body.points, message: Vượt quá số dư, pointsRequested: 101, pointBalance: 100 }] } }
+
+  /customers/{id}/points-lock:
+    patch:
+      tags: [Customers]
+      operationId: setPointsLock
+      summary: Khoá / mở khoá tích điểm (Boss)
+      description: |
+        Quyền `customer.lock` (Boss). Khoá bắt buộc `reason` (≥ 5 ký tự). Đã ở trạng thái đích → 200 với `meta.changed = false`.
+        Ghi audit `CUSTOMER_POINTS_LOCK` / `CUSTOMER_POINTS_UNLOCK`. Hiệu lực "không cộng điểm" áp dụng khi có module hóa đơn.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [locked], properties: { locked: { type: boolean }, reason: { type: string, maxLength: 500 } } }
+            example: { locked: true, reason: Nghi gian lận tích điểm }
+      responses:
+        '200':
+          description: Trạng thái sau cập nhật
+          content:
+            application/json:
+              example: { success: true, data: { locked: true, reason: Nghi gian lận tích điểm, lockedAt: '2026-11-22T07:30:00.000Z' }, meta: { changed: true } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /customers/voucher-templates:
+    get:
+      tags: [Customers]
+      operationId: listVoucherTemplates
+      summary: Mẫu voucher đang hoạt động (để gán thủ công – UC-76)
+      description: Quyền `customer.write`. Sắp theo tên.
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Danh sách mẫu
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  - { id: 6740a1f2c3b4d5e6f7a8b9d0, name: Giảm 50.000đ giờ chơi Pocket, description: '', discountType: FIXED, discountValue: 50000, maxDiscountAmount: null, minInvoiceAmount: 0, validDurationDays: 30 }
+
+  /customers/merge:
+    post:
+      tags: [Customers]
+      operationId: mergeCustomers
+      summary: Gộp hồ sơ khách trùng (UC-61)
+      description: |
+        Quyền `customer.merge` (Boss). **Bắt buộc `Idempotency-Key`.**
+        - `confirmCode` phải đúng mã hồ sơ chính (không phân biệt hoa thường), sai → 400 field `body.confirmCode` (TC-M20-13).
+        - Chặn (409 `INVALID_STATE`, `details[0].reason`): `PRIMARY_NOT_ACTIVE`, `SECONDARY_NOT_ACTIVE` (đã gộp / ẩn danh),
+          `PENDING_ACTIVITY` (hồ sơ phụ còn quà chờ nhận hoặc voucher RESERVED), `BOTH_HAVE_ACCOUNTS` (chưa hỗ trợ).
+          Trùng hồ sơ chính → 400 field `body.secondaryId`.
+        - Trong 1 transaction: chuyển voucher, lượt đổi quà, lượt nhận chương trình (đánh số tiếp) sang hồ sơ chính;
+          số dư hồ sơ phụ chuyển bằng MERGE_OUT / MERGE_IN; cộng các trường tổng; tài khoản đăng nhập của hồ sơ phụ (nếu có)
+          chuyển sang hồ sơ chính; hồ sơ phụ → MERGED. Audit `CUSTOMER_MERGE`.
+        - Số dư hồ sơ chính sau gộp = tổng số dư hai hồ sơ (TC-M20-14).
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [primaryId, secondaryId, reason, confirmCode]
+              properties:
+                primaryId: { type: string }
+                secondaryId: { type: string }
+                reason: { type: string, minLength: 5, maxLength: 500 }
+                confirmCode: { type: string, description: Mã hồ sơ chính }
+            example: { primaryId: 6740a1f2c3b4d5e6f7a8b9c0, secondaryId: 6740a1f2c3b4d5e6f7a8b9c1, reason: Khách đổi số điện thoại, confirmCode: KH000123 }
+      responses:
+        '200':
+          description: Gộp thành công
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  primary: { customerCode: KH000123, pointBalance: 1550, status: ACTIVE }
+                  secondary: { customerCode: KH000891, pointBalance: 0, status: MERGED, mergedIntoCode: KH000123 }
+                  moved: { points: 300, vouchers: 1, redemptions: 1, claims: 1 }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  headers:
+    X-Request-Id:
+      description: Mã request để tra log
+      schema: { type: string, format: uuid }
+
+  parameters:
+    CustomerId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 100, pattern: '^[A-Za-z0-9_-]+$' }
+      description: UUID mới cho mỗi lần thao tác; thử lại sau lỗi mạng thì gửi lại cùng key.
+
+  schemas:
+    UpdateCustomerRequest:
+      type: object
+      properties:
+        fullName: { type: string, minLength: 2, maxLength: 100 }
+        phone: { type: string, description: Chỉ Boss (customer.viewFullPhone) }
+        birthday: { type: [string, 'null'], format: date }
+        note: { type: string, maxLength: 500 }
+        favoriteGame: { type: [string, 'null'], enum: [POCKET, CARAM, BOTH, null] }
+
+    PageMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        limit: { type: integer }
+        total: { type: integer }
+
+    PointTransactionAdmin:
+      type: object
+      required: [id, transactionCode, type, points, balanceBefore, balanceAfter, description, performedByName, createdAt]
+      properties:
+        id: { type: string }
+        transactionCode: { type: string }
+        type: { type: string, enum: [EARN, REDEEM, CLAIM_VOUCHER, REVERSAL, REDEEM_REFUND, ADJUSTMENT, MERGE_IN, MERGE_OUT] }
+        points: { type: integer }
+        balanceBefore: { type: integer }
+        balanceAfter: { type: integer }
+        description: { type: string }
+        performedByName: { type: [string, 'null'], description: Nhân viên thực hiện (nếu có) }
+        createdAt: { type: string, format: date-time }
+
+    CustomerDetail:
+      allOf:
+        - $ref: '#/components/schemas/Customer'
+        - type: object
+          required: [totalPointsEarned, totalPointsSpent, updatedAt, mergedInto, pointsLock, stats, balanceHistory, recentActivities]
+          properties:
+            totalPointsEarned: { type: integer }
+            totalPointsSpent: { type: integer }
+            updatedAt: { type: string, format: date-time }
+            mergedInto:
+              type: [object, 'null']
+              properties: { id: { type: string }, customerCode: { type: string } }
+            pointsLock:
+              type: object
+              properties:
+                locked: { type: boolean }
+                reason: { type: string }
+                lockedAt: { type: [string, 'null'], format: date-time }
+            stats:
+              type: object
+              properties:
+                availableVoucherCount: { type: integer }
+                voucherCount: { type: integer }
+                redemptionCount: { type: integer }
+                pendingRedemptionCount: { type: integer }
+                pointTransactionCount: { type: integer }
+                pendingAdjustmentCount: { type: integer }
+                invoiceCount: { type: integer, description: 'Luôn 0 – chưa có module hóa đơn' }
+                lastVisitAt: { type: [string, 'null'], description: 'Luôn null – cần hóa đơn' }
+            balanceHistory:
+              type: array
+              items: { type: object, properties: { month: { type: string, examples: ['2026-11'] }, balance: { type: integer } } }
+            recentActivities:
+              type: array
+              items: { $ref: '#/components/schemas/PointTransactionAdmin' }
+
+    CreateCustomerRequest:
+      type: object
+      required: [fullName, phone]
+      additionalProperties: false
+      description: Các trường khác (pointBalance, status, customerCode...) gửi lên sẽ bị bỏ qua.
+      properties:
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 100
+          description: Họ tên, tự cắt khoảng trắng 2 đầu
+        phone:
+          type: string
+          description: SĐT Việt Nam. Chấp nhận 0xxxxxxxxx, +84xxxxxxxxx, 84xxxxxxxxx, có thể có dấu cách/chấm/gạch.
+          examples: ['0912345678', '+84 912 345 678']
+        birthday:
+          type: string
+          format: date
+          description: YYYY-MM-DD, không được ở tương lai
+        note:
+          type: string
+          maxLength: 500
+        favoriteGame:
+          type: string
+          enum: [POCKET, CARAM, BOTH]
+          description: Sở thích bộ môn bida (M19), tuỳ chọn
+
+    Customer:
+      type: object
+      required: [id, customerCode, fullName, phone, birthday, note, favoriteGame, pointBalance, totalSpent, totalVisits, customerTier, status, hasAccount, createdAt]
+      properties:
+        id: { type: string, description: ObjectId }
+        customerCode: { type: string, examples: [KH000001], description: Mã khách tự sinh, tăng dần }
+        fullName: { type: string }
+        phone: { type: [string, 'null'], description: 'Đầy đủ nếu có quyền customer.viewFullPhone (Boss), ngược lại bị che: 0912***678. null khi hồ sơ ANONYMIZED' }
+        birthday: { type: [string, 'null'], format: date }
+        note: { type: string }
+        favoriteGame: { type: [string, 'null'], enum: [POCKET, CARAM, BOTH, null], description: Sở thích bộ môn; null = chưa khai báo }
+        pointBalance: { type: integer, description: Số dư điểm }
+        totalSpent: { type: integer, description: Tổng chi tiêu (VND) }
+        totalVisits: { type: integer }
+        customerTier: { type: string, examples: [MEMBER] }
+        status: { type: string, enum: [ACTIVE, LOCKED, MERGED, ANONYMIZED] }
+        hasAccount: { type: boolean, description: 'Khách đã kích hoạt tài khoản đăng nhập chưa (tab "Đã kích hoạt" / "Chưa kích hoạt")' }
+        createdAt: { type: string, format: date-time }
+
+    CustomerListItem:
+      allOf:
+        - $ref: '#/components/schemas/Customer'
+        - type: object
+          required: [mergedIntoCode]
+          properties:
+            mergedIntoCode: { type: [string, 'null'], description: Mã hồ sơ đích khi status = MERGED }
+
+    CustomerListResponse:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/CustomerListItem' }
+        meta:
+          type: object
+          required: [page, limit, total, counts, stats]
+          properties:
+            page: { type: integer }
+            limit: { type: integer }
+            total: { type: integer, description: Tổng theo bộ lọc + tab hiện tại }
+            counts:
+              type: object
+              required: [all, activated, unactivated, merged, anonymized]
+              properties:
+                all: { type: integer }
+                activated: { type: integer }
+                unactivated: { type: integer }
+                merged: { type: integer }
+                anonymized: { type: integer }
+            stats:
+              type: object
+              required: [total, newLast30Days, activeLast7Days]
+              properties:
+                total: { type: integer }
+                newLast30Days: { type: integer }
+                activeLast7Days: { type: integer }
+
+    CustomerCreatedResponse:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Customer' }
+        meta:
+          type: object
+          required: [created]
+          properties:
+            created: { type: boolean, description: 'true = vừa tạo mới; false = SĐT đã có hồ sơ, trả hồ sơ cũ' }
+
+    ErrorResponse:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Mã lỗi chuẩn (mục 8.5). Frontend xử lý theo trường này.
+              enum: [VALIDATION_ERROR, UNAUTHENTICATED, INVALID_SIGNATURE, FORBIDDEN, NOT_FOUND, INVALID_STATE, DUPLICATE, SOLD_OUT, VOUCHER_ALREADY_USED, INSUFFICIENT_POINTS, CAMPAIGN_NOT_OPEN, CLAIM_LIMIT_REACHED, VOUCHER_EXPIRED, VOUCHER_NOT_APPLICABLE, ACCOUNT_LOCKED, RATE_LIMITED, INTERNAL_ERROR]
+            message: { type: string, description: Thông báo tiếng Việt, chỉ để tham khảo }
+            details:
+              type: array
+              description: Chỉ có với VALIDATION_ERROR
+              items:
+                type: object
+                properties:
+                  field: { type: string, examples: [body.phone] }
+                  message: { type: string }
+
+  responses:
+    ValidationError:
+      description: Dữ liệu không hợp lệ. `details` liệt kê lỗi từng trường để hiển thị dưới ô nhập.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error:
+              code: VALIDATION_ERROR
+              message: Dữ liệu không hợp lệ
+              details:
+                - { field: body.fullName, message: Họ tên là bắt buộc }
+                - { field: body.phone, message: Số điện thoại không hợp lệ }
+    Unauthenticated:
+      description: Chưa đăng nhập hoặc token hết hạn. Frontend chuyển về trang đăng nhập (hoặc refresh token).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: UNAUTHENTICATED, message: Bạn chưa đăng nhập } }
+    NotFound:
+      description: Không tìm thấy khách hàng / mẫu voucher.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: NOT_FOUND, message: Không tìm thấy khách hàng } }
+    Conflict:
+      description: '`DUPLICATE` (SĐT / voucher trùng) hoặc `INVALID_STATE` (hồ sơ đã gộp / ẩn danh, không thể gộp...).'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: DUPLICATE, message: Số điện thoại đã thuộc hồ sơ khác, details: [{ field: body.phone, message: Số điện thoại đã tồn tại }] } }
+    Forbidden:
+      description: Không có quyền thực hiện.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: FORBIDDEN, message: Bạn không có quyền thực hiện thao tác này } }
+    InternalError:
+      description: Lỗi hệ thống.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: INTERNAL_ERROR, message: Lỗi hệ thống } }

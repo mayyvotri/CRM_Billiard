@@ -1,0 +1,392 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Notifications API (thông báo trong ứng dụng)
+  version: 0.1.0
+  description: |
+    Chuông thông báo + Trung tâm thông báo (màn M14, UC-52, UC-53).
+
+    - Thông báo gắn với **tài khoản đăng nhập** (`userId` trong JWT), dùng chung cho mọi vai trò BOSS / STAFF / CUSTOMER.
+      Mỗi người chỉ thấy và thao tác được thông báo của chính mình; thông báo của người khác trả **404** như không tồn tại.
+    - **UC-52 – tạo tự động:** backend tự tạo thông báo **sau khi** giao dịch nghiệp vụ commit thành công. Tạo thông báo
+      lỗi KHÔNG làm hỏng giao dịch. Hiện có:
+      - Đổi quà thành công (`POST /rewards/:id/redeem`) → `POINT_SPEND`, `referenceType = REWARD_REDEMPTION`, `referenceCode` = mã RED.
+      - Nhận voucher từ chương trình (`POST /campaigns/:id/claim`) → `VOUCHER`, `referenceType = CUSTOMER_VOUCHER`, `referenceCode` = mã voucher.
+      - Cộng điểm hoá đơn, thu hồi, điều chỉnh, sắp hết hạn, chiến dịch mới: tạo khi các module/job tương ứng được xây.
+    - **Realtime:** chưa có Socket.IO. Frontend tự tải lại mỗi 30 giây (TC-M14-12: thông báo mới hiện trong ≤ 30 giây).
+
+    **Quy ước chung (áp dụng mọi API):**
+    - Base URL: `http://localhost:5001/api/v1`
+    - Gửi token: header `Authorization: Bearer <accessToken>`
+    - Thành công: `{ "success": true, "data": ..., "meta": ... }`
+    - Lỗi: `{ "success": false, "error": { "code", "message", "details?" } }`.
+      Frontend xử lý theo `error.code`, KHÔNG theo `message`.
+    - Thời gian ISO 8601 UTC; hiển thị theo Asia/Ho_Chi_Minh.
+    - Mọi response có header `X-Request-Id` (gửi kèm khi báo lỗi để tra log).
+servers:
+  - url: http://localhost:5001/api/v1
+    description: Local
+
+tags:
+  - name: Notifications
+    description: Thông báo trong ứng dụng (UC-52, UC-53)
+
+paths:
+  /notifications:
+    get:
+      tags: [Notifications]
+      operationId: listNotifications
+      summary: Danh sách thông báo của tôi (UC-53)
+      description: |
+        Quyền cần có: đăng nhập (mọi vai trò). Chỉ trả thông báo của chính người đăng nhập, **mới nhất trước**.
+
+        - `tab`: `all` (mặc định) / `unread` (chưa đọc) / `starred` (đã gắn sao).
+        - `type`: lọc theo nhóm (pill "Cộng điểm", "Trừ / Đổi điểm"...). Kết hợp được với `tab` và `q`.
+        - `q`: tìm trong tiêu đề, nội dung và `referenceCode` (mã RED, mã voucher...), không phân biệt hoa thường.
+        - `meta.counts { all, unread, starred }`: đếm trên **toàn bộ** thông báo của người đó (không theo `type`/`q`),
+          dùng cho số trên chuông và số trên các tab. `counts.unread = 0` → chuông không hiện chấm đỏ.
+        - Chưa có thông báo → `data: []`, các số = 0. Frontend hiện trạng thái trống.
+        - Dropdown chuông dùng `?limit=5` (hoặc `?tab=unread&limit=5`) và tự tải lại mỗi 30 giây.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: tab, in: query, schema: { type: string, enum: [all, unread, starred], default: all } }
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/NotificationType' }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 }, description: Từ khoá (đã trim) }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Danh sách thông báo
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationListResponse' }
+              example:
+                success: true
+                data:
+                  - id: 6741a0c2e4b0a1b2c3d4e5f6
+                    type: POINT_SPEND
+                    title: Đổi quà thành công
+                    message: Bạn đã đổi "01 Giờ chơi Pocket" với 450 điểm. Mã nhận quà RED-2026-00001, vui lòng nhận tại quầy trước ngày 22/12/2026.
+                    referenceType: REWARD_REDEMPTION
+                    referenceId: 6741a0c2e4b0a1b2c3d4e5f0
+                    referenceCode: RED-2026-00001
+                    isRead: false
+                    readAt: null
+                    isStarred: false
+                    createdAt: '2026-11-22T03:15:00.000Z'
+                  - id: 6741a0c2e4b0a1b2c3d4e5f7
+                    type: VOUCHER
+                    title: Nhận voucher thành công
+                    message: Bạn đã nhận voucher "Giảm 50.000đ giờ chơi" (trừ 200 điểm). Mã VCAB23CD45EF, hạn dùng đến ngày 29/11/2026.
+                    referenceType: CUSTOMER_VOUCHER
+                    referenceId: 6741a0c2e4b0a1b2c3d4e5f1
+                    referenceCode: VCAB23CD45EF
+                    isRead: true
+                    readAt: '2026-11-21T10:05:00.000Z'
+                    isStarred: true
+                    createdAt: '2026-11-21T09:00:00.000Z'
+                meta:
+                  page: 1
+                  limit: 20
+                  total: 2
+                  counts: { all: 2, unread: 1, starred: 1 }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /notifications/read-all:
+    patch:
+      tags: [Notifications]
+      operationId: markAllNotificationsRead
+      summary: Đọc hết (đánh dấu mọi thông báo chưa đọc là đã đọc)
+      description: |
+        Quyền cần có: đăng nhập (mọi vai trò). Chỉ đánh dấu thông báo của chính mình. Không cần body.
+        `updated` = số thông báo vừa được đánh dấu (gọi lại khi không còn chưa đọc → `updated: 0`).
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã đánh dấu
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, const: true }
+                  data:
+                    type: object
+                    required: [updated, unread]
+                    properties:
+                      updated: { type: integer, minimum: 0 }
+                      unread: { type: integer, const: 0 }
+              example:
+                success: true
+                data: { updated: 3, unread: 0 }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /notifications/{id}/read:
+    patch:
+      tags: [Notifications]
+      operationId: markNotificationRead
+      summary: Đánh dấu 1 thông báo đã đọc (UC-53)
+      description: |
+        Quyền cần có: đăng nhập (mọi vai trò). Không cần body.
+        Đã đọc rồi thì trả lại thông báo, giữ nguyên `readAt` cũ (gọi nhiều lần không lỗi).
+        Thông báo của người khác hoặc không tồn tại → 404 `NOT_FOUND`.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/NotificationId'
+      responses:
+        '200':
+          description: Thông báo sau khi đánh dấu
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationResponse' }
+              example:
+                success: true
+                data:
+                  id: 6741a0c2e4b0a1b2c3d4e5f6
+                  type: POINT_SPEND
+                  title: Đổi quà thành công
+                  message: Bạn đã đổi "01 Giờ chơi Pocket" với 450 điểm. Mã nhận quà RED-2026-00001, vui lòng nhận tại quầy trước ngày 22/12/2026.
+                  referenceType: REWARD_REDEMPTION
+                  referenceId: 6741a0c2e4b0a1b2c3d4e5f0
+                  referenceCode: RED-2026-00001
+                  isRead: true
+                  readAt: '2026-11-22T03:20:00.000Z'
+                  isStarred: false
+                  createdAt: '2026-11-22T03:15:00.000Z'
+        '400':
+          $ref: '#/components/responses/InvalidId'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /notifications/{id}/star:
+    patch:
+      tags: [Notifications]
+      operationId: starNotification
+      summary: Gắn / bỏ sao 1 thông báo
+      description: |
+        Quyền cần có: đăng nhập (mọi vai trò). Gắn sao không đổi trạng thái đã đọc.
+        Thông báo của người khác hoặc không tồn tại → 404 `NOT_FOUND`.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/NotificationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [starred]
+              properties:
+                starred: { type: boolean }
+            example: { starred: true }
+      responses:
+        '200':
+          description: Thông báo sau khi cập nhật
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationResponse' }
+              example:
+                success: true
+                data:
+                  id: 6741a0c2e4b0a1b2c3d4e5f6
+                  type: POINT_SPEND
+                  title: Đổi quà thành công
+                  message: Bạn đã đổi "01 Giờ chơi Pocket" với 450 điểm. Mã nhận quà RED-2026-00001, vui lòng nhận tại quầy trước ngày 22/12/2026.
+                  referenceType: REWARD_REDEMPTION
+                  referenceId: 6741a0c2e4b0a1b2c3d4e5f0
+                  referenceCode: RED-2026-00001
+                  isRead: false
+                  readAt: null
+                  isStarred: true
+                  createdAt: '2026-11-22T03:15:00.000Z'
+        '400':
+          description: Id sai định dạng, hoặc thiếu / sai `starred` (field `body.starred`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error:
+                  code: VALIDATION_ERROR
+                  message: Dữ liệu không hợp lệ
+                  details:
+                    - { field: body.starred, message: starred phải là true hoặc false }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  headers:
+    X-Request-Id:
+      description: Mã request để tra log
+      schema: { type: string, format: uuid }
+
+  parameters:
+    NotificationId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+
+  schemas:
+    NotificationType:
+      type: string
+      enum: [POINT_EARN, POINT_SPEND, VOUCHER, EXPIRING, CAMPAIGN, SYSTEM]
+      description: |
+        Nhóm thông báo (pill lọc trên Trung tâm thông báo):
+        `POINT_EARN` Cộng điểm · `POINT_SPEND` Trừ / Đổi điểm · `VOUCHER` Voucher & Khuyến mãi ·
+        `EXPIRING` Sắp hết hạn · `CAMPAIGN` Chiến dịch mới · `SYSTEM` Hệ thống.
+
+    Notification:
+      type: object
+      required: [id, type, title, message, referenceType, referenceId, referenceCode, isRead, readAt, isStarred, createdAt]
+      properties:
+        id: { type: string }
+        type: { $ref: '#/components/schemas/NotificationType' }
+        title: { type: string, maxLength: 150 }
+        message: { type: string, maxLength: 1000 }
+        referenceType:
+          type: [string, 'null']
+          enum: [POINT_TRANSACTION, REWARD_REDEMPTION, CUSTOMER_VOUCHER, CAMPAIGN, null]
+          description: |
+            Đối tượng liên quan, để mở đúng màn khi bấm vào thông báo:
+            POINT_TRANSACTION → Ví điểm · REWARD_REDEMPTION → Đổi quà / Quà của tôi · CUSTOMER_VOUCHER, CAMPAIGN → Săn Voucher.
+        referenceId: { type: [string, 'null'] }
+        referenceCode: { type: [string, 'null'], description: Mã hiển thị của đối tượng liên quan (RED-..., mã voucher) }
+        isRead: { type: boolean }
+        readAt: { type: [string, 'null'], format: date-time }
+        isStarred: { type: boolean }
+        createdAt: { type: string, format: date-time }
+
+    NotificationResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { $ref: '#/components/schemas/Notification' }
+
+    NotificationListResponse:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Notification' }
+        meta:
+          type: object
+          required: [page, limit, total, counts]
+          properties:
+            page: { type: integer }
+            limit: { type: integer }
+            total: { type: integer, description: Tổng theo bộ lọc hiện tại (tab + type + q) }
+            counts:
+              type: object
+              required: [all, unread, starred]
+              description: Đếm trên toàn bộ thông báo của người đăng nhập (không theo bộ lọc)
+              properties:
+                all: { type: integer }
+                unread: { type: integer }
+                starred: { type: integer }
+
+    ErrorResponse:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Mã lỗi chuẩn (mục 8.5). Frontend xử lý theo trường này.
+            message: { type: string, description: Thông báo tiếng Việt, chỉ để tham khảo }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string }
+                  message: { type: string }
+
+  responses:
+    ValidationError:
+      description: Tham số query sai. `details` liệt kê lỗi theo từng trường (field dạng `query.<tên>`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error:
+              code: VALIDATION_ERROR
+              message: Dữ liệu không hợp lệ
+              details:
+                - { field: query.tab, message: "tab chỉ nhận: all, unread, starred" }
+    InvalidId:
+      description: Id thông báo sai định dạng (field `params.id`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error:
+              code: VALIDATION_ERROR
+              message: Dữ liệu không hợp lệ
+              details:
+                - { field: params.id, message: Mã thông báo không hợp lệ }
+    NotFound:
+      description: Thông báo không tồn tại hoặc thuộc người khác.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: NOT_FOUND, message: Không tìm thấy thông báo }
+    Unauthenticated:
+      description: Thiếu token, token sai hoặc hết hạn. Frontend gọi /auth/refresh rồi thử lại, thất bại thì về màn đăng nhập.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: UNAUTHENTICATED, message: Bạn chưa đăng nhập }
+    InternalError:
+      description: Lỗi hệ thống
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: INTERNAL_ERROR, message: Đã có lỗi xảy ra, vui lòng thử lại }

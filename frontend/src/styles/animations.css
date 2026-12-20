@@ -1,0 +1,217 @@
+/* Animation dùng chung cho toàn dự án (chỉ CSS, không thư viện).
+   Tailwind v4: --animate-* trong @theme → class animate-*; @keyframes khai báo cùng @theme.
+   Người dùng bật "giảm chuyển động" trong hệ điều hành → tắt hết (cuối file). */
+@theme {
+  /* Chuyển trang: nội dung <main> mờ dần + trượt lên */
+  --animate-page-in: page-in 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  /* Hộp thoại: nền mờ dần, khung phóng to nhẹ có độ nảy */
+  --animate-backdrop-in: backdrop-in 200ms ease-out backwards;
+  --animate-dialog-in: dialog-in 240ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+  /* Drawer menu mobile: trượt từ trái sang */
+  --animate-drawer-in: drawer-in 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  /* Panel bên phải (form tài khoản nhân viên): trượt từ phải sang */
+  --animate-sheet-in: sheet-in 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  /* Toast / banner trượt xuống */
+  --animate-slide-down: slide-down 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  /* Lỗi nhập liệu rung nhẹ */
+  --animate-shake: shake 350ms ease-in-out backwards;
+  /* Thẻ đăng nhập / đăng ký hiện ra */
+  --animate-card-in: card-in 400ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  /* Từng thẻ trong lưới (dùng qua utility stagger) */
+  --animate-fade-up: fade-up 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  /* Màn Đăng nhập (Stitch): thẻ kính trượt lên, đốm sáng trôi, gradient nút đỏ chạy */
+  --animate-fade-slide-up: fade-slide-up 650ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-float-particle: float-particle 6s ease-in-out infinite;
+  --animate-gradient-shift: gradient-shift 4s ease infinite;
+
+  @keyframes fade-slide-up {
+    from {
+      opacity: 0;
+      transform: translateY(18px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes float-particle {
+    0%,
+    100% {
+      transform: translate(0, 0) scale(1);
+      opacity: 0.35;
+    }
+    50% {
+      transform: translate(8px, -18px) scale(1.15);
+      opacity: 0.7;
+    }
+  }
+  @keyframes gradient-shift {
+    0%,
+    100% {
+      background-position: 0% 50%;
+    }
+    50% {
+      background-position: 100% 50%;
+    }
+  }
+
+  @keyframes page-in {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes backdrop-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes dialog-in {
+    from {
+      opacity: 0;
+      transform: scale(0.95) translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes drawer-in {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: none;
+    }
+  }
+  @keyframes sheet-in {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: none;
+    }
+  }
+  @keyframes slide-down {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes shake {
+    0%,
+    100% {
+      transform: translateX(0);
+    }
+    20%,
+    60% {
+      transform: translateX(-4px);
+    }
+    40%,
+    80% {
+      transform: translateX(4px);
+    }
+  }
+  @keyframes card-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96) translateY(16px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes fade-up {
+    from {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+/* Các con trực tiếp lần lượt hiện ra, mỗi con trễ thêm 60ms (từ con thứ 9 trễ cố định) */
+@utility stagger {
+  & > * {
+    animation: var(--animate-fade-up);
+    animation-delay: 480ms;
+  }
+  & > *:nth-child(1) {
+    animation-delay: 0ms;
+  }
+  & > *:nth-child(2) {
+    animation-delay: 60ms;
+  }
+  & > *:nth-child(3) {
+    animation-delay: 120ms;
+  }
+  & > *:nth-child(4) {
+    animation-delay: 180ms;
+  }
+  & > *:nth-child(5) {
+    animation-delay: 240ms;
+  }
+  & > *:nth-child(6) {
+    animation-delay: 300ms;
+  }
+  & > *:nth-child(7) {
+    animation-delay: 360ms;
+  }
+  & > *:nth-child(8) {
+    animation-delay: 420ms;
+  }
+}
+
+/* Thẻ nổi lên khi rê chuột */
+@utility card-hover {
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms ease;
+  &:hover {
+    transform: translateY(-4px);
+    box-shadow:
+      0 12px 28px -8px rgb(15 23 42 / 0.18),
+      0 4px 10px -4px rgb(15 23 42 / 0.08);
+  }
+}
+
+@layer base {
+  /* Mọi nút / liên kết đổi màu mượt; nút lún nhẹ khi nhấn */
+  button,
+  a {
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+    transition-duration: 150ms;
+    transition-timing-function: ease;
+  }
+  button:not(:disabled):active {
+    transform: scale(0.97);
+  }
+}
+
+/* Giảm chuyển động: tắt mọi animation / transition */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

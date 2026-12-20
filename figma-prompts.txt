@@ -1,0 +1,892 @@
+PROMPT THIẾT KẾ FIGMA - ĐIỂM HẸN CRM (BẢN 2 - PREMIUM SAAS 2026)
+Ngày: 2026-11-20
+Nguồn: Diem_Hen_CRM_Theo_doi_Sprint.xlsx (Sprint 1 → 6)
+==================================================
+
+CÁCH DÙNG
+- Chỉ thiết kế WEB (desktop 1440) cho cả 3 vai trò Boss, Staff, Customer; không làm bản mobile/tablet.
+- Dùng cho Google Stitch: mỗi lần dán 1 prompt = 1 màn hình (cuối mỗi prompt đã có sẵn khối VISUAL POLISH).
+- Trong Stitch, tạo màn đầu tiên bằng Prompt 22 (Dashboard) hoặc Prompt 1 để Stitch "học" style; các màn sau tạo trong cùng project để giữ đồng bộ.
+- Nếu màn tạo ra lệch style, dán thêm KHỐI STYLE NGẮN + PROMPT TINH CHỈNH ở dưới như một lệnh chỉnh sửa.
+- Dán Prompt 0 trước để có design system. Các prompt sau đều bắt đầu bằng câu
+  "Theo design system Điểm Hẹn đã tạo" để Figma dùng lại đúng style.
+- Nếu Figma "quên" style (khi mở chat/file mới), dán lại KHỐI STYLE NGẮN ở dưới vào đầu prompt.
+- Đăng ký theo backend thực tế: email + mã 6 số (không phải SĐT + OTP như sheet).
+- Thứ tự nên dựng (bám theo sprint):
+  0 → 1 → 2 → 3 → 9 → 4 → 7 → 8 → 11 → 6 → 12 → 13 → 14 → 15 → 16 → 17 → 18 → 20 → 22 → 23 → 24
+  Phần nhân viên (cuối file): 5 → 10 → 19 → 21 → 30 → 25 → 26 → 27 → 28 → 29
+  (Prompt 11 Quản lý hóa đơn nên dựng sau Prompt 10 Tạo hóa đơn)
+
+KHỐI STYLE NGẮN (dán lại khi cần)
+----------------------------------
+Style premium SaaS CRM 2026: gradient chính #6366F1 → #8B5CF6, gradient phụ #3B82F6 → #06B6D4, nền #F8FAFC, card trắng #FFFFFF, chữ #1E293B, font Inter/Geist, bo góc 16–24px, bóng mềm, glassmorphism rất nhẹ chỉ cho hero/overlay, gradient chỉ dùng làm điểm nhấn (nút chính, mục menu đang chọn, hero banner, biểu đồ), chuyển màu mượt, không bão hòa quá mức, hover/interaction tinh tế, phân cấp thị giác rõ. Chỉ thiết kế web desktop 1440. Toàn bộ chữ tiếng Việt.
+
+PROMPT TINH CHỈNH (dán SAU khi Figma dựng xong mỗi màn, hoặc sau cả bộ)
+----------------------------------
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+Giữ nguyên toàn bộ nội dung, chữ tiếng Việt và chức năng của màn hình; chỉ nâng cấp phần hình ảnh.
+
+
+==================================================
+PROMPT 0 - DESIGN SYSTEM
+==================================================
+Tạo design system hoàn chỉnh cho "Điểm Hẹn CRM", sản phẩm SaaS CRM quản lý khách hàng, tích điểm và voucher cho câu lạc bộ bida (2 khu POCKET và CARAM). Toàn bộ chữ trên giao diện bằng tiếng Việt.
+
+VISUAL STYLE
+- Thẩm mỹ SaaS hiện đại 2026, cao cấp, tối giản nhưng ấn tượng.
+- Gradient tím – xanh – indigo mượt; nền gradient nhẹ ở các vùng hero.
+- Glassmorphism tinh tế (nền trắng 60–70% + blur 16–24px + viền trắng 1px mờ) cho hero banner, dropdown, modal overlay.
+- Bóng mềm nhiều lớp (0 1px 2px rgba(15,23,42,.04), 0 8px 24px rgba(99,102,241,.08)), bo góc 12px (input, nút), 16px (card), 24px (hero, modal).
+- Bề mặt trắng sạch kết hợp các khối gradient làm điểm nhấn.
+
+COLOR TOKENS
+- Primary gradient: #6366F1 → #8B5CF6 (nút chính, menu active, hero, highlight).
+- Secondary gradient: #3B82F6 → #06B6D4 (biểu đồ thứ 2, badge thông tin, khu CARAM).
+- Background #F8FAFC, Card #FFFFFF, Border #E2E8F0, Text #1E293B, Text phụ #64748B.
+- Trạng thái: success #10B981, warning #F59E0B, error #EF4444, info #3B82F6 (dạng nền nhạt + chữ đậm).
+- Mỗi màu có biến thể 50/100/500/600/700; tạo color styles và variables.
+
+TYPOGRAPHY
+- Inter hoặc Geist (hỗ trợ dấu tiếng Việt). Display 36/44 semibold, H1 28, H2 22, H3 18, Body 14–16, Caption 12. Số liệu KPI dùng tabular numbers.
+
+COMPONENTS (có variants và states default/hover/pressed/disabled/loading)
+- Button: Gradient primary, Secondary (viền), Ghost, Danger, Icon button; hover sáng lên + nâng bóng nhẹ.
+- Input, Search (icon kính lúp, phím tắt ⌘K), Select, Multi-select chip, Date range picker, Checkbox, Radio, Switch gradient, OTP input 6 ô.
+- Card thống kê bo tròn: icon trong ô gradient, số lớn, % tăng/giảm (mũi tên xanh/đỏ), sparkline nhỏ.
+- Data table hiện đại: header dính, hàng hover nền tím rất nhạt, avatar + tên, badge trạng thái dạng pill, menu "…" mỗi dòng, phân trang, chọn nhiều dòng.
+- Badge trạng thái: PENDING, PAID, CANCELLED, REFUNDED, PARTIALLY_REFUNDED, AVAILABLE, RESERVED, REDEEMED, EXPIRED, ACTIVE, SCHEDULED, LOCKED.
+- Tabs (gạch chân gradient), Segmented control, Stepper, Progress bar gradient, Countdown timer.
+- Modal thanh lịch (overlay blur), Drawer phải, Toast, Tooltip, Dropdown kính mờ.
+- Empty state có minh họa nhẹ tông tím, Skeleton loading.
+- Sidebar (mục active nền gradient, chữ trắng), Top bar, Top navigation ngang (Customer), Avatar + menu, Chuông thông báo có badge.
+- Chart styles: line gradient fill, bar bo đầu, donut; tooltip kính mờ.
+- Bộ icon outline thống nhất (Lucide), nét 1.5px.
+
+QUY ƯỚC
+- Tiền "100.000đ", điểm "1.250 điểm", thời gian Việt Nam dd/MM/yyyy HH:mm.
+- Grid 12 cột, spacing 4/8/12/16/24/32/48.
+- Chỉ thiết kế web: khung desktop 1440 cho mọi vai trò (Admin, Staff, Customer); không làm mobile.
+- Độ tương phản đạt WCAG AA; không để gradient làm giảm khả năng đọc chữ.
+
+TINH CHỈNH CAO CẤP (áp dụng cho toàn bộ design system)
+- Chuyển màu gradient mượt, hài hòa; thêm điểm nhấn gradient tím/xanh tinh tế (viền trên card, glow nhẹ sau icon, gạch chân tab).
+- Card thanh lịch: bóng mềm nhiều lớp, viền 1px rất nhạt, khoảng trắng rộng rãi.
+- Typography và spacing chỉn chu: phân cấp rõ tiêu đề → số liệu → mô tả; line-height thoáng.
+- Hover/interaction tinh tế: card nâng 2px + bóng đậm hơn, nút gradient sáng nhẹ, hàng bảng nền tím rất nhạt, focus ring tím mờ; transition 150–200ms.
+- Phân cấp thị giác rõ: mỗi màn chỉ 1 điểm nhấn gradient chính.
+- Tránh glassmorphism quá mức và màu bão hòa; tổng thể sạch, chuyên nghiệp, hiện đại, dễ dùng như sản phẩm SaaS cao cấp.
+
+
+
+==================================================
+PROMPT 1 - LAYOUT 3 VAI TRÒ (S1-16)
+==================================================
+Theo design system Điểm Hẹn đã tạo, thiết kế 3 layout nền:
+
+1) ADMIN (Boss) - desktop 1440:
+- Sidebar trái 264px nền trắng, logo Điểm Hẹn có ô gradient, menu chia nhóm có tiêu đề nhỏ:
+  · Tổng quan: Dashboard, Báo cáo
+  · Khách hàng: Khách hàng, Yêu cầu dữ liệu
+  · Bán hàng: Hóa đơn, Import, Ca làm việc
+  · Loyalty: Cấu hình điểm, Giao dịch điểm, Duyệt điểm, Đối soát
+  · Ưu đãi: Quà tặng, Mẫu voucher, Campaign
+  · Hệ thống: Tài khoản nhân viên, Audit log, Cấu hình hệ thống, Tích hợp POS
+  Mục đang chọn nền gradient #6366F1 → #8B5CF6, chữ trắng, bo 12px. Cuối sidebar có thẻ nhỏ "Campaign đang chạy" nền gradient nhạt. Sidebar thu gọn được (chỉ icon).
+- Top bar: ô tìm kiếm lớn "Tìm khách theo SĐT, tên, mã…" (⌘K), nút "+ Tạo nhanh" gradient, chuông thông báo có badge, avatar + tên + vai trò với dropdown (Hồ sơ, Đăng xuất).
+- Vùng nội dung nền #F8FAFC, breadcrumb, tiêu đề trang + mô tả ngắn + nút hành động bên phải.
+
+2) STAFF - desktop web 1440 (màn hình quầy):
+- Rail trái 88px chỉ icon + nhãn: Tạo hóa đơn, Hóa đơn của tôi, Khách hàng, Ca làm việc. Nút "Quét QR" tròn lớn gradient nổi bật cố định.
+- Top bar: tên ca hiện tại (chip "Ca tối · đang mở"), chuông, avatar.
+- Nút lớn, thao tác nhanh tại quầy.
+
+3) CUSTOMER - desktop web 1440:
+- Top navigation ngang nền trắng: logo, menu Trang chủ, Săn voucher, Voucher của tôi, Quà tặng (mục active gạch chân gradient); bên phải chip "1.250 điểm" gradient, chuông, avatar với dropdown (Tài khoản, Đăng xuất).
+- Hero gradient mềm ngay dưới navigation với lời chào "Chào buổi tối, Minh 👋".
+- Nội dung căn giữa, rộng tối đa 1200px.
+
+Mỗi layout kèm một trang dashboard trống có empty state đẹp (minh họa tông tím + nút hành động).
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 2 - ĐĂNG KÝ + XÁC MINH EMAIL (UC-01, UC-65)
+==================================================
+Theo design system Điểm Hẹn đã tạo, thiết kế luồng đăng ký khách hàng cho desktop web 1440.
+
+Bố cục chia đôi. Nửa trái là hero gradient #6366F1 → #8B5CF6 có hoa văn mờ hình bi-a/đường cong, logo, tiêu đề "Tích điểm mỗi lần ghé, săn voucher mỗi tuần", 3 lợi ích có icon trong ô kính mờ, một card kính mờ minh họa thẻ thành viên với số điểm. Nửa phải là form trên card trắng bo 24px.
+
+Màn 1 "Tạo tài khoản": họ tên, email, số điện thoại (0xxx xxx xxx), mật khẩu + nhập lại (nút hiện/ẩn, thanh độ mạnh gradient), checkbox bắt buộc "Tôi đồng ý Thể lệ tích điểm, Điều khoản và Chính sách quyền riêng tư" (link tím), checkbox tùy chọn "Nhận tin khuyến mãi", nút gradient full-width "Đăng ký", đường phân cách "hoặc", nút trắng viền "Tiếp tục với Google", link "Đã có tài khoản? Đăng nhập".
+Màn 2 "Xác minh email": icon phong bì trong vòng tròn gradient, dòng "Mã đã gửi tới n***@gmail.com", 6 ô OTP lớn (ô đang nhập viền gradient), "Gửi lại mã sau 00:59", nút "Xác minh".
+Trạng thái: lỗi validate dưới từng ô (viền đỏ + icon), email đã tồn tại (alert kèm link Đăng nhập), mã sai/hết hạn, nút loading, màn thành công (check gradient + confetti nhẹ, "Bạn nhận được 0 điểm khởi đầu – bắt đầu tích điểm ngay").
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 3 - ĐĂNG NHẬP + QUÊN MẬT KHẨU (UC-02, UC-03, UC-06)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440, cùng bố cục chia đôi như màn Đăng ký:
+- Đăng nhập: tiêu đề "Chào mừng trở lại", email, mật khẩu, "Ghi nhớ đăng nhập", link "Quên mật khẩu?", nút gradient "Đăng nhập", nút "Tiếp tục với Google", link "Kích hoạt tài khoản tạo tại quầy".
+- Trạng thái: lỗi chung "Email hoặc mật khẩu không đúng" (alert đỏ nhạt); "Tài khoản tạm khóa 15 phút do nhập sai 5 lần" (alert vàng + đồng hồ đếm ngược).
+- Quên mật khẩu dạng stepper 3 bước có thanh tiến trình gradient: Nhập email → Nhập mã 6 số → Đặt mật khẩu mới. Màn thành công: "Đã đổi mật khẩu. Bạn đã được đăng xuất khỏi các thiết bị khác", nút "Về đăng nhập".
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 4 - HỒ SƠ CÁ NHÂN (UC-04, UC-07, UC-65, UC-64)
+==================================================
+Theo design system Điểm Hẹn đã tạo, thiết kế "Tài khoản của tôi" trên desktop web 1440, dùng chung cho Admin, Staff và Customer:
+- Cover banner gradient cao 160px, avatar lớn viền trắng chồng lên banner, tên, email, chip vai trò; với Customer thêm chip "1.250 điểm" kính mờ.
+- Menu dọc bên trái (Thông tin, Bảo mật, Liên kết, Quyền riêng tư), nội dung bên phải là các card trắng.
+  · Thông tin: họ tên, SĐT, ngày sinh (sửa được); vai trò, điểm, trạng thái hiển thị dạng read-only có icon khóa.
+  · Bảo mật: đổi mật khẩu (cũ, mới, nhập lại), danh sách phiên đăng nhập.
+  · Liên kết: card Google có logo, trạng thái Đã liên kết/Chưa liên kết, nút Liên kết/Hủy liên kết.
+  · Quyền riêng tư: switch gradient "Nhận tin khuyến mãi", phiên bản điều khoản + ngày đồng ý, "Danger zone" viền đỏ nhạt với nút "Yêu cầu xóa tài khoản và dữ liệu".
+- Modal xóa tài khoản: icon cảnh báo, liệt kê "Mất 1.250 điểm, 3 voucher sẽ bị hủy", nhập mật khẩu xác nhận, nút đỏ.
+- Modal "Điều khoản đã cập nhật (v2.0)": vùng nội dung cuộn, checkbox đồng ý, nút "Tiếp tục".
+- Nút Đăng xuất.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 6 - DANH MỤC DỊCH VỤ VÀ BÀN (S2-02)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop 1440, trang "Danh mục" với segmented control 2 tab:
+- Tab "Dịch vụ": bảng gồm icon/ảnh nhỏ, tên, nhóm dịch vụ (chip), đơn giá (theo giờ/theo món), "Tích điểm" (switch hoặc pill Có/Không), trạng thái Đang bán/Ngừng bán. Nút gradient "+ Thêm dịch vụ" mở modal. Mục đã dùng chỉ có "Ngừng bán", không có xóa.
+- Tab "Bàn": 2 cột khu vực, header khu POCKET dùng gradient tím, khu CARAM dùng gradient xanh–cyan. Mỗi bàn là card bo 16px: số bàn lớn, giá giờ, trạng thái; hover nâng nhẹ. Nút thêm/sửa/ngừng dùng.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 7 - DANH SÁCH KHÁCH HÀNG (UC-10, UC-11, UC-12)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440 (dùng chung Admin và Staff), trang "Khách hàng":
+- Header trang: tiêu đề + mô tả, nút gradient "+ Tạo khách tại quầy", nút phụ "Xuất file".
+- 4 card thống kê: Tổng khách hàng, Khách mới (30 ngày), Khách hoạt động, Tăng trưởng (%) kèm sparkline gradient.
+- Thanh lọc: search lớn "Tìm theo SĐT, tên hoặc mã khách", chip lọc (Khoảng điểm, Ngày tạo, Lần ghé cuối, Trạng thái: Đã kích hoạt / Chưa kích hoạt / Đã gộp / Đã ẩn danh), nút "Xóa lọc".
+- Bảng: checkbox, avatar chữ cái gradient + họ tên + mã KH000123, SĐT (090****123 nếu không có quyền, icon mắt), điểm hiện có (chữ đậm tím), tổng chi tiêu, số lần ghé, lần ghé cuối, badge trạng thái, menu "…". Phân trang 20 dòng, sắp xếp cột.
+- Modal "Tạo khách tại quầy": họ tên, SĐT, ngày sinh (tùy chọn), ghi chú. Lỗi "SĐT đã tồn tại" kèm mini-card hồ sơ cũ và nút "Mở hồ sơ". Màn thành công: mã khách lớn, nút "Cấp mã kích hoạt" và "Tạo hóa đơn cho khách này".
+- Empty state, skeleton.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 8 - CHI TIẾT KHÁCH HÀNG (UC-13, 14, 15, 16, 30, 61)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop 1440, trang "Chi tiết khách hàng":
+- Hero profile: card lớn có dải gradient phía trên, avatar lớn, tên, mã khách, SĐT, email, badge trạng thái, ngày tham gia; nhóm nút bên phải: "Sửa hồ sơ", "Cấp mã kích hoạt", "Điều chỉnh điểm" (gradient), menu "…" (Gộp hồ sơ).
+- 4 card chỉ số: Điểm hiện có (nền gradient, chữ trắng), Tổng chi tiêu, Số lần ghé, Lần ghé cuối.
+- Bố cục 2 cột: trái (8/12) là tabs, phải (4/12) là "Hoạt động gần đây" dạng timeline + card "Voucher đang có".
+- Tabs gạch chân gradient:
+  · Hóa đơn: mã HĐ, ngày, khu vực/bàn, tổng tiền, điểm nhận, trạng thái.
+  · Điểm: biểu đồ line gradient số dư theo thời gian + bảng giao dịch (loại EARN, REDEEM, CLAIM_VOUCHER, REVERSAL, REDEEM_REFUND, ADJUSTMENT, MERGE_IN/OUT có icon màu, +điểm xanh / −điểm đỏ, số dư trước/sau, lý do, thời gian).
+  · Voucher, Đổi quà.
+- Modal "Điều chỉnh điểm": segmented Cộng/Trừ, số điểm, lý do bắt buộc, xem trước "Số dư sau: 1.300 điểm". Staff thấy nút "Gửi yêu cầu duyệt", Boss thấy "Áp dụng ngay".
+- Modal "Cấp mã kích hoạt": mã lớn dạng 6 ký tự trong khung kính mờ gradient, thời hạn, nút sao chép, hướng dẫn 3 bước cho khách.
+- Màn "Gộp hồ sơ": chọn hồ sơ trùng, so sánh 2 cột với mũi tên gradient ở giữa, tóm tắt điểm/hóa đơn/voucher sẽ chuyển, xác nhận 2 bước (gõ mã khách để xác nhận).
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 9 - KÍCH HOẠT HỒ SƠ TẠO TẠI QUẦY (UC-60)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440, bố cục chia đôi như màn Đăng ký, luồng "Kích hoạt tài khoản" có thanh tiến trình gradient 3 bước:
+- Bước 1: nhập SĐT và mã kích hoạt (ô OTP).
+- Bước 2: card kính mờ trên nền gradient "Chào Nguyễn Văn A, bạn đang có 350 điểm 🎉", sau đó nhập email, đặt mật khẩu, tick đồng ý điều khoản.
+- Bước 3: thành công, minh họa thẻ thành viên, nút "Vào trang của tôi".
+- Lỗi: mã sai, mã hết hạn, hồ sơ đã được kích hoạt (kèm link Đăng nhập).
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 11 - QUẢN LÝ HÓA ĐƠN + HOÀN TIỀN (UC-20, 21, 22, 31)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop 1440 trong layout Admin:
+- Trang "Hóa đơn": 4 card thống kê (Doanh thu hôm nay, Số hóa đơn, Giá trị TB, Đã hoàn), thanh lọc (khoảng ngày, trạng thái, nguồn Tại quầy/Import/POS, khu vực, ca, nhân viên), bảng: mã HĐ, thời gian, khách (avatar hoặc "Vãng lai"), khu vực/bàn (chip màu theo khu), tổng tiền, điểm, nguồn (icon), trạng thái pill, nhân viên.
+- Trang chi tiết hóa đơn, bố cục 2 cột:
+  · Trái: card thông tin chung, bảng dòng (đơn giá, SL, thành tiền, giảm phân bổ, tiền tính điểm), card voucher đã dùng, danh sách các lần hoàn tiền.
+  · Phải: card tóm tắt tiền với tổng lớn, card "Điểm" (đã cộng/đã thu hồi), timeline lịch sử trạng thái.
+  · Header có nút Hủy (khi PENDING), Gắn khách, Hoàn tiền (danger outline).
+- Modal "Hoàn tiền" rộng: segmented Toàn bộ / Một phần; bảng chọn dòng + số lượng hoặc ô số tiền; lý do bắt buộc; panel xem trước bên phải nền gradient nhạt: "Hoàn 150.000đ · Thu hồi 12 điểm · Số dư khách còn 338 điểm"; cảnh báo đỏ khi số dư âm; không cho vượt số tiền còn lại.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 12 - IMPORT HÓA ĐƠN + INTEGRATION LOGS (UC-23, 25, 68)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop 1440:
+1) "Import hóa đơn" – stepper ngang 3 bước có đường nối gradient:
+   - Tải file: vùng kéo thả lớn viền đứt tím, icon cloud trong vòng gradient, ".xlsx/.csv, tối đa 5MB", link "Tải file mẫu".
+   - Xem trước: 3 card đếm Hợp lệ (xanh) / Lỗi (đỏ) / Trùng (vàng), bảng dữ liệu tô màu theo trạng thái, ô lỗi có tooltip.
+   - Kết quả: vòng tròn tiến độ gradient, "Đã nhập 245/250 dòng", nút "Tải file lỗi", ghi chú "Hóa đơn import không tích điểm hồi tố".
+2) "Integration Logs": bảng gồm thời gian, nguồn, mã HĐ ngoài, trạng thái (Lỗi/Trùng/Đã xử lý/Bỏ qua), thông báo lỗi. Drawer chi tiết có 2 khung code JSON (payload gốc read-only, correctedPayload sửa được), nút gradient "Xử lý lại", nút "Bỏ qua" (bắt buộc lý do).
+3) "Tích hợp POS": hero card trạng thái kết nối (chấm xanh nhấp nháy), 3 KPI (Request 24h, Tỷ lệ lỗi, Lần nhận gần nhất), biểu đồ cột theo giờ gradient, banner cảnh báo khi lỗi cao, nút "Thử kết nối".
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 13 - CẤU HÌNH ĐIỂM (UC-26, 27)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop 1440, trang "Cấu hình tích điểm":
+- Hero card gradient: cấu hình đang ACTIVE với công thức lớn "10.000đ = 1 điểm", thời gian hiệu lực, nhóm dịch vụ áp dụng.
+- Timeline ngang các cấu hình theo thời gian (ENDED xám, ACTIVE gradient, SCHEDULED viền đứt).
+- Danh sách cấu hình dạng bảng với badge SCHEDULED / ACTIVE / ENDED, nút Kích hoạt / Kết thúc.
+- Drawer tạo cấu hình: tên, số tiền quy đổi, số điểm mỗi đơn vị, hóa đơn tối thiểu, nhóm dịch vụ được tính điểm (multi-select chip), thời gian bắt đầu/kết thúc. Lỗi "Trùng thời gian với cấu hình đang hoạt động".
+- Panel xem trước: ô nhập "Thử số tiền" 100.000đ → kết quả lớn "10 điểm" trong khung gradient.
+- Cấu hình đã có giao dịch: phần công thức khóa (icon khóa) + ghi chú "Hãy tạo cấu hình mới".
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 14 - GIAO DỊCH ĐIỂM, DUYỆT ĐIỂM, ĐỐI SOÁT (UC-30, 32)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop 1440, 3 trang:
+1) "Giao dịch điểm": 4 KPI (Điểm phát hành, Điểm đã tiêu, Điểm thu hồi, Đang lưu hành), biểu đồ cột chồng gradient theo ngày, bộ lọc (loại, khách, khoảng ngày, người tạo), bảng: thời gian, khách (avatar), loại (icon + pill màu), +/− điểm, số dư sau, hóa đơn liên quan (link), lý do.
+2) "Duyệt điểm": tabs Chờ duyệt (badge số) / Đã xử lý. Mỗi yêu cầu là card: avatar Staff gửi → khách, số điểm lớn (+ xanh / − đỏ), lý do, thời gian; nút "Duyệt" gradient và "Từ chối" (mở ô nhập lý do).
+3) "Đối soát điểm": hero card trạng thái lần chạy 02:00 gần nhất ("Khớp 100%" xanh hoặc "Có 3 sai lệch" đỏ), nút gradient "Chạy đối soát ngay", lịch sử các lần chạy, bảng sai lệch: khách, pointBalance, tổng sổ điểm, chênh lệch (đỏ), nút "Tạo điều chỉnh".
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 15 - TRANG CHỦ KHÁCH + VÍ ĐIỂM (UC-29)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440 trong layout Customer:
+- Trang chủ (bố cục 2 cột: trái thẻ thành viên + lối tắt, phải campaign + quà gợi ý):
+  · Hero gradient với lời chào.
+  · Thẻ thành viên kính mờ (kiểu thẻ ngân hàng cao cấp): logo, tên, mã khách, số điểm rất lớn, nút nhỏ "Hiện QR thành viên" (mở modal QR), dòng "120 điểm hết hạn vào 31/12".
+  · 4 lối tắt icon tròn gradient: Săn voucher, Đổi quà, Voucher của tôi, Lịch sử.
+  · Carousel banner campaign đang mở có đếm ngược.
+  · "Quà gợi ý cho bạn" dạng lưới 4 card.
+  · "Hoạt động gần đây" 3 dòng.
+- Trang "Ví điểm": card số dư gradient lớn bên trái, bên phải biểu đồ điểm theo tháng; segmented Tất cả/Cộng/Trừ, bảng giao dịch nhóm theo ngày (icon theo loại trong ô màu, "Hóa đơn HD0001 · Bàn P05", +12 xanh / −200 đỏ, giờ), empty state.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 16 - QUÀ TẶNG (UC-33 → 38)
+==================================================
+Theo design system Điểm Hẹn đã tạo:
+1) Desktop 1440 cho Boss, trang "Quà tặng": 3 KPI (Quà đang hiển thị, Lượt đổi tháng này, Chờ nhận). Tabs "Danh mục quà" / "Lượt đổi quà".
+   - Danh mục: lưới card quà (ảnh bo 16px, tên, chip điểm gradient, thanh tồn kho, switch Hiển thị/Ẩn). Drawer tạo/sửa: ảnh, tên, mô tả, số điểm, tồn kho (+/−), số ngày hạn nhận.
+   - Lượt đổi: bảng mã nhận, khách, quà, trạng thái (Chờ nhận/Đã nhận/Đã hủy/Hết hạn), hạn nhận, nút "Xác nhận nhận" và "Hủy & hoàn điểm".
+2) Desktop web 1440 cho Customer (layout Customer):
+   - "Đổi quà": card số điểm hiện có ở trên, chip lọc theo mức điểm, lưới quà 4 cột; nút "Đổi" gradient hoặc disabled với "Còn thiếu 120 điểm" + progress bar.
+   - Modal xác nhận: ảnh quà, "Trừ 500 điểm · Còn 750 điểm", nút "Xác nhận đổi".
+   - Màn thành công: QR lớn trong card trắng trên nền gradient, mã nhận quà, hạn nhận, "Đưa mã cho nhân viên tại quầy".
+   - "Quà của tôi": tabs theo trạng thái.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 17 - VOUCHER + CAMPAIGN PHÍA BOSS (UC-39 → 42, 49, 51)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop 1440 cho Boss:
+1) "Mẫu voucher": lưới card voucher kiểu vé (răng cưa 2 bên, nửa trái gradient hiển thị "-20%" hoặc "50.000đ", nửa phải là điều kiện). Drawer form: tên, loại (PERCENT/FIXED dạng card radio), giá trị, giảm tối đa, hóa đơn tối thiểu, nhóm dịch vụ, khu vực áp dụng (POCKET/CARAM), số ngày hiệu lực sau khi nhận, switch "Cho phép dùng chung voucher khác". Xem trước vé cập nhật trực tiếp.
+2) "Campaign": 4 KPI (Đang mở, Sắp mở, Lượt nhận hôm nay, Tỷ lệ sử dụng), danh sách card campaign có banner, trạng thái (Nháp / Sắp mở / Đang mở / Hết lượt / Đã kết thúc), progress bar gradient đã nhận/tổng, khung giờ.
+3) Wizard tạo campaign 4 bước (stepper dọc bên trái, form ở giữa, preview card campaign như khách sẽ thấy, bên phải, cập nhật trực tiếp): Thông tin (tên, banner, mô tả) → Voucher & số lượng (chọn mẫu, tổng số lượng, giới hạn mỗi khách, FREE hoặc POINTS kèm số điểm) → Lịch (date-time range, khung giờ mở) → Xem lại & nút gradient "Công bố".
+4) "Chi tiết campaign": hero banner campaign, KPI (Đã nhận, Còn lại, Đã dùng, Chi phí giảm giá), biểu đồ line lượt nhận theo phút/giờ, bảng người nhận (avatar, mã voucher, thời gian nhận, trạng thái dùng), nút "Hủy/Khóa voucher" từng dòng (bắt buộc lý do).
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 18 - SĂN VOUCHER PHÍA KHÁCH (UC-43 → 47)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440 trong layout Customer:
+1) "Săn voucher":
+   - Hero campaign nổi bật nền gradient, đồng hồ đếm ngược lớn dạng 4 ô kính mờ (giờ:phút:giây), dòng nhỏ "Theo giờ hệ thống".
+   - Segmented: Đang mở / Sắp mở / Đã kết thúc.
+   - Lưới card campaign 3 cột: banner, tên, ưu đãi, progress gradient "Còn 23/100", nút hành động. Vẽ đủ 4 trạng thái:
+     · Sắp mở: đếm ngược, nút disabled "Mở lúc 20:00", nút chuông "Nhắc tôi".
+     · Đang mở: nút gradient "Nhận ngay" (FREE) hoặc "Đổi 200 điểm".
+     · Hết lượt: lớp phủ xám + nhãn "Hết lượt".
+     · Đã kết thúc.
+   - Trạng thái: loading trên nút, toast thành công có confetti nhẹ, lỗi "Bạn đã nhận tối đa", lỗi "Không đủ điểm".
+2) "Voucher của tôi": tabs Có thể dùng / Đã dùng / Hết hạn; lưới 3 cột card voucher kiểu vé răng cưa (nửa trái gradient giá trị lớn, nửa phải điều kiện + hạn), nhãn cam "Sắp hết hạn". Modal chi tiết: QR lớn trong card trắng trên nền gradient, mã voucher + nút sao chép, điều kiện áp dụng, hạn dùng, nút "Tải QR".
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 20 - THÔNG BÁO (UC-52, 53)
+==================================================
+Theo design system Điểm Hẹn đã tạo:
+- Desktop: dropdown kính mờ rộng 400px từ chuông (badge số đỏ gradient), tabs Tất cả / Chưa đọc, nút "Đánh dấu tất cả đã đọc", link "Xem tất cả".
+- Trang Thông báo đầy đủ: nhóm theo Hôm nay / Trước đó, bộ lọc theo loại; dùng cho cả Boss, Staff, Customer.
+- Item: icon trong ô màu theo loại (cộng điểm xanh, trừ điểm đỏ, voucher tím, sắp hết hạn cam, campaign mới gradient, thu hồi, điều chỉnh), tiêu đề đậm, mô tả, thời gian tương đối; chưa đọc có chấm gradient + nền tím rất nhạt.
+- Boss có thêm thông báo hệ thống: import lỗi, yêu cầu duyệt điểm mới (kèm nút hành động nhanh).
+- Empty state.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 22 - DASHBOARD BOSS (UC-54)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop 1440 trong layout Admin, trang Dashboard:
+- Welcome hero banner gradient #6366F1 → #8B5CF6 bo 24px, có hình khối mờ trang trí: "Chào buổi tối, Boss 👋", "Hôm nay quán có 48 hóa đơn, doanh thu tăng 12% so với hôm qua", nhóm quick action dạng nút kính mờ: "Tạo hóa đơn", "Tạo campaign", "Import hóa đơn", "Xem báo cáo".
+- Bộ lọc: segmented Hôm nay / 7 ngày / 30 ngày / Tùy chọn, chọn khu vực, chọn ca.
+- Hàng 4 card thống kê bo tròn: Tổng khách hàng, Khách mới, Khách hoạt động, Tăng trưởng khách hàng (mỗi card: icon trong ô gradient, số lớn, % so với kỳ trước, sparkline).
+- Hàng KPI thứ 2: Doanh thu thực nhận, Số hóa đơn, Điểm phát hành, Điểm đã tiêu.
+- Hàng biểu đồ: trái (8/12) line chart gradient fill "Doanh thu & khách hàng" có tooltip kính mờ; phải (4/12) donut "Nguồn hóa đơn".
+- Hàng tiếp: bar chart bo đầu "POCKET vs CARAM" (gradient chính và phụ), card "Hiệu quả voucher" (đã nhận/đã dùng/tỷ lệ, vòng tiến độ).
+- Hàng cuối: trái là bảng "Khách hàng nổi bật" (avatar, tên, chi tiêu, điểm, badge trạng thái); phải là "Hoạt động gần đây" dạng timeline (khách nhận voucher, hóa đơn mới, đổi quà…).
+- Mỗi card KPI có thể bấm để drill-down; có trạng thái chưa có dữ liệu và skeleton.
+- Hoàn thiện theo hướng high-end SaaS: gradient chuyển mượt, highlight tím/xanh tinh tế, card bóng mềm, hover state cho card/bảng/nút, typography và spacing chỉn chu, phân cấp rõ (hero → KPI → biểu đồ → bảng); hạn chế glassmorphism và màu quá bão hòa.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 23 - BÁO CÁO + XUẤT FILE (UC-55 → 57, 59)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop 1440, khu "Báo cáo":
+- Header: tabs gạch chân gradient (Doanh thu / Khách hàng / Điểm & Voucher), thanh bộ lọc dính (khoảng ngày, nhóm theo ngày/tuần/tháng, khu vực, ca, loại dịch vụ, nguồn), nút gradient "Xuất Excel/CSV".
+1) Doanh thu: 4 KPI, biểu đồ cột chồng gradient theo thời gian, biểu đồ theo khu vực, bảng chi tiết có dòng tổng, ghi chú "Đã trừ tiền hoàn".
+2) Khách hàng: line chart 2 đường Khách mới / Khách quay lại, biểu đồ cohort/tỷ lệ quay lại, bảng "Khách lâu không quay lại (>30 ngày)" có nút "Tạo campaign mời quay lại".
+3) Điểm & Voucher: tổng điểm đang lưu hành (card gradient), line điểm phát hành/tiêu, top 5 quà được đổi (bar ngang), tỷ lệ dùng voucher theo campaign, chi phí giảm giá.
+- Modal xuất file: chọn định dạng dạng card (Excel/CSV), phạm vi dữ liệu; dữ liệu lớn hiện "Đang tạo file, sẽ thông báo khi xong" với progress gradient.
+- Empty state cho khoảng thời gian không có dữ liệu.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 24 - AUDIT LOG, CẤU HÌNH HỆ THỐNG, YÊU CẦU DỮ LIỆU (UC-58, 67, 64)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop 1440 cho Boss:
+1) "Audit log": bộ lọc (người thực hiện, hành động, đối tượng, khoảng thời gian), bảng (thời gian, avatar người, hành động dạng pill, đối tượng, IP). Drawer chi tiết dạng diff 2 cột Before/After, trường thay đổi highlight đỏ nhạt/xanh nhạt.
+2) "Cấu hình hệ thống": menu nhóm bên trái (Bán hàng, Điểm, Quà & Voucher, Thông tin quán, Tích hợp), nội dung là card cài đặt: thời hạn gắn khách (giờ), hạn mức giảm giá Staff (% với slider gradient), switch cho phép số dư âm, thời hạn điểm, hạn nhận quà mặc định, thông tin quán. Trường bí mật hiện "••••••" + nút "Đặt lại". Thanh lưu dính ở đáy khi có thay đổi, modal xác nhận.
+3) "Yêu cầu dữ liệu": KPI (Chờ xử lý, Đã xử lý), bảng yêu cầu (khách, ngày gửi, trạng thái). Drawer chi tiết: điểm và voucher sẽ hủy, nút đỏ "Thực hiện ẩn danh hóa", xác nhận 2 bước (gõ "XÁC NHẬN").
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PHẦN NHÂN VIÊN (STAFF / THU NGÂN) - PROMPT 5, 10, 19, 21, 25 → 30
+==================================================
+Các màn dành riêng cho nhân viên quầy, dùng layout Staff ở Prompt 1 (rail trái 88px: Tạo hóa đơn, Hóa đơn của tôi, Khách hàng, Ca làm việc + nút tròn "Quét QR").
+Phần này gom mọi prompt về nhân viên: Tài khoản nhân viên (Prompt 5, Boss quản lý), Tạo hóa đơn (Prompt 10), Quét QR voucher & quà (Prompt 19), Ca làm việc (Prompt 21) và các màn quầy mới (Prompt 25 → 29), Dashboard nhân viên (Prompt 30). Dùng chung với khách/Boss: Thông báo (Prompt 20), Hồ sơ cá nhân (Prompt 4).
+Nguồn: docs/UC_va_TestCase.txt – M15, M16, M17 và UC-B02, UC-B03, UC-B04, UC-B06, UC-11, UC-12, UC-18, UC-20, UC-30, UC-62, UC-70.
+Quy tắc chung cho mọi màn Staff: nút chạm cao tối thiểu 48px, có phím tắt hiển thị trên nút, SĐT khách luôn hiện dạng che (0912***678), Esc đóng hộp thoại, mất mạng hiện banner "Offline" và khóa nút thanh toán.
+
+
+
+==================================================
+PROMPT 5 - QUẢN LÝ TÀI KHOẢN NHÂN VIÊN (UC-08, UC-09)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop 1440 trong layout Admin, trang "Tài khoản nhân viên":
+- Hàng 3 card thống kê nhỏ: Tổng nhân viên, Đang hoạt động, Đã khóa.
+- Thanh công cụ: search, filter vai trò/trạng thái dạng chip, nút gradient "+ Thêm nhân viên".
+- Bảng hiện đại: avatar + họ tên + email, SĐT, vai trò (pill tím cho BOSS, xanh cho STAFF), trạng thái (chấm xanh "Hoạt động" / chấm xám "Đã khóa"), lần đăng nhập cuối, menu "…" (Sửa quyền, Cấp mật khẩu tạm, Khóa/Mở).
+- Drawer phải "Thêm nhân viên": thông tin cơ bản, chọn vai trò dạng card radio, mật khẩu tạm có nút "Tạo ngẫu nhiên" và sao chép, ma trận permission chia nhóm (Khách hàng, Hóa đơn, Điểm, Voucher, Báo cáo, Hệ thống) với switch từng quyền, nút "Dùng quyền mặc định theo vai trò".
+- Modal khóa: "Mọi phiên đăng nhập của nhân viên này sẽ bị thu hồi". Nút khóa ở dòng của chính mình bị disabled + tooltip "Bạn không thể tự khóa tài khoản của mình".
+- Empty state và skeleton.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 10 - TẠO HÓA ĐƠN TẠI QUẦY (UC-17, 18, 19, 62, 63)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440 trong layout Staff, màn "Tạo hóa đơn" kiểu POS hiện đại, nút lớn dễ thao tác:
+- Cột trái (60%):
+  · Thanh chọn khách: search SĐT có dropdown kính mờ hiển thị avatar, tên, mã, điểm; nút "Khách vãng lai". Khi đã chọn: chip khách có avatar + điểm, nút đổi.
+  · Segmented POCKET (tím) / CARAM (xanh–cyan), lưới bàn dạng card nhỏ (bàn đang chọn viền gradient).
+  · Tabs nhóm dịch vụ + lưới card dịch vụ (icon, tên, giá), bấm để thêm, hover nâng nhẹ.
+- Cột phải (40%) là card giỏ hóa đơn trắng bo 24px:
+  · Header: mã HĐ tạm, bàn, badge PENDING.
+  · Danh sách dòng: tên, stepper SL +/−, đơn giá, thành tiền, icon ngôi sao nếu được tích điểm.
+  · Ô giảm giá (segmented % / VND), cảnh báo vàng khi vượt hạn mức 10%.
+  · Ô "Áp voucher" (nhập mã hoặc icon quét QR); voucher đã áp hiện dạng chip vé gradient với nút gỡ.
+  · Tóm tắt: Tạm tính, Giảm giá, Voucher, đường kẻ, "Tổng cộng" số lớn (ghi chú nhỏ "do hệ thống tính"), dải gradient nhạt "Khách sẽ nhận ~12 điểm".
+  · Nút: "Lưu tạm" (secondary), "Thanh toán" (gradient lớn), link đỏ "Hủy hóa đơn".
+- Modal xác nhận thanh toán, sau đó màn thành công: check gradient, mã HĐ, "+12 điểm cho Nguyễn Văn A", nút "In / Hóa đơn mới".
+- Màn "Gắn khách vào hóa đơn đã thanh toán": tìm khách, banner "Còn 5 giờ để gắn khách" (đồng hồ); quá hạn thì banner khóa "Chỉ Boss được gắn".
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 19 - STAFF QUÉT QR (UC-37, 48)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440 trong layout Staff, màn "Quét QR" (dùng webcam hoặc máy quét):
+- Bên trái: khung camera lớn bo 24px, 4 góc viền gradient, đường quét chuyển động, nút bật đèn và đổi camera dạng nút kính mờ.
+- Bên phải: segmented "Quét QR / Nhập mã", ô nhập mã thủ công lớn, lịch sử quét gần đây.
+- Kết quả hiện dạng card trượt lên:
+  · Voucher: vé gradient, khách (avatar), giá trị, hạn, trạng thái; nút "Áp vào hóa đơn" hoặc "Xác nhận đã dùng".
+  · Quà: ảnh quà, khách, hạn nhận; nút "Xác nhận đã giao quà".
+- Trạng thái lỗi rõ ràng (icon lớn + màu): mã không tồn tại, đã sử dụng, hết hạn, chưa cấp quyền camera (hướng dẫn bật quyền + nút "Nhập mã thay thế").
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 21 - CA LÀM VIỆC (UC-70)
+==================================================
+Theo design system Điểm Hẹn đã tạo:
+1) Desktop 1440 cho Boss: card định nghĩa ca (Sáng/Chiều/Tối, giờ bắt đầu/kết thúc, màu riêng), lịch phân công theo tuần dạng lưới (hàng = nhân viên có avatar, cột = ngày, ô = chip ca), kéo thả để phân công.
+2) Desktop web 1440 cho Staff: hero card "Ca hiện tại" nền gradient (tên ca, giờ, thời gian đã làm), nút lớn "Mở ca" / "Đóng ca". Modal đóng ca: tóm tắt số hóa đơn, doanh thu, voucher đã dùng, quà đã giao trong ca, nút xác nhận.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 25 - TRANG CHỦ NHÂN VIÊN / POS (M15 - UC-70, UC-B02, UC-B04)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440 trong layout Staff, màn "Trang chủ quầy" (màn đầu tiên sau khi Staff đăng nhập):
+- Top bar: chip ca hiện tại "Ca tối 16:00–02:00 · đang mở" (cùng một ca với thẻ ca bên dưới), tên máy quầy, tên thu ngân + avatar, chuông.
+- Hàng 4 nút hành động cực lớn dạng card gradient, mỗi nút có icon, nhãn và phím tắt:
+  · F1 "Quét mã thẻ hội viên" (mở camera quét QR thẻ khách → chuyển sang Tạo hóa đơn với khách đã chọn)
+  · F2 "Mở bàn tính giờ ngay"
+  · F3 "Đổi quà / voucher" (sang màn Quét QR)
+  · F4 "Kết ca & giao tiền"
+- Khối "Tình trạng bàn" chia theo khu (Pocket, Carom): tiêu đề "Khu Pocket 6/12 bàn trống", lưới ô bàn bo 16px với trạng thái màu: Trống (xanh), Có khách (gradient tím, hiện thời gian đã chơi đang chạy "1h 25p" và tên khách nếu có), Giữ chỗ (cam, giờ giữ), Bảo trì (xám, khóa). Bấm bàn trống → mở bàn; bấm bàn có khách → mở hóa đơn của bàn.
+- Modal "Mở bàn": chọn bàn trống, chọn khách (quét QR / tìm SĐT / Khách vãng lai), nút "Bắt đầu tính giờ". Bàn đang có khách hoặc bảo trì bị disabled kèm lý do.
+- Cột phải: "Hóa đơn đang mở" (PENDING) của ca: mã HĐ, bàn, khách, tạm tính, nút "Tiếp tục"; thẻ ca nhỏ: số hóa đơn đã thanh toán trong ca, thời gian đã làm.
+- Empty state khi chưa có bàn nào hoạt động: minh họa bàn bida, "12 BÀN SẴN SÀNG – Hiện tại chưa có bàn nào đang hoạt động", nút "Mở bàn".
+- Trạng thái chưa mở ca: overlay nhẹ trên màn, card giữa "Bạn chưa mở ca" + nút gradient "Mở ca" (khóa các nút F1–F4 cho tới khi mở ca).
+- Banner Offline màu cam trên cùng khi mất mạng.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 26 - HÓA ĐƠN CỦA TÔI + GẮN KHÁCH VÀO HÓA ĐƠN (UC-18, UC-20, UC-62)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440 trong layout Staff, trang "Hóa đơn của tôi" (chỉ hóa đơn do nhân viên đang đăng nhập tạo):
+- Segmented phía trên: "Ca hiện tại" / "Hôm nay" / "7 ngày". Hàng 3 card nhỏ: Số hóa đơn, Đã thanh toán, Đang lưu tạm.
+- Thanh lọc: tìm theo mã HĐ / bàn / SĐT khách, chip trạng thái (Lưu tạm, Đã thanh toán, Đã hủy, Hoàn một phần).
+- Bảng: mã HĐ, giờ tạo, bàn (chip màu theo khu), khách (avatar + tên hoặc "Vãng lai"), tổng tiền, điểm đã cộng, trạng thái pill, nút hành động theo trạng thái:
+  · Lưu tạm → "Tiếp tục sửa" (mở lại màn Tạo hóa đơn đủ các dòng) và "Hủy hóa đơn"
+  · Đã thanh toán, chưa có khách → nút gradient "Gắn hội viên"
+  · Đã thanh toán → "In lại bill"
+- Drawer phải "Gắn hội viên cho hóa đơn đã xuất": tóm tắt hóa đơn, ô tìm khách (SĐT/mã/tên) + nút quét QR thẻ, card khách tìm được (tên, hạng, SĐT che, ★ điểm), xem trước "+N điểm sẽ được cộng", đồng hồ đếm ngược "⏳ Còn 5 giờ 12 phút để gắn khách", nút "Gắn ngay".
+- Hóa đơn đã quá 24 giờ: nút "Gắn hội viên" bị khóa, tooltip/banner "🔒 Đã quá 24h kể từ khi xuất hóa đơn. Chỉ Boss Admin có quyền gắn khách & can thiệp dữ liệu!".
+- Modal "Hủy hóa đơn": bắt buộc chọn/nhập lý do, ghi chú "Voucher đã áp sẽ được trả lại cho khách", nút đỏ "Xác nhận hủy".
+- Empty state "Ca này bạn chưa tạo hóa đơn nào" + nút "Tạo hóa đơn"; skeleton khi tải.
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 27 - TRA CỨU KHÁCH TẠI QUẦY (UC-11, UC-12, UC-B04, UC-60)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440 trong layout Staff, trang "Khách hàng" bản dành cho quầy (nhanh, ít cột hơn bản Boss):
+- Ô tìm kiếm cực lớn ở giữa trên cùng "Nhập SĐT, mã khách hoặc tên…" + nút tròn gradient "Quét QR thẻ" bên cạnh; gợi ý kết quả hiện ngay khi gõ.
+- Danh sách kết quả dạng card: avatar chữ cái, họ tên, chip hạng, SĐT đã che (0912***678), mã KH, ★ số điểm, nhãn "Chưa kích hoạt online" nếu hồ sơ tạo tại quầy; nút "Tạo hóa đơn cho khách này".
+- Bấm card → drawer chi tiết CHỈ XEM: thông tin cơ bản, số điểm, voucher khả dụng (vé gradient nhỏ, hạn dùng), quà đang chờ nhận (mã, hạn nhận), 5 lần ghé gần nhất. Không có nút sửa, gộp, xóa.
+  · Nếu nhân viên được cấp quyền đề xuất điểm: nút viền "Gửi yêu cầu điều chỉnh điểm" (xem Prompt 29).
+- Không tìm thấy: empty state "Không tìm thấy khách với SĐT 0912…" + nút gradient "Tạo khách tại quầy".
+- Modal "Tạo khách tại quầy": Họ và tên *, Số điện thoại *, Ngày sinh, Ghi chú; nút "Tạo khách hàng". Trường hợp SĐT đã có hồ sơ: banner thông tin (không phải lỗi) "Khách đã có hồ sơ (KH000123): Nguyễn Văn A, 120 điểm" + nút "Dùng hồ sơ này".
+- Sau khi tạo: card thành công + hướng dẫn ngắn "Khách có thể kích hoạt tài khoản online bằng SĐT này".
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 28 - KẾT CA & BÀN GIAO TIỀN (UC-B03, UC-70)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440 trong layout Staff, màn "Kết ca & giao tiền" (mở bằng F4, bản đầy đủ của modal đóng ca ở Prompt 21):
+- Header: tên ca, giờ mở ca → hiện tại, thu ngân, máy quầy; badge cảnh báo nếu còn hóa đơn đang lưu tạm hoặc bàn đang có khách (liệt kê, có nút "Xử lý" từng mục, chưa xử lý thì không cho kết ca).
+- Khối "Tổng thu theo phương thức": Tiền mặt, Chuyển khoản, Thẻ, Ví điện tử – mỗi dòng: số hóa đơn, số tiền; dòng TỔNG = tổng các hóa đơn đã thanh toán trong ca. Kèm số hoàn tiền trong ca (đỏ, số âm) và Thực thu.
+- Khối "Đếm tiền mặt": tiền đầu ca, ô nhập tiền mặt thực tế (hoặc bảng mệnh giá 500k/200k/100k/50k/20k/10k với số tờ, tự cộng), dòng "Chênh lệch" (xanh khi khớp, đỏ khi thiếu/thừa) và ô ghi chú bắt buộc khi có chênh lệch.
+- Khối "Trong ca": số hóa đơn, voucher đã dùng, quà đã giao, số bàn đã phục vụ.
+- Chọn người nhận bàn giao (ca sau), nút gradient lớn "Xác nhận kết ca & bàn giao", nút phụ "In biên bản bàn giao".
+- Màn thành công: biên bản dạng phiếu (mã phiếu, giờ kết ca, người giao, người nhận, tổng thu, chênh lệch), nút "Đăng xuất" và "In lại".
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+
+==================================================
+PROMPT 29 - DUYỆT CHIẾT KHẤU VƯỢT HẠN MỨC + YÊU CẦU CỦA TÔI (UC-B06, UC-30)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440 trong layout Staff:
+1) Trên màn Tạo hóa đơn, khi nhân viên nhập chiết khấu vượt hạn mức:
+- Ô chiết khấu viền đỏ, cảnh báo "Vượt hạn mức chiết khấu thu ngân (Tối đa 10%)! Cần quét mã phê duyệt hoặc mật khẩu của Boss Admin để tiếp tục." (hạn mức lấy từ cấu hình hệ thống), nút thanh toán bị khóa.
+- Modal "Phê duyệt chiết khấu": tóm tắt (hóa đơn, mức giảm đề xuất % và VND, hạn mức hiện tại), 2 tab "Mật khẩu Boss" / "Quét mã Boss", ô lý do giảm giá bắt buộc, nút "Phê duyệt". Thành công → chip xanh "Đã được Boss Lê Minh duyệt lúc 21:05" cạnh dòng chiết khấu. Sai mật khẩu → lỗi dưới ô.
+2) Trang "Yêu cầu của tôi" (Staff): tabs Chờ duyệt (badge số) / Đã duyệt / Bị từ chối.
+- Mỗi yêu cầu là card: loại (Điều chỉnh điểm / Chiết khấu), khách (avatar, tên, SĐT che), số điểm (+ xanh / − đỏ) hoặc mức giảm, lý do, thời gian gửi; trạng thái pill; với yêu cầu bị từ chối hiện lý do của Boss.
+- Modal "Gửi yêu cầu điều chỉnh điểm": segmented Cộng/Trừ, số điểm, lý do bắt buộc, xem trước "Số dư sau: 1.300 điểm", ghi chú "Yêu cầu sẽ chờ Boss duyệt", nút "Gửi yêu cầu duyệt".
+- Empty state "Bạn chưa gửi yêu cầu nào".
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
+
+
+==================================================
+PROMPT 30 - DASHBOARD NHÂN VIÊN (STAFF)
+==================================================
+Theo design system Điểm Hẹn đã tạo, desktop web 1440 trong layout Staff, trang "Dashboard" của nhân viên (thêm mục "Dashboard" đầu tiên trên rail trái, icon dashboard).
+Nguyên tắc: nhân viên chỉ thấy số liệu của CHÍNH MÌNH và CA HIỆN TẠI; không hiện doanh thu toàn quán, báo cáo hay dữ liệu của nhân viên khác (đó là quyền của Boss). SĐT khách luôn hiện dạng che.
+- Welcome hero gradient #6366F1 → #8B5CF6 bo 24px: "Chào buổi tối, Thảo 👋", dòng phụ "Ca tối 16:00–02:00 · đã làm 3 giờ 25 phút", chip trạng thái ca "Đang mở"; nhóm quick action dạng nút kính mờ: "Tạo hóa đơn" (F1), "Quét QR" , "Mở bàn" (F2), "Kết ca" (F4).
+- Segmented "Ca hiện tại / Hôm nay / 7 ngày".
+- Hàng 4 card KPI của tôi (icon trong ô gradient, số lớn, so với ca trước):
+  · Hóa đơn đã thanh toán (kèm số đang lưu tạm)
+  · Tiền đã thu trong ca (chia nhỏ Tiền mặt / Chuyển khoản)
+  · Khách hội viên đã phục vụ (kèm số khách mới tạo tại quầy)
+  · Voucher đã quét & quà đã giao
+- Hàng 2: trái (8/12) bar chart bo đầu "Hóa đơn theo giờ trong ca" (gradient chính), tooltip kính mờ; phải (4/12) card "Tình trạng bàn" mini: Pocket 6/12 trống, Carom 3/8 trống, nút "Xem sơ đồ bàn".
+- Hàng 3: trái là "Việc cần làm" dạng checklist có badge số và nút hành động:
+  · Hóa đơn đang lưu tạm → "Tiếp tục"
+  · Hóa đơn đã xuất chưa gắn khách (còn < 24h, đồng hồ đếm ngược) → "Gắn hội viên"
+  · Quà khách đổi đang chờ nhận hôm nay / sắp hết hạn nhận → "Xem mã"
+  · Bàn giữ chỗ sắp tới giờ / bàn đang chơi quá giờ → "Mở bàn"
+  · Yêu cầu chờ Boss duyệt (điều chỉnh điểm, chiết khấu) → "Xem"
+  Phải là "Hoạt động gần đây của tôi" dạng timeline (thanh toán HĐ #HD-…, quét voucher, giao quà, tạo khách tại quầy) với thời gian tương đối.
+- Hàng cuối: trái "Lịch ca của tôi tuần này" (7 ô ngày, chip ca màu theo ca, hôm nay viền gradient); phải "Chiến dịch đang chạy" để tư vấn khách (tên campaign, ưu đãi, hạn nhận, số voucher còn lại) và "Thông báo từ quản lý".
+- Trạng thái chưa mở ca: hero chuyển sang "Bạn chưa mở ca" + nút gradient lớn "Mở ca", các KPI ca hiện "—".
+- Empty state đầu ca (chưa có hóa đơn): minh họa bàn bida + "Chưa có hóa đơn nào trong ca, bắt đầu bằng nút Tạo hóa đơn"; skeleton khi tải; banner Offline màu cam khi mất mạng.
+- Mỗi card KPI bấm được để mở danh sách chi tiết tương ứng (Hóa đơn của tôi, Quét QR…).
+
+VISUAL POLISH:
+Refine the entire interface to achieve a more premium and visually polished Gradient UI.
+- Improve gradient transitions and color harmony.
+- Add subtle purple and blue gradient highlights.
+- Make cards more elegant with soft shadows.
+- Improve typography and spacing.
+- Add sophisticated hover and interaction states.
+- Enhance the visual hierarchy.
+- Make the dashboard feel like a high-end SaaS product.
+- Avoid excessive glassmorphism and overly saturated colors.
+Keep the interface clean, professional, modern, and highly usable.
