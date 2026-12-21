@@ -18,6 +18,10 @@ export async function requestPhoneChange(req, res) {
 }
 
 // POST /api/v1/me/profile/phone/verify: nhập mã → đổi SĐT
+export async function setInitialPhone(req, res) {
+  return sendSuccess(res, await profileService.setInitialPhone(req.user, req.validated.body, { requestId: req.id }));
+}
+
 export async function verifyPhoneChange(req, res) {
   return sendSuccess(res, await profileService.verifyPhoneChange(req.user, req.validated.body, { requestId: req.id }));
 }

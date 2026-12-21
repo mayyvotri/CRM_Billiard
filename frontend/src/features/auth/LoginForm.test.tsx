@@ -4,7 +4,7 @@ import { http, HttpResponse, delay } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TEST_CLIENT_ID, mockGoogle, resetGoogle } from '../../test/google'
 import { server } from '../../test/setup'
-import LoginForm from './LoginForm'
+import LoginForm, { PhoneRequiredForm } from './LoginForm'
 
 const URL = '/api/v1/auth/login'
 const GOOGLE_URL = '/api/v1/auth/google'
@@ -443,5 +443,72 @@ describe('LoginForm – nút Google (POST /auth/google, UC-03)', () => {
     await google.fire('tok')
     expect(await screen.findByRole('alert')).toHaveTextContent(text)
     expect(onSuccess).not.toHaveBeenCalled()
+  })
+})
+
+describe('PhoneRequiredForm (POST /me/profile/phone): khách chưa có SĐT phải cập nhật trước khi vào app', () => {
+  const PHONE_URL = '/api/v1/me/profile/phone'
+  const noPhone = { ...tokens.user, phone: null }
+
+  function setupPhone() {
+    const user = userEvent.setup()
+    const onDone = vi.fn()
+    const onLogout = vi.fn()
+    render(<PhoneRequiredForm user={noPhone as never} onDone={onDone} onLogout={onLogout} />)
+    const type = async (v: string) => {
+      await user.clear(screen.getByLabelText('Số điện thoại'))
+      await user.type(screen.getByLabelText('Số điện thoại'), v)
+      await user.click(screen.getByRole('button', { name: 'Tiếp tục' }))
+    }
+    return { user, onDone, onLogout, type }
+  }
+
+  it('SĐT sai định dạng: báo lỗi, không hiện popup, không gọi API', async () => {
+    let called = false
+    server.use(http.post(PHONE_URL, () => ((called = true), HttpResponse.json({}))))
+    const { type } = setupPhone()
+    await type('12345')
+    expect(screen.getByText('Số điện thoại không hợp lệ.')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(called).toBe(false)
+  })
+
+  it('popup cảnh báo "Đây có phải số của bạn?" → Nhập lại thì đóng, không lưu; xác nhận thì lưu và vào app', async () => {
+    let sent: unknown = null
+    server.use(
+      http.post(PHONE_URL, async ({ request }) => {
+        sent = await request.json()
+        return HttpResponse.json({ success: true, data: { phone: '0933222111' } })
+      }),
+    )
+    const { user, type, onDone } = setupPhone()
+    await type('+84 933 222 111')
+    const dlg = screen.getByRole('alertdialog', { name: 'Đây có phải số điện thoại của bạn?' })
+    expect(dlg).toHaveTextContent('0933222111')
+    expect(dlg).toHaveTextContent('tài khoản tích điểm')
+    await user.click(within(dlg).getByRole('button', { name: 'Nhập lại' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(sent).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Tiếp tục' }))
+    await user.click(screen.getByRole('button', { name: 'Đúng, số của tôi' }))
+    expect(sent).toEqual({ phone: '0933222111' })
+    expect(onDone).toHaveBeenCalledWith({ ...noPhone, phone: '0933222111' })
+  })
+
+  it('409 PHONE_TAKEN: báo trùng số tích điểm, ở lại màn để nhập số khác', async () => {
+    server.use(http.post(PHONE_URL, () => fail(409, 'DUPLICATE', 'trùng', [{ field: 'body.phone', reason: 'PHONE_TAKEN' }])))
+    const { user, type, onDone } = setupPhone()
+    await type('0912345678')
+    await user.click(screen.getByRole('button', { name: 'Đúng, số của tôi' }))
+    expect(await screen.findByText(/đã được dùng cho tài khoản tích điểm khác/)).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(onDone).not.toHaveBeenCalled()
+  })
+
+  it('nút Đăng xuất', async () => {
+    const { user, onLogout } = setupPhone()
+    await user.click(screen.getByRole('button', { name: 'Đăng xuất' }))
+    expect(onLogout).toHaveBeenCalled()
   })
 })

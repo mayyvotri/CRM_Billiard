@@ -46,6 +46,29 @@ paths:
       responses:
         '200': { description: 'data: Profile; meta: { changedFields: string[] }' }
         '400': { description: 'VALIDATION_ERROR (trường lạ như role / pointBalance, họ tên < 2 ký tự, không có trường nào)' }
+  /me/profile/phone:
+    post:
+      tags: [Profile]
+      operationId: setInitialPhone
+      summary: Khách chưa có SĐT (tạo bằng Google) cập nhật SĐT lần đầu – bắt buộc trước khi vào app, không cần mã
+      description: |
+        Chỉ vai trò CUSTOMER và chỉ khi tài khoản chưa có SĐT (users.phone = null). Giao diện hiện popup
+        "Đây có phải số điện thoại của bạn?" trước khi gọi. SĐT dùng để khớp hoá đơn tại quầy (KiotViet) nên
+        không được trùng tài khoản khách khác, cũng không trùng hội viên khác (kể cả hồ sơ tạo tại quầy) ở các quán khách tham gia.
+        Ghi vào tài khoản + mọi thẻ hội viên đang hoạt động trong 1 transaction. Audit USER_PHONE_SET (chỉ ghi tên trường).
+        Đã có SĐT → đổi qua /me/profile/phone/request + /verify (mã email).
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [phone], properties: { phone: { type: string, examples: ['0933222111', '+84 933 222 111'] } } }
+      responses:
+        '200': { description: 'Profile sau khi cập nhật (phone đã chuẩn hoá, vd 0933222111)' }
+        '400': { description: 'VALIDATION_ERROR field body.phone: thiếu / SĐT không hợp lệ' }
+        '401': { description: 'Chưa đăng nhập' }
+        '403': { description: 'FORBIDDEN: không phải tài khoản khách hàng' }
+        '409': { description: 'DUPLICATE, details[0].reason PHONE_TAKEN (trùng tài khoản khách khác / hội viên khác) · INVALID_STATE, details[0].reason PHONE_ALREADY_SET (đã có SĐT)' }
   /me/profile/phone/request:
     post:
       tags: [Profile]

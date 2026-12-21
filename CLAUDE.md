@@ -81,7 +81,7 @@ Auth (`services/auth.service.js`, `docs-api/auth.yaml`) works like this:
 - Forgot/reset password (UC-06) sends a 6-digit `PASSWORD_RESET` code by Gmail. `forgot-password` always returns 200, so it doesn't reveal which emails exist. A reset revokes all sessions.
 - Google login (UC-03, `POST /auth/google`) verifies the GIS ID token in `utils/googleAuth.js` (`GOOGLE_CLIENT_ID`). Tests swap the verifier with `setGoogleVerifierForTest`.
   - An existing @gmail.com account is auto-linked.
-  - A new email creates the CUSTOMER account at once (since 20/12/2026): no phone needed (`phone = null`, added later in the profile), and consents are recorded because the line under the Google button says signing in means agreeing. `PROFILE_REQUIRED` no longer exists.
+  - A new email creates the CUSTOMER account at once (since 20/12/2026): no phone needed at sign-up (`phone = null`), but the app then blocks the customer until they set one via `POST /me/profile/phone` (no OTP, confirm popup; since 21/12/2026), and consents are recorded because the line under the Google button says signing in means agreeing. `PROFILE_REQUIRED` no longer exists.
   - The customer phone unique index `{storeId, phone}` only covers customers that have a phone (`$type: 'string'`).
   - Google-only users have `passwordHash: null`.
 - Scope: accounts are Gmail + OTP only. UC-60 counter-profile activation is out of scope.

@@ -7,7 +7,7 @@ import * as storeController from '../controllers/store.controller.js';
 import * as tierController from '../controllers/tier.controller.js';
 import * as authController from '../controllers/auth.controller.js';
 import * as profileController from '../controllers/profile.controller.js';
-import { imageUploadSchema, requestPhoneChangeSchema, updateProfileSchema, verifyPhoneChangeSchema } from '../validators/profile.validator.js';
+import { imageUploadSchema, requestPhoneChangeSchema, setInitialPhoneSchema, updateProfileSchema, verifyPhoneChangeSchema } from '../validators/profile.validator.js';
 import { authorize } from '../middlewares/authorize.js';
 import { changePasswordSchema } from '../validators/auth.validator.js';
 import { myStoreParamsSchema, myStoreSchema } from '../validators/store.validator.js';
@@ -45,6 +45,8 @@ router.get(
 // Hồ sơ cá nhân (UC-07, mọi vai trò): họ tên, địa chỉ; đổi SĐT qua mã gửi email
 router.get('/profile', authenticate, asyncHandler(profileController.getProfile));
 router.patch('/profile', authenticate, validate({ body: updateProfileSchema }), asyncHandler(profileController.updateProfile));
+// Khách chưa có SĐT (tạo bằng Google) cập nhật lần đầu, không cần mã
+router.post('/profile/phone', authenticate, validate({ body: setInitialPhoneSchema }), asyncHandler(profileController.setInitialPhone));
 router.post('/profile/phone/request', authenticate, validate({ body: requestPhoneChangeSchema }), asyncHandler(profileController.requestPhoneChange));
 router.post('/profile/phone/verify', authenticate, validate({ body: verifyPhoneChangeSchema }), asyncHandler(profileController.verifyPhoneChange));
 // Ảnh đại diện (mọi vai trò) + logo quán (chủ quán, settings.manage) lên Cloudinary

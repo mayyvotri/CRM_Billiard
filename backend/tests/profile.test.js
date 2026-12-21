@@ -111,6 +111,63 @@ describe('Hồ sơ cá nhân (UC-07)', () => {
     assert.match(exp.body.error.message, /hết hạn/);
   });
 
+  it('khách chưa có SĐT (Google) cập nhật lần đầu: không cần mã, lưu tài khoản + mọi thẻ hội viên, nhật ký không ghi số', async () => {
+    const g = await User.create({ fullName: 'Trần Google', email: 'gg@gmail.com', phone: null, role: 'CUSTOMER', status: 'ACTIVE' });
+    const gc = await Customer.create({ customerCode: 'KH000009', fullName: 'Trần Google', phone: null, userId: g._id });
+    const G = `Bearer ${signToken({ role: 'CUSTOMER', userId: g._id, customerId: gc._id })}`;
+
+    const res = await request(app).post('/api/v1/me/profile/phone').set('Authorization', G).send({ phone: '+84 933 222 111' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.phone, '0933222111');
+    assert.equal((await User.findById(g._id)).phone, '0933222111');
+    assert.equal((await Customer.findById(gc._id)).phone, '0933222111');
+    assert.equal(outbox.length, 0); // không gửi mã
+    const log = await AuditLog.findOne({ action: 'USER_PHONE_SET' }).lean();
+    assert.deepEqual(log.after, { changedFields: ['phone'] });
+    assert.equal(JSON.stringify(log).includes('0933222111'), false);
+
+    // Đã có số rồi → không dùng lại được, phải đổi qua mã email
+    const again = await request(app).post('/api/v1/me/profile/phone').set('Authorization', G).send({ phone: '0933222000' });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.error.code, 'INVALID_STATE');
+    assert.equal(again.body.error.details[0].reason, 'PHONE_ALREADY_SET');
+    assert.equal((await User.findById(g._id)).phone, '0933222111');
+  });
+
+  it('cập nhật SĐT lần đầu: trùng tài khoản khách khác / hội viên khác trong quán 409 PHONE_TAKEN; sai định dạng 400; không phải khách 403; chưa đăng nhập 401', async () => {
+    const g = await User.create({ fullName: 'Trần Google', email: 'gg@gmail.com', phone: null, role: 'CUSTOMER', status: 'ACTIVE' });
+    const gc = await Customer.create({ customerCode: 'KH000009', fullName: 'Trần Google', phone: null, userId: g._id });
+    const G = `Bearer ${signToken({ role: 'CUSTOMER', userId: g._id, customerId: gc._id })}`;
+    // Hồ sơ tạo tại quầy (chưa gắn tài khoản) trong cùng quán
+    await Customer.create({ customerCode: 'KH000010', fullName: 'Khách quầy', phone: '0977777777' });
+
+    for (const phone of ['0912345678', '0977777777']) {
+      const taken = await request(app).post('/api/v1/me/profile/phone').set('Authorization', G).send({ phone });
+      assert.equal(taken.status, 409, phone);
+      assert.equal(taken.body.error.code, 'DUPLICATE');
+      assert.equal(taken.body.error.details[0].reason, 'PHONE_TAKEN');
+    }
+    assert.equal((await request(app).post('/api/v1/me/profile/phone').set('Authorization', G).send({ phone: '12345' })).status, 400);
+    assert.equal((await request(app).post('/api/v1/me/profile/phone').set('Authorization', G).send({})).status, 400);
+    assert.equal((await User.findById(g._id)).phone, null);
+
+    const boss = await User.create({ fullName: 'Chủ quán', email: 'boss@gmail.com', phone: null, role: 'BOSS', status: 'ACTIVE' });
+    const B = `Bearer ${signToken({ role: 'BOSS', userId: boss._id })}`;
+    assert.equal((await request(app).post('/api/v1/me/profile/phone').set('Authorization', B).send({ phone: '0933222111' })).status, 403);
+    assert.equal((await request(app).post('/api/v1/me/profile/phone').send({ phone: '0933222111' })).status, 401);
+  });
+
+  it('cập nhật SĐT lần đầu: 2 request cùng lúc chỉ 1 request ghi được', async () => {
+    const g = await User.create({ fullName: 'Trần Google', email: 'gg@gmail.com', phone: null, role: 'CUSTOMER', status: 'ACTIVE' });
+    const gc = await Customer.create({ customerCode: 'KH000009', fullName: 'Trần Google', phone: null, userId: g._id });
+    const G = `Bearer ${signToken({ role: 'CUSTOMER', userId: g._id, customerId: gc._id })}`;
+    const rs = await Promise.all(['0933000001', '0933000002'].map((phone) => request(app).post('/api/v1/me/profile/phone').set('Authorization', G).send({ phone })));
+    assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409]);
+    const saved = (await User.findById(g._id)).phone;
+    assert.equal((await Customer.findById(gc._id)).phone, saved);
+    assert.equal(await AuditLog.countDocuments({ action: 'USER_PHONE_SET' }), 1);
+  });
+
   it('chủ quán / nhân viên: xem mã nhân viên, sửa họ tên; SĐT trùng tài khoản khác 409', async () => {
     const boss = await User.create({ fullName: 'Chủ Quán', email: 'owner@diemhen.vn', phone: '0901000001', role: 'BOSS', status: 'ACTIVE' });
     await StaffProfile.create({ userId: boss._id, employeeCode: 'NV-0001', template: 'BOSS', position: 'Chủ quán' });

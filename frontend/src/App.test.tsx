@@ -276,7 +276,7 @@ describe('App: luồng auth theo Stitch', () => {
     expect(screen.getByRole('heading', { name: 'Đăng nhập' })).toBeInTheDocument()
   })
 
-  it('Google với email mới → vào thẳng Trang chủ khách hàng (không bổ sung SĐT)', async () => {
+  it('Google (tài khoản đã có SĐT) → vào thẳng Trang chủ khách hàng', async () => {
     const google = mockGoogle()
     const bodies: unknown[] = []
     server.use(
@@ -292,5 +292,37 @@ describe('App: luồng auth theo Stitch', () => {
 
     await expectCustomerHome()
     expect(bodies).toEqual([{ credential: 'google-id-token' }])
+  })
+
+  it('Google với email mới (chưa có SĐT) → bắt buộc cập nhật SĐT, xác nhận popup → vào Trang chủ; F5 khi chưa cập nhật vẫn bị chặn', async () => {
+    const google = mockGoogle()
+    const noPhone = { ...user, phone: null }
+    let sent: unknown = null
+    server.use(
+      http.post('/api/v1/auth/google', () => HttpResponse.json({ success: true, data: { ...tokens, user: noPhone }, meta: { isNewUser: true } })),
+      http.post('/api/v1/me/profile/phone', async ({ request }) => {
+        sent = await request.json()
+        return HttpResponse.json({ success: true, data: { ...noPhone, phone: '0912345678' } })
+      }),
+      dashboardHandler(),
+    )
+    const u = userEvent.setup()
+    const { unmount } = render(<App />)
+    await vi.waitFor(() => expect(google.initialize).toHaveBeenCalled())
+    await google.fire('google-id-token')
+
+    expect(await screen.findByRole('heading', { name: 'Cập nhật số điện thoại' })).toBeInTheDocument()
+    // F5 khi chưa cập nhật (token giả không đọc được hạn → app làm mới phiên) → vẫn ở màn cập nhật SĐT
+    server.use(http.post('/api/v1/auth/refresh', () => HttpResponse.json({ success: true, data: { ...tokens, user: noPhone } })))
+    unmount()
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Cập nhật số điện thoại' })).toBeInTheDocument()
+
+    await u.type(screen.getByLabelText('Số điện thoại'), '0912345678')
+    await u.click(screen.getByRole('button', { name: 'Tiếp tục' }))
+    await u.click(screen.getByRole('button', { name: 'Đúng, số của tôi' }))
+    expect(sent).toEqual({ phone: '0912345678' })
+    await expectCustomerHome()
+    expect(JSON.parse(localStorage.getItem('authUser') ?? '{}').phone).toBe('0912345678')
   })
 })

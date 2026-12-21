@@ -34,6 +34,12 @@ export async function requestPhoneChange(phone: string) {
   return (await apiRequest<{ email: string; phone: string; codeExpiresAt: string; codeExpiresIn: number }>('/me/profile/phone/request', { method: 'POST', body: { phone } })).body.data
 }
 
+// POST /me/profile/phone: khách chưa có SĐT (tạo bằng Google) cập nhật lần đầu, không cần mã – bắt buộc trước khi vào app.
+// Lỗi: 400 VALIDATION_ERROR, 409 DUPLICATE (PHONE_TAKEN) | INVALID_STATE (PHONE_ALREADY_SET), 403 không phải khách
+export async function setInitialPhone(phone: string) {
+  return (await apiRequest<Profile>('/me/profile/phone', { method: 'POST', body: { phone } })).body.data
+}
+
 // POST /me/profile/phone/verify. Lỗi: 400 (mã sai: remainingAttempts / hết hạn), 409, 429
 export async function verifyPhoneChange(phone: string, code: string) {
   return (await apiRequest<Profile>('/me/profile/phone/verify', { method: 'POST', body: { phone, code } })).body.data

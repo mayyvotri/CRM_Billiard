@@ -8,7 +8,7 @@ import { AdminNavContext } from './features/admin/adminUiUtils'
 import type { AdminNav } from './features/admin/adminUiUtils'
 import type { CustomerPage } from './features/customer/CustomerLayout'
 import ForgotPasswordForm from './features/auth/ForgotPasswordForm'
-import LoginForm from './features/auth/LoginForm'
+import LoginForm, { PhoneRequiredForm } from './features/auth/LoginForm'
 import VerifyEmailForm from './features/auth/VerifyEmailForm'
 
 // Tách code theo màn: mỗi màn là 1 file JS riêng, chỉ tải khi mở tới (màn đăng nhập tải ngay)
@@ -348,6 +348,10 @@ export default function App() {
       // Boss / Staff đi nhánh 'admin'; màn chào bên dưới chỉ còn cho vai trò không xác định
       if (view.user.role === 'CUSTOMER') {
         const user = view.user
+        const page = view.page
+        // Chưa có SĐT (đăng ký bằng Google): bắt buộc cập nhật trước khi vào app – SĐT dùng để tích điểm hoá đơn tại quầy
+        if (!user.phone)
+          return <PhoneRequiredForm user={user} onLogout={goLogin} onDone={(u) => updateUser(u, (next) => setView({ name: 'home', user: next, page }))} />
         const navigate = (page: CustomerPage) => setView({ name: 'home', user, page })
         if (view.page === 'profile')
           return <ProfilePage user={user} onLogout={goLogin} onNavigateCustomer={navigate} onUserUpdated={(u) => updateUser(u, (next) => setView({ name: 'home', user: next, page: 'profile' }))} />

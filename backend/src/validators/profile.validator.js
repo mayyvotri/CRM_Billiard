@@ -27,6 +27,8 @@ export const updateProfileSchema = z
 export const imageUploadSchema = z.object({ dataUrl: z.string({ error: 'Chọn ảnh' }).min(1, 'Chọn ảnh').max(3_000_000, 'Ảnh tối đa 2MB') });
 
 export const requestPhoneChangeSchema = z.object({ phone });
+// Khách chưa có SĐT (đăng ký bằng Google) cập nhật lần đầu, không cần mã
+export const setInitialPhoneSchema = z.object({ phone });
 export const verifyPhoneChangeSchema = z.object({
   phone,
   code: z.string({ error: 'Vui lòng nhập mã xác nhận' }).regex(/^\d{6}$/, 'Mã xác nhận gồm 6 chữ số'),

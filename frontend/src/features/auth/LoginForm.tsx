@@ -11,7 +11,8 @@ import { useGoogleSignIn } from '../../hooks/useGoogleSignIn'
 import { Icon } from '../../components/Icon'
 import { promptInstall, useInstallMode } from '../../pwa/installPrompt'
 import { IosInstallHelp } from '../customer/AccountMenu'
-import { EMAIL_RE, PASSWORD_RULES } from '../../utils/validators'
+import { EMAIL_RE, PASSWORD_RULES, isVnPhone } from '../../utils/validators'
+import { getProfile, setInitialPhone } from '../../api/profile'
 import { GlassAlert, GlassButton, GlassDivider, GlassField, GlassPage, GlassTitle, glassCardClass, glassLinkClass } from './GlassAuth'
 import RegisterForm from './RegisterForm'
 
@@ -453,5 +454,137 @@ function ChallengeForm({
         </button>
       </p>
     </>
+  )
+}
+
+// ===== Khách chưa có SĐT (đăng ký bằng Google): bắt buộc cập nhật trước khi vào app (21/12/2026) =====
+// SĐT dùng để khớp hoá đơn tại quầy (KiotViet) nên hỏi lại "Đây có phải số của bạn?" trước khi lưu (không gửi mã).
+
+// 0912 345 678 / +84 912 345 678 → 0912345678 (để hiện lại cho khách xác nhận)
+const tidyPhone = (v: string) => {
+  const d = v.replace(/[\s.-]/g, '')
+  return d.startsWith('+84') ? '0' + d.slice(3) : d.startsWith('84') && d.length === 11 ? '0' + d.slice(2) : d
+}
+
+export function PhoneRequiredForm({ user, onDone, onLogout }: { user: AuthUser; onDone: (user: AuthUser) => void; onLogout: () => void }) {
+  const [phone, setPhone] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<string | null>(null) // số đang chờ khách xác nhận
+  const [saving, setSaving] = useState(false)
+
+  function handleSubmit(ev: FormEvent) {
+    ev.preventDefault()
+    setFormError(null)
+    const v = phone.trim()
+    if (!v) return setError('Vui lòng nhập số điện thoại.')
+    if (!isVnPhone(v)) return setError('Số điện thoại không hợp lệ.')
+    setError(null)
+    setConfirming(tidyPhone(v))
+  }
+
+  async function save() {
+    if (!confirming || saving) return
+    setSaving(true)
+    try {
+      const p = await setInitialPhone(confirming)
+      onDone({ ...user, phone: p.phone })
+    } catch (err) {
+      setConfirming(null)
+      const reason = err instanceof ApiError ? err.details[0]?.reason : undefined
+      if (err instanceof ApiError && reason === 'PHONE_ALREADY_SET') {
+        // Đã cập nhật ở thiết bị khác → lấy số đang lưu rồi vào app
+        try {
+          const p = await getProfile()
+          return onDone({ ...user, phone: p.phone })
+        } catch {
+          return setFormError(DEFAULT_ERROR)
+        }
+      }
+      if (err instanceof ApiError && reason === 'PHONE_TAKEN')
+        return setError('Số điện thoại này đã được dùng cho tài khoản tích điểm khác. Vui lòng nhập số khác hoặc liên hệ thu ngân.')
+      if (err instanceof ApiError && err.code === 'VALIDATION_ERROR') return setError(err.details[0]?.message ?? 'Số điện thoại không hợp lệ.')
+      setFormError(err instanceof ApiError ? errorMessage(err) : DEFAULT_ERROR)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <GlassPage>
+      <section aria-label="Cập nhật số điện thoại" className={`${glassCardClass} animate-fade-slide-up relative z-10 mx-auto w-full max-w-[480px]`}>
+        <GlassTitle>Cập nhật số điện thoại</GlassTitle>
+        <p className="-mt-2 text-center text-body-sm text-slate-300">
+          Xin chào <strong className="text-white">{user.fullName}</strong>! Nhập số điện thoại bạn dùng khi thanh toán tại quầy để được
+          tự động tích điểm vào tài khoản.
+        </p>
+
+        <form onSubmit={handleSubmit} noValidate className="space-y-space-md">
+          <GlassField
+            id="requiredPhone"
+            label="Số điện thoại"
+            placeholder="Nhập số điện thoại (vd 0912 345 678)"
+            error={error ?? undefined}
+            inputProps={{ type: 'tel', inputMode: 'tel', autoComplete: 'tel', value: phone, onChange: (e) => setPhone(e.target.value) }}
+          />
+          <GlassButton busy={saving} busyLabel="Đang lưu...">
+            Tiếp tục
+          </GlassButton>
+        </form>
+
+        {formError && (
+          <GlassAlert tone="error" onClose={() => setFormError(null)}>
+            {formError}
+          </GlassAlert>
+        )}
+
+        <p className="text-center text-body-sm">
+          <button type="button" onClick={onLogout} className={glassLinkClass}>
+            Đăng xuất
+          </button>
+        </p>
+      </section>
+
+      {confirming &&
+        createPortal(
+          <PhoneConfirmDialog phone={confirming} busy={saving} onConfirm={() => void save()} onCancel={() => setConfirming(null)} />,
+          document.body,
+        )}
+    </GlassPage>
+  )
+}
+
+function PhoneConfirmDialog({ phone, busy, onConfirm, onCancel }: { phone: string; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <div className="fixed inset-0 z-[120] flex items-end justify-center p-4 sm:items-center">
+      <div aria-hidden="true" className="animate-backdrop-in absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={busy ? undefined : onCancel} />
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="phone-confirm-title"
+        aria-describedby="phone-confirm-desc"
+        className="animate-dialog-in relative w-full max-w-sm rounded-2xl bg-[#17131a] p-5 text-sm text-[#f8fafc] shadow-2xl ring-1 ring-white/10"
+      >
+        <p id="phone-confirm-title" className="text-center text-base font-bold">
+          Đây có phải số điện thoại của bạn?
+        </p>
+        <p className="my-4 text-center font-mono text-[26px] font-bold tracking-wider text-white">{phone}</p>
+        <div id="phone-confirm-desc" className="flex gap-3 rounded-xl border border-amber-300/40 bg-amber-400/10 p-3 text-[13px] leading-snug text-amber-100">
+          <Icon name="warning" size={20} className="mt-0.5 text-amber-300" />
+          <p>
+            Số điện thoại này dùng để liên kết với <strong>tài khoản tích điểm</strong> tại quầy. Vui lòng nhập đúng số của bạn: nhập sai bạn sẽ
+            không được cộng điểm, và muốn đổi lại phải xác nhận qua email.
+          </p>
+        </div>
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <button type="button" onClick={onCancel} disabled={busy} className="cursor-pointer rounded-xl border border-white/20 py-2.5 font-semibold text-white hover:bg-white/10 disabled:opacity-60">
+            Nhập lại
+          </button>
+          <button type="button" onClick={onConfirm} disabled={busy} autoFocus className="cursor-pointer rounded-xl bg-red-700 py-2.5 font-semibold text-white hover:bg-red-600 disabled:opacity-60">
+            {busy ? 'Đang lưu...' : 'Đúng, số của tôi'}
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }
