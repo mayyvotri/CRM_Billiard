@@ -134,7 +134,7 @@ describe('Hồ sơ cá nhân (UC-07)', () => {
     assert.equal((await User.findById(g._id)).phone, '0933222111');
   });
 
-  it('cập nhật SĐT lần đầu: trùng tài khoản khách khác / hội viên khác trong quán 409 PHONE_TAKEN; sai định dạng 400; không phải khách 403; chưa đăng nhập 401', async () => {
+  it('cập nhật SĐT lần đầu: trùng tài khoản khách khác / hội viên khác trong quán 409 PHONE_TAKEN; sai định dạng 400; chưa đăng nhập 401', async () => {
     const g = await User.create({ fullName: 'Trần Google', email: 'gg@gmail.com', phone: null, role: 'CUSTOMER', status: 'ACTIVE' });
     const gc = await Customer.create({ customerCode: 'KH000009', fullName: 'Trần Google', phone: null, userId: g._id });
     const G = `Bearer ${signToken({ role: 'CUSTOMER', userId: g._id, customerId: gc._id })}`;
@@ -151,10 +151,23 @@ describe('Hồ sơ cá nhân (UC-07)', () => {
     assert.equal((await request(app).post('/api/v1/me/profile/phone').set('Authorization', G).send({})).status, 400);
     assert.equal((await User.findById(g._id)).phone, null);
 
+    assert.equal((await request(app).post('/api/v1/me/profile/phone').send({ phone: '0933222111' })).status, 401);
+  });
+
+  it('cập nhật SĐT lần đầu – chủ quán / admin chưa có SĐT cũng cập nhật được; trùng tài khoản khác 409', async () => {
     const boss = await User.create({ fullName: 'Chủ quán', email: 'boss@gmail.com', phone: null, role: 'BOSS', status: 'ACTIVE' });
     const B = `Bearer ${signToken({ role: 'BOSS', userId: boss._id })}`;
-    assert.equal((await request(app).post('/api/v1/me/profile/phone').set('Authorization', B).send({ phone: '0933222111' })).status, 403);
-    assert.equal((await request(app).post('/api/v1/me/profile/phone').send({ phone: '0933222111' })).status, 401);
+    const taken = await request(app).post('/api/v1/me/profile/phone').set('Authorization', B).send({ phone: '0912345678' }); // SĐT của khách Minh
+    assert.equal(taken.status, 409);
+    assert.equal(taken.body.error.details[0].reason, 'PHONE_TAKEN');
+    const ok = await request(app).post('/api/v1/me/profile/phone').set('Authorization', B).send({ phone: '0901000009' });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.data.phone, '0901000009');
+    assert.equal((await User.findById(boss._id)).phone, '0901000009');
+
+    const admin = await User.create({ fullName: 'Quản trị', email: 'ad@gmail.com', phone: null, role: 'ADMIN', status: 'ACTIVE' });
+    const A = `Bearer ${signToken({ role: 'ADMIN', userId: admin._id })}`;
+    assert.equal((await request(app).post('/api/v1/me/profile/phone').set('Authorization', A).send({ phone: '0901000010' })).status, 200);
   });
 
   it('cập nhật SĐT lần đầu: 2 request cùng lúc chỉ 1 request ghi được', async () => {

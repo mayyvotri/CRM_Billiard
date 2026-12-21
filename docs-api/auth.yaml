@@ -13,7 +13,7 @@ info:
 
     ## Dùng token
     - `accessToken` (JWT, sống **2 giờ**): gửi trong header `Authorization: Bearer <accessToken>`.
-    - `refreshToken` (sống 30 ngày): khi API trả `401 UNAUTHENTICATED`, gọi `POST /auth/refresh`
+    - `refreshToken` (phiên sống 2 ngày kể từ lần đăng nhập cuối; làm mới KHÔNG kéo dài hạn, xem `refreshExpiresAt`): khi API trả `401 UNAUTHENTICATED`, gọi `POST /auth/refresh`
       để lấy cặp token mới, rồi gọi lại request cũ.
     - **Mỗi refresh token chỉ dùng được 1 lần.** Luôn lưu đè bằng `refreshToken` mới nhận được.
       Dùng lại token cũ sẽ bị coi là bị đánh cắp → mọi phiên đăng nhập của user bị thu hồi

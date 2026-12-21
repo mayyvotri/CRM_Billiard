@@ -75,13 +75,13 @@ Auth (`services/auth.service.js`, `docs-api/auth.yaml`) works like this:
 - Register by email; the user is PENDING_VERIFICATION until the 6-digit email code is verified.
 - Verifying the code creates the Customer and returns tokens.
 - The access JWT lives 2h (`JWT_ACCESS_EXPIRES_IN`, overriding the spec's 15m).
-- The refresh token is opaque (`<sessionId>.<secret>`); only its sha256 is stored in `sessions`. It rotates on every refresh, and reusing an old one revokes all of the user's sessions.
+- The refresh token is opaque (`<sessionId>.<secret>`); only its sha256 is stored in `sessions`. It rotates on every refresh, and reusing an old one revokes all of the user's sessions. A session lives 2 days from the last login (`JWT_REFRESH_EXPIRES_IN=2d`, since 21/12/2026): refresh and store switch/join keep the original expiry, only a real login (or password change) starts a new 2 days.
 - `utils/mailer.js` sends through Gmail (`GMAIL`, `APP_PASSWORD_GMAIL`). In tests it writes to an in-memory `outbox` instead.
 - Register needs `acceptTerms: true` (UC-65). `recordConsents()` writes versioned `consents` rows (`models/Consent.js`) and is reused by Google sign-up.
 - Forgot/reset password (UC-06) sends a 6-digit `PASSWORD_RESET` code by Gmail. `forgot-password` always returns 200, so it doesn't reveal which emails exist. A reset revokes all sessions.
 - Google login (UC-03, `POST /auth/google`) verifies the GIS ID token in `utils/googleAuth.js` (`GOOGLE_CLIENT_ID`). Tests swap the verifier with `setGoogleVerifierForTest`.
   - An existing @gmail.com account is auto-linked.
-  - A new email creates the CUSTOMER account at once (since 20/12/2026): no phone needed at sign-up (`phone = null`), but the app then blocks the customer until they set one via `POST /me/profile/phone` (no OTP, confirm popup; since 21/12/2026), and consents are recorded because the line under the Google button says signing in means agreeing. `PROFILE_REQUIRED` no longer exists.
+  - A new email creates the CUSTOMER account at once (since 20/12/2026): no phone needed at sign-up (`phone = null`), but the app then blocks the user until they set one via `POST /me/profile/phone` (no OTP, confirm popup; since 21/12/2026). This gate applies to every role without a phone, not only customers, and consents are recorded because the line under the Google button says signing in means agreeing. `PROFILE_REQUIRED` no longer exists.
   - The customer phone unique index `{storeId, phone}` only covers customers that have a phone (`$type: 'string'`).
   - Google-only users have `passwordHash: null`.
 - Scope: accounts are Gmail + OTP only. UC-60 counter-profile activation is out of scope.

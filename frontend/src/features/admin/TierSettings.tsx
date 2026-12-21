@@ -213,7 +213,7 @@ export default function TierSettings({ user, onLogout, onNavigate = () => {} }: 
                         maxLength={1000}
                         value={form.benefits[code]}
                         onChange={(e) => setBenefits(code, e.target.value)}
-                        placeholder="Ví dụ: Giảm 5% giờ chơi, ưu tiên đặt bàn..."
+                        placeholder={'Mỗi dòng 1 ưu đãi, ví dụ:\nGiảm 3% mỗi hoá đơn\nƯu tiên đặt bàn'}
                         className={inputCls(false)}
                       />
                     </div>

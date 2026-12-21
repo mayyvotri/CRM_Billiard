@@ -196,28 +196,29 @@ export function verifyPhoneChange(actor, { phone, code }, { requestId } = {}) {
 }
 
 /**
- * Khách chưa có SĐT (tạo bằng Google) cập nhật SĐT lần đầu – bắt buộc trước khi vào app (21/12/2026).
- * Không gửi mã: giao diện đã hỏi lại "Đây có phải số của bạn?". SĐT dùng để khớp hoá đơn tại quầy (KiotViet) nên
- * không được trùng tài khoản khách khác, cũng không trùng hội viên khác ở các quán khách đã tham gia.
+ * Tài khoản chưa có SĐT (mọi vai trò; khách thường do đăng ký bằng Google) cập nhật SĐT lần đầu – bắt buộc trước khi vào app (21/12/2026).
+ * Không gửi mã: giao diện đã hỏi lại "Đây có phải số của bạn?".
+ * Khách: SĐT dùng để khớp hoá đơn tại quầy (KiotViet) nên không được trùng tài khoản khách khác, cũng không trùng
+ * hội viên khác ở các quán khách đã tham gia. Nhân sự / admin: không trùng tài khoản khác.
  * Đã có SĐT thì phải đổi qua mã email (requestPhoneChange / verifyPhoneChange).
  */
 export function setInitialPhone(actor, { phone }, { requestId } = {}) {
   return runWithStore(null, async () => {
     const user = await loadUser(actor);
-    if (user.role !== ROLES.CUSTOMER) throw new AppError('FORBIDDEN', 'Chỉ tài khoản khách hàng được cập nhật số điện thoại theo cách này');
     const alreadySet = () =>
       new AppError('INVALID_STATE', 'Tài khoản đã có số điện thoại, muốn đổi số vui lòng vào Hồ sơ cá nhân', [
         { field: 'body.phone', reason: 'PHONE_ALREADY_SET', message: 'Tài khoản đã có số điện thoại' },
       ]);
     if (user.phone) throw alreadySet();
-    if (await User.exists({ _id: { $ne: user._id }, role: ROLES.CUSTOMER, phone })) throw phoneTaken();
+    const isCustomer = user.role === ROLES.CUSTOMER;
+    if (isCustomer && (await User.exists({ _id: { $ne: user._id }, role: ROLES.CUSTOMER, phone }))) throw phoneTaken();
     await assertPhoneAvailable(user, phone);
     try {
       await mongoose.connection.transaction(async (session) => {
         // Có điều kiện phone = null: 2 request cùng lúc chỉ 1 request ghi được
         const updated = await User.updateOne({ _id: user._id, phone: null }, { $set: { phone } }, { session });
         if (updated.modifiedCount !== 1) throw alreadySet();
-        await Customer.updateMany({ userId: user._id, status: { $in: LIVE } }, { $set: { phone } }, { session });
+        if (isCustomer) await Customer.updateMany({ userId: user._id, status: { $in: LIVE } }, { $set: { phone } }, { session });
         await AuditLog.create(
           [{ actorId: user._id, action: 'USER_PHONE_SET', entityType: 'User', entityId: user._id, after: { changedFields: ['phone'] }, requestId: requestId ?? null }],
           { session },

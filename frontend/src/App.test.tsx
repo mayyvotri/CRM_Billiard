@@ -199,7 +199,7 @@ describe('App: luồng auth theo Stitch', () => {
           data: {
             staff: { id: 's1', fullName: 'Lê Thị Mai', employeeCode: 'NV-9002', position: 'Thu ngân ca tối' },
             shift: null,
-            period: { range: 'shift', effectiveRange: 'today', from: '2026-11-22T17:00:00.000Z', to: '2026-11-23T12:00:00.000Z', previousFrom: '2026-11-21T22:00:00.000Z', previousTo: '2026-11-22T17:00:00.000Z' },
+            period: { range: 'today', effectiveRange: 'today', from: '2026-11-22T17:00:00.000Z', to: '2026-11-23T12:00:00.000Z', previousFrom: '2026-11-21T22:00:00.000Z', previousTo: '2026-11-22T17:00:00.000Z' },
             kpis: {
               paidInvoices: { ...emptyKpi, pendingCount: 0 },
               revenue: { ...emptyKpi, cash: 0, transfer: 0, other: 0 },
@@ -233,13 +233,13 @@ describe('App: luồng auth theo Stitch', () => {
     await u.type(screen.getByLabelText('Mật khẩu'), 'Matkhau1!')
     await u.click(screen.getByRole('button', { name: 'Đăng nhập' }))
     expect(await screen.findByRole('heading', { level: 1, name: /Mai 👋/ })).toBeInTheDocument()
-    expect(await screen.findByText('Số liệu tính theo hôm nay')).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Chỉ số cá nhân' })).toBeInTheDocument()
 
     await u.click(screen.getByRole('button', { name: 'Danh sách hội viên' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Danh sách khách hàng & Hội viên' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'Chưa có khách hàng nào' })).toBeInTheDocument()
-    // Từ M19 quay lại M36 bằng mục "Dashboard ca của tôi"
-    await u.click(screen.getByRole('button', { name: 'Dashboard ca của tôi' }))
+    // Từ M19 quay lại M36 bằng mục "Dashboard của tôi"
+    await u.click(screen.getByRole('button', { name: 'Dashboard của tôi' }))
     expect(await screen.findByRole('heading', { level: 1, name: /Mai 👋/ })).toBeInTheDocument()
   })
 
@@ -324,5 +324,39 @@ describe('App: luồng auth theo Stitch', () => {
     expect(sent).toEqual({ phone: '0912345678' })
     await expectCustomerHome()
     expect(JSON.parse(localStorage.getItem('authUser') ?? '{}').phone).toBe('0912345678')
+  })
+
+  it('chủ quán chưa có SĐT → cũng bị yêu cầu cập nhật (cảnh báo không nói tích điểm) → cập nhật xong vào Dashboard', async () => {
+    const boss = { ...user, fullName: 'Trần Hoàng Long', role: 'BOSS', phone: null, customerId: null, customerCode: null }
+    const empty = {
+      period: { range: 'today', from: '2026-11-21T17:00:00.000Z', to: '2026-11-22T17:00:00.000Z', days: 1, previousFrom: '2026-11-20T17:00:00.000Z', previousTo: '2026-11-21T17:00:00.000Z' },
+      generatedAt: '2026-11-22T07:30:00.000Z',
+      isEmpty: true,
+      customers: { total: 0, new: 0, newPrevious: 0, newChangePercent: null, active: 0, activePrevious: 0, activeChangePercent: null },
+      revenue: { available: false, total: 0, invoiceCount: 0, averagePerInvoice: 0, previousTotal: 0, changePercent: null, hourly: [], breakdown: [], byArea: [] },
+      points: { issued: 0, spent: 0, transactionCount: 0, issuedPrevious: 0, spentPrevious: 0, issuedChangePercent: null, spentChangePercent: null },
+      campaigns: [],
+      topCustomers: [],
+      recentActivities: [],
+      setup: { pointConfig: false, pos: false, campaign: false, done: 0, total: 3 },
+    }
+    server.use(
+      http.post('/api/v1/auth/login', () => HttpResponse.json({ success: true, data: { ...tokens, user: boss } })),
+      http.post('/api/v1/me/profile/phone', () => HttpResponse.json({ success: true, data: { ...boss, phone: '0901000009' } })),
+      http.get('/api/v1/reports/dashboard', () => HttpResponse.json({ success: true, data: empty })),
+    )
+    const u = userEvent.setup()
+    render(<App />)
+    await u.type(screen.getByLabelText('Địa chỉ Email'), 'boss@gmail.com')
+    await u.type(screen.getByLabelText('Mật khẩu'), 'Matkhau1!')
+    await u.click(screen.getByRole('button', { name: 'Đăng nhập' }))
+
+    expect(await screen.findByRole('heading', { name: 'Cập nhật số điện thoại' })).toBeInTheDocument()
+    await u.type(screen.getByLabelText('Số điện thoại'), '0901000009')
+    await u.click(screen.getByRole('button', { name: 'Tiếp tục' }))
+    const dlg = screen.getByRole('alertdialog', { name: 'Đây có phải số điện thoại của bạn?' })
+    expect(dlg).not.toHaveTextContent('tích điểm')
+    await u.click(screen.getByRole('button', { name: 'Đúng, số của tôi' }))
+    expect(await screen.findByRole('heading', { name: 'Chưa có dữ liệu vận hành trong chu kỳ này' })).toBeInTheDocument()
   })
 })

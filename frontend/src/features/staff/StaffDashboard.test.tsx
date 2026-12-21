@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,7 +15,7 @@ function makeData(over: Record<string, unknown> = {}) {
   return {
     staff: { id: 's1', fullName: 'Trần Thảo', employeeCode: 'NV-0904', position: 'Thu ngân ca tối' },
     shift: { id: 'sh1', name: 'Ca tối', shiftDate: '2026-11-23', startAt: iso(-205 * 60_000), endAt: null, status: 'OPEN', workedMinutes: 205 },
-    period: { range: 'shift', effectiveRange: 'shift', from: iso(-205 * 60_000), to: iso(0), previousFrom: iso(-410 * 60_000), previousTo: iso(-205 * 60_000) },
+    period: { range: 'today', effectiveRange: 'today', from: iso(-205 * 60_000), to: iso(0), previousFrom: iso(-410 * 60_000), previousTo: iso(-205 * 60_000) },
     kpis: {
       paidInvoices: { value: 28, previous: 25, changePercent: 12, pendingCount: 3 },
       revenue: { value: 14_850_000, previous: 13_686_636, changePercent: 8.5, cash: 5_200_000, transfer: 9_650_000, other: 0 },
@@ -136,35 +136,38 @@ describe('StaffDashboard (M36, UC-B09)', () => {
     vi.useRealTimers()
   })
 
-  it('TC-M36-02: gọi API kèm Bearer, mặc định range=shift, KHÔNG gửi staffId', async () => {
+  it('TC-M36-02: gọi API kèm Bearer, mặc định range=today (đã bỏ ca làm việc), KHÔNG gửi staffId', async () => {
     const { calls, auth } = mockDashboard()
     renderDashboard()
     expect(await screen.findByRole('heading', { level: 1, name: /Thảo 👋/ })).toBeInTheDocument()
     expect(auth()).toBe('Bearer token-staff')
-    expect(calls[0].get('range')).toBe('shift')
+    expect(calls[0].get('range')).toBe('today')
     expect(calls[0].has('staffId')).toBe(false)
   })
 
-  it('hero: đang mở ca, mã thu ngân, giờ đã làm; sidebar "Đang mở (3h 25m)"', async () => {
+  it('hero: mã thu ngân; không còn ca làm việc (mở / kết ca, lịch ca, menu Ca làm việc)', async () => {
     mockDashboard()
     renderDashboard()
-    const hero = await screen.findByRole('region', { name: 'Ca làm việc của tôi' })
-    expect(hero).toHaveTextContent('Đang mở ca làm việc')
+    const hero = await screen.findByRole('region', { name: 'Tổng quan của tôi' })
     expect(hero).toHaveTextContent('Thu ngân: Trần Thảo (#NV-0904)')
-    expect(hero).toHaveTextContent('Đã làm 3 giờ 25 phút')
-    expect(hero).toHaveTextContent('Số liệu ca cá nhân')
-    expect(screen.getByRole('complementary', { name: 'Menu nhân viên' })).toHaveTextContent('Đang mở (3h 25m)')
+    expect(hero).toHaveTextContent('Số liệu cá nhân')
+    expect(hero).not.toHaveTextContent(/ca làm việc|Đã làm/i)
+    expect(within(hero).queryByRole('button', { name: /Mở ca|Kết ca/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ca hiện tại' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Lịch ca của tôi' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('shift-badge')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ca làm việc' })).not.toBeInTheDocument()
   })
 
   it('TC-M36-03/04/05/06/07: 4 KPI khớp API; TM/CK % đúng; kỳ trước 0 → không hiện %', async () => {
     mockDashboard()
     renderDashboard()
-    const kpis = await screen.findByRole('region', { name: 'Chỉ số ca cá nhân' })
+    const kpis = await screen.findByRole('region', { name: 'Chỉ số cá nhân' })
     const card = (name: string) => within(kpis).getByLabelText(name)
     expect(card('Hóa đơn đã thanh toán')).toHaveTextContent(/28bills.*\+12%/)
     expect(card('Hóa đơn đã thanh toán')).toHaveTextContent('03 đơn đang lưu tạm')
-    expect(card('Tiền đã thu trong ca')).toHaveTextContent(/14\.850\.000đ.*\+8,5%/)
-    expect(card('Tiền đã thu trong ca')).toHaveTextContent('TM: 5.200k (35%) • CK: 9.650k (65%)')
+    expect(card('Tiền đã thu')).toHaveTextContent(/14\.850\.000đ.*\+8,5%/)
+    expect(card('Tiền đã thu')).toHaveTextContent('TM: 5.200k (35%) • CK: 9.650k (65%)')
     expect(card('Hội viên đã phục vụ')).toHaveTextContent(/22khách.*\+15,8%/)
     expect(card('Hội viên đã phục vụ')).toHaveTextContent('04 hội viên mới tạo tại quầy')
     expect(card('Voucher & Quà đã giao')).toHaveTextContent(/16lượt.*11 voucher • 05 quà/)
@@ -181,27 +184,19 @@ describe('StaffDashboard (M36, UC-B09)', () => {
   it('TC-M36-08: đổi Hôm nay / 7 ngày qua → gọi lại API đúng range, nút được chọn', async () => {
     const { calls } = mockDashboard((qs) => ok(makeData({ period: { ...makeData().period, range: qs.get('range'), effectiveRange: qs.get('range') } })))
     const { user } = renderDashboard()
-    await screen.findByRole('region', { name: 'Chỉ số ca cá nhân' })
-    await user.click(screen.getByRole('button', { name: 'Hôm nay' }))
-    expect(await screen.findByLabelText('Tiền đã thu')).toBeInTheDocument()
-    expect(calls.at(-1)?.get('range')).toBe('today')
+    await screen.findByRole('region', { name: 'Chỉ số cá nhân' })
     expect(screen.getByRole('button', { name: 'Hôm nay' })).toHaveAttribute('aria-pressed', 'true')
     await user.click(screen.getByRole('button', { name: '7 ngày qua' }))
-    await screen.findByLabelText('Tiền đã thu')
-    expect(calls.at(-1)?.get('range')).toBe('7d')
-  })
-
-  it('chưa mở ca: hero "Chưa mở ca", ghi chú số liệu theo hôm nay', async () => {
-    mockDashboard(() => ok(makeData({ shift: null, period: { ...makeData().period, effectiveRange: 'today' } })))
-    renderDashboard()
-    expect(await screen.findByText('Số liệu tính theo hôm nay')).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Ca làm việc của tôi' })).toHaveTextContent('Chưa mở ca làm việc')
+    await waitFor(() => expect(calls.at(-1)?.get('range')).toBe('7d'))
+    expect(await screen.findByRole('button', { name: '7 ngày qua' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: 'Hôm nay' }))
+    await waitFor(() => expect(calls.at(-1)?.get('range')).toBe('today'))
   })
 
   it('TC-M36-09: biểu đồ: mỗi cột đúng số HĐ, giờ chưa tới hiện "--", có nhãn cao điểm', async () => {
     mockDashboard()
     renderDashboard()
-    const chart = await screen.findByRole('region', { name: 'Hóa đơn theo giờ trong ca' })
+    const chart = await screen.findByRole('region', { name: 'Hóa đơn theo giờ hôm nay' })
     const bars = within(chart).getByRole('list', { name: 'Số hóa đơn từng khung' })
     expect(within(bars).getByLabelText('16:00: 12 hóa đơn')).toBeInTheDocument()
     expect(within(bars).getByLabelText('19:00: 16 hóa đơn')).toBeInTheDocument()
@@ -221,7 +216,7 @@ describe('StaffDashboard (M36, UC-B09)', () => {
   it('TC-M36-11/12/13/15/16: việc cần làm đủ 4 loại, badge = số việc, nút mở đúng màn', async () => {
     mockDashboard()
     const { user, onNavigate, onOpenCustomer } = renderDashboard()
-    const tasks = await screen.findByRole('region', { name: 'Việc cần làm trong ca' })
+    const tasks = await screen.findByRole('region', { name: 'Việc cần làm' })
     expect(tasks).toHaveTextContent('04 việc')
     expect(tasks).toHaveTextContent('Hóa đơn đang lưu tạm #HD-TEMP-04')
     expect(tasks).toHaveTextContent('Bàn Pocket P06 - Giờ chơi Pocket + 2 Monster lon')
@@ -243,7 +238,7 @@ describe('StaffDashboard (M36, UC-B09)', () => {
     const rejected = { ...d.tasks[3], status: 'REJECTED', reviewNote: 'Thiếu chứng từ', reviewedAt: iso(-H) }
     mockDashboard(() => ok({ ...d, tasks: [rejected] }))
     renderDashboard()
-    expect(await screen.findByRole('region', { name: 'Việc cần làm trong ca' })).toHaveTextContent('Boss đã từ chối (Thiếu chứng từ)')
+    expect(await screen.findByRole('region', { name: 'Việc cần làm' })).toHaveTextContent('Boss đã từ chối (Thiếu chứng từ)')
   })
 
   it('TC-M36-12: HĐ chưa gắn khách hết 24h trong lúc mở màn → biến khỏi danh sách', async () => {
@@ -252,7 +247,7 @@ describe('StaffDashboard (M36, UC-B09)', () => {
     const soon = { ...d.tasks[1], attachDeadline: iso(90_000) } // còn 1,5 phút
     mockDashboard(() => ok({ ...d, tasks: [soon] }))
     renderDashboard()
-    const tasks = await screen.findByRole('region', { name: 'Việc cần làm trong ca' })
+    const tasks = await screen.findByRole('region', { name: 'Việc cần làm' })
     expect(tasks).toHaveTextContent('01 việc')
     await act(async () => {
       vi.advanceTimersByTime(120_000)
@@ -283,100 +278,29 @@ describe('StaffDashboard (M36, UC-B09)', () => {
     expect(calls.length).toBe(before + 1)
   })
 
-  it('TC-M36-19: phím F1 / F2 báo "Sắp ra mắt"; F4 mở thủ tục kết ca', async () => {
+  it('TC-M36-19: F1 (tạo hóa đơn POS) và F4 (kết ca) đã bỏ; F2 báo "Chuẩn bị ra mắt"', async () => {
     mockDashboard()
-    server.use(http.get('/api/v1/shifts/sh1/summary', () => ok({ shift: { id: 'sh1', code: 'CA-20261123-02', name: 'Ca tối', shiftDate: '2026-11-23', status: 'OPEN', startAt: iso(-H), plannedEndAt: null, endAt: null, staff: [], closingSummary: null }, summary: { invoiceCount: 0, totalRevenue: 0, cash: 0, transfer: 0, card: 0, other: 0, pendingInvoices: [] } })))
     renderDashboard()
-    await screen.findByRole('region', { name: 'Chỉ số ca cá nhân' })
+    await screen.findByRole('region', { name: 'Chỉ số cá nhân' })
     fireEvent.keyDown(window, { key: 'F1' })
-    expect(screen.getByRole('status')).toHaveTextContent('F1 · Tạo hóa đơn (POS M16): Sắp ra mắt')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
     fireEvent.keyDown(window, { key: 'F2' })
-    expect(screen.getByRole('status')).toHaveTextContent('F2 · Mở bàn')
+    expect(screen.getByRole('status')).toHaveTextContent('F2 · Mở bàn (sơ đồ bàn UC-B02): Chuẩn bị ra mắt')
     fireEvent.keyDown(window, { key: 'F4' })
-    expect(await screen.findByRole('dialog', { name: 'Kết ca & bàn giao thu ngân' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('nút nhanh Tạo hóa đơn / Quét QR / Mở bàn là "Sắp ra mắt"; Kết ca hoạt động', async () => {
+  it('không còn nút Tạo hóa đơn / Mở ca / Kết ca; "Quét QR" mở màn Quét QR / OTP; Mở bàn chưa có màn', async () => {
     mockDashboard()
-    renderDashboard()
-    const hero = await screen.findByRole('region', { name: 'Ca làm việc của tôi' })
-    await within(hero).findByText('Đang mở ca làm việc')
-    for (const name of [/Tạo hóa đơn/, /Quét QR/, /Mở bàn/]) {
-      expect(within(hero).getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true')
-    }
-    expect(within(hero).getByRole('button', { name: /Kết ca/ })).toBeEnabled()
-    expect(within(hero).getByRole('button', { name: /Kết ca/ })).not.toHaveAttribute('aria-disabled')
-  })
-
-  it('chưa mở ca: nút "Mở ca" gọi POST /shifts/open rồi tải lại; F4 báo chưa mở ca', async () => {
-    let opened = false
-    mockDashboard(() => ok(makeData(opened ? {} : { shift: null, period: { ...makeData().period, effectiveRange: 'today' } })))
-    server.use(
-      http.post('/api/v1/shifts/open', () => {
-        opened = true
-        return HttpResponse.json({ success: true, data: { shift: { id: 'sh1', code: 'CA-20261123-02', name: 'Ca tối', status: 'OPEN', workedMinutes: 0 }, summary: {} } }, { status: 201 })
-      }),
-    )
-    const { user } = renderDashboard()
-    const hero = await screen.findByRole('region', { name: 'Ca làm việc của tôi' })
-    await screen.findByText('Số liệu tính theo hôm nay')
-    fireEvent.keyDown(window, { key: 'F4' })
-    expect(screen.getByRole('status')).toHaveTextContent('F4 · Kết ca: bạn chưa mở ca làm việc.')
-    await user.click(within(hero).getByRole('button', { name: 'Mở ca' }))
-    expect(await screen.findByText(/Đã mở Ca tối \(CA-20261123-02\)/)).toBeInTheDocument()
-    expect(await within(hero).findByText('Đang mở ca làm việc')).toBeInTheDocument()
-  })
-
-  it('TC-M36-18 / UC-B03: kết ca – tổng theo phương thức, chênh lệch tiền mặt; còn HĐ lưu tạm phải tick "Vẫn kết ca"', async () => {
-    mockDashboard()
-    let closeBody: Record<string, unknown> | null = null
-    server.use(
-      http.get('/api/v1/shifts/sh1/summary', () =>
-        ok({
-          shift: { id: 'sh1', code: 'CA-20261123-02', name: 'Ca tối', shiftDate: '2026-11-23', status: 'OPEN', startAt: iso(-H), plannedEndAt: null, endAt: null, staff: [], closingSummary: null },
-          summary: { invoiceCount: 28, totalRevenue: 14_850_000, cash: 5_200_000, transfer: 9_650_000, card: 0, other: 0, pendingInvoices: [{ id: 'p1', invoiceCode: 'HD-TEMP-04', tableCode: 'P06', totalAmount: 220_000 }] },
-        }),
-      ),
-      http.post('/api/v1/shifts/sh1/close', async ({ request }) => {
-        closeBody = (await request.json()) as Record<string, unknown>
-        return ok({ id: 'sh1', code: 'CA-20261123-02', name: 'Ca tối', status: 'CLOSED', closingSummary: { cashDifference: -20_000 } })
-      }),
-    )
-    const { user } = renderDashboard()
-    const hero = await screen.findByRole('region', { name: 'Ca làm việc của tôi' })
-    await within(hero).findByText('Đang mở ca làm việc')
-    await user.click(within(hero).getByRole('button', { name: /Kết ca/ }))
-    const dlg = await screen.findByRole('dialog', { name: 'Kết ca & bàn giao thu ngân' })
-    expect(await within(dlg).findByRole('region', { name: 'Tổng thu trong ca' })).toHaveTextContent('Tiền mặt5.200.000đChuyển khoản9.650.000đ')
-    expect(dlg).toHaveTextContent('Tổng thu (28 hóa đơn đã thanh toán, đã trừ hoàn tiền)14.850.000đ')
-    expect(within(dlg).getByRole('alert')).toHaveTextContent('Còn 1 hóa đơn đang lưu tạm')
-    expect(dlg).toHaveTextContent('#HD-TEMP-04 • bàn P06 • 220.000đ')
-
-    await user.click(within(dlg).getByRole('button', { name: 'Xác nhận kết ca' }))
-    expect(within(dlg).getByText('Nhập số tiền mặt thực đếm (số nguyên VND, không âm)')).toBeInTheDocument()
-    await user.type(within(dlg).getByLabelText(/Tiền mặt thực đếm/), '5180000')
-    expect(within(dlg).getByLabelText('Chênh lệch tiền mặt')).toHaveTextContent('Thiếu −20.000đ')
-    await user.click(within(dlg).getByRole('button', { name: 'Xác nhận kết ca' }))
-    expect(within(dlg).getByText(/tick "Vẫn kết ca"/)).toBeInTheDocument()
-    expect(closeBody).toBeNull()
-
-    await user.click(within(dlg).getByLabelText(/Vẫn kết ca/))
-    await user.type(within(dlg).getByLabelText('Ghi chú bàn giao'), 'Thiếu tiền lẻ')
-    await user.click(within(dlg).getByRole('button', { name: 'Xác nhận kết ca' }))
-    expect(await screen.findByText('Đã kết Ca tối. Tiền mặt thiếu 20.000đ.')).toBeInTheDocument()
-    expect(closeBody).toEqual({ countedCash: 5_180_000, note: 'Thiếu tiền lẻ', force: true })
-  })
-
-  it('TC-M36-20: lịch ca tuần – 7 ô, ô hôm nay nổi bật, ngày nghỉ, tổng giờ', async () => {
-    mockDashboard()
-    renderDashboard()
-    const roster = await screen.findByRole('region', { name: 'Lịch ca của tôi' })
-    expect(await within(roster).findByText('Tổng: 38 giờ')).toBeInTheDocument()
-    expect(within(roster).getAllByRole('listitem')).toHaveLength(7)
-    expect(within(roster).getByLabelText('T2 23/11: Ca sáng (đã kết)')).toBeInTheDocument()
-    expect(within(roster).getByLabelText('T3 24/11: Ca tối (đang mở)')).toHaveTextContent('Hôm nay')
-    expect(within(roster).getByLabelText('CN 29/11: Nghỉ')).toHaveTextContent('Nghỉ')
-    expect(roster).toHaveTextContent('23/11 - 29/11/2026')
+    const { user, onNavigate } = renderDashboard()
+    const hero = await screen.findByRole('region', { name: 'Tổng quan của tôi' })
+    await within(hero).findByText(/Thu ngân: Trần Thảo/)
+    expect(within(hero).queryByRole('button', { name: /Tạo hóa đơn/ })).not.toBeInTheDocument()
+    expect(within(hero).getByRole('button', { name: /Mở bàn/ })).toHaveAttribute('aria-disabled', 'true')
+    const scan = within(hero).getByRole('button', { name: /Quét QR/ })
+    expect(scan).not.toHaveAttribute('aria-disabled')
+    await user.click(scan)
+    expect(onNavigate).toHaveBeenCalledWith('counterScan')
   })
 
   it('TC-M36-21: chiến dịch đang chạy "Còn 72 mã"; không có → trạng thái trống', async () => {
@@ -414,7 +338,7 @@ describe('StaffDashboard (M36, UC-B09)', () => {
       }),
     )
     const { user, onOpenCustomer } = renderDashboard()
-    await screen.findByRole('region', { name: 'Chỉ số ca cá nhân' })
+    await screen.findByRole('region', { name: 'Chỉ số cá nhân' })
     const box = screen.getByRole('searchbox', { name: 'Tìm nhanh' })
 
     await user.type(box, '0912345456{Enter}')
@@ -443,14 +367,14 @@ describe('StaffDashboard (M36, UC-B09)', () => {
     const reservation = { type: 'RESERVATION_SOON', id: 't3', tableCode: 'P03', area: 'POCKET', customerName: 'Hoàng Nam', phone: '0390***003', reserveAt: iso(40 * 60_000), depositAmount: 100_000, note: null }
     mockDashboard(() => ok({ ...d, tasks: [...d.tasks, reservation] }))
     const { user } = renderDashboard()
-    const tasks = await screen.findByRole('region', { name: 'Việc cần làm trong ca' })
+    const tasks = await screen.findByRole('region', { name: 'Việc cần làm' })
     expect(tasks).toHaveTextContent('05 việc')
     expect(tasks).toHaveTextContent('Bàn Pocket P03 giữ chỗ sắp tới giờ')
     expect(tasks).toHaveTextContent('Khách Hoàng Nam (0390•••003) • đã cọc 100.000đ')
     const btn = within(tasks).getByRole('button', { name: 'Mở bàn P03' })
     expect(btn).toHaveAttribute('aria-disabled', 'true')
     await user.click(btn)
-    expect(await screen.findByText('Mở bàn P03 (UC-B02): Sắp ra mắt')).toBeInTheDocument()
+    expect(await screen.findByText('Mở bàn P03 (UC-B02): Chuẩn bị ra mắt')).toBeInTheDocument()
   })
 
   it('TC-M36-12 / UC-62: "Gắn hội viên" mở hộp thoại đúng HĐ, gửi SĐT + Idempotency-Key, xong thì tải lại', async () => {
@@ -465,7 +389,7 @@ describe('StaffDashboard (M36, UC-B09)', () => {
       }),
     )
     const { user } = renderDashboard()
-    const tasks = await screen.findByRole('region', { name: 'Việc cần làm trong ca' })
+    const tasks = await screen.findByRole('region', { name: 'Việc cần làm' })
     await user.click(within(tasks).getByRole('button', { name: 'Gắn hội viên cho HD-8921' }))
     const dialog = await screen.findByRole('dialog', { name: /Gắn hội viên vào hóa đơn/ })
     expect(dialog).toHaveTextContent('#HD-8921 • 340.000đ')
@@ -503,7 +427,7 @@ describe('StaffDashboard (M36, UC-B09)', () => {
       ),
     )
     const { user } = renderDashboard()
-    const tasks = await screen.findByRole('region', { name: 'Việc cần làm trong ca' })
+    const tasks = await screen.findByRole('region', { name: 'Việc cần làm' })
     await user.click(within(tasks).getByRole('button', { name: 'Gắn hội viên cho HD-8921' }))
     const dialog = await screen.findByRole('dialog', { name: /Gắn hội viên vào hóa đơn/ })
     await user.type(within(dialog).getByLabelText(/Số điện thoại hội viên/), '0912345456')
@@ -538,7 +462,7 @@ describe('StaffDashboard (M36, UC-B09)', () => {
       ),
     )
     const { user } = renderDashboard()
-    await screen.findByRole('region', { name: 'Chỉ số ca cá nhân' })
+    await screen.findByRole('region', { name: 'Chỉ số cá nhân' })
     const box = screen.getByRole('searchbox', { name: 'Tìm nhanh' })
 
     await user.type(box, '#hd-8921{Enter}')
@@ -562,7 +486,7 @@ describe('StaffDashboard (M36, UC-B09)', () => {
   it('UC-53: chuông thông báo trên header hoạt động, "Xem tất cả" mở trung tâm thông báo', async () => {
     mockDashboard()
     const { user, onNavigate } = renderDashboard()
-    await screen.findByRole('region', { name: 'Chỉ số ca cá nhân' })
+    await screen.findByRole('region', { name: 'Chỉ số cá nhân' })
     const bell = screen.getByRole('button', { name: 'Thông báo' })
     expect(bell).not.toHaveAttribute('aria-disabled')
     await user.click(bell)
@@ -571,17 +495,42 @@ describe('StaffDashboard (M36, UC-B09)', () => {
     expect(onNavigate).toHaveBeenCalledWith('notifications')
   })
 
-  it('menu: Danh sách hội viên / Đổi quà điều hướng; mục chưa có là "Sắp ra mắt"', async () => {
+  it('menu trái gom mọi chức năng thu ngân: mục có màn điều hướng; mục chưa có gắn "Sắp ra mắt"', async () => {
     mockDashboard()
     const { user, onNavigate } = renderDashboard()
-    const nav = await screen.findByRole('navigation', { name: 'Bàn & Thu Ngân' })
-    expect(within(nav).getByRole('button', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page')
-    await user.click(within(nav).getByRole('button', { name: 'Danh sách hội viên' }))
-    expect(onNavigate).toHaveBeenCalledWith('customers')
-    await user.click(within(nav).getByRole('button', { name: 'Đổi quà & Voucher' }))
-    expect(onNavigate).toHaveBeenCalledWith('rewards')
-    for (const name of ['Bàn & Đặt chỗ', 'Tạo Hóa Đơn POS', 'Staff Quét QR', 'Ca làm việc']) {
-      expect(within(nav).getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true')
+    const menu = await screen.findByRole('complementary', { name: 'Menu nhân viên' })
+    expect(within(menu).getByRole('button', { name: 'Dashboard của tôi' })).toHaveAttribute('aria-current', 'page')
+    const go: [string, string][] = [
+      ['Quét QR / OTP', 'counterScan'],
+      ['Danh sách hội viên', 'customers'],
+      ['Trao quà & Lượt đổi', 'rewards'],
+      ['Giao dịch điểm', 'points'],
+      ['Bảng giá & Bàn chơi', 'catalog'],
+      ['Trung tâm thông báo', 'notifications'],
+      ['Hồ sơ cá nhân', 'profile'],
+    ]
+    for (const [name, page] of go) {
+      await user.click(within(menu).getByRole('button', { name }))
+      expect(onNavigate).toHaveBeenCalledWith(page)
     }
+    expect(within(menu).queryByRole('button', { name: /Tạo Hóa Đơn/i })).not.toBeInTheDocument()
+    expect(within(menu).queryByRole('button', { name: 'Ca làm việc' })).not.toBeInTheDocument()
+    expect(within(menu).getByRole('button', { name: 'Tích & Đổi điểm' })).toHaveAttribute('aria-disabled', 'true')
+    // Bàn & Đặt chỗ: hộp thoại "Chuẩn bị ra mắt"
+    await user.click(within(menu).getByRole('button', { name: 'Bàn & Đặt chỗ' }))
+    const prep = screen.getByRole('dialog', { name: 'Chuẩn bị ra mắt!' })
+    expect(prep).toHaveTextContent('Bàn & Đặt chỗ')
+    await user.click(within(prep).getByRole('button', { name: 'Đã hiểu' }))
+    expect(screen.queryByRole('dialog', { name: 'Chuẩn bị ra mắt!' })).not.toBeInTheDocument()
+    // Điện thoại: ngăn kéo liệt kê đủ chức năng theo nhóm, mục chưa có gắn nhãn "Sắp ra mắt"
+    await user.click(screen.getByRole('button', { name: 'Mở menu' }))
+    const drawer = screen.getByRole('complementary', { name: 'Menu nhân viên (di động)' })
+    for (const g of ['Bàn & Thu Ngân', 'Hội viên & Ưu đãi', 'Khác']) expect(within(drawer).getByRole('navigation', { name: g })).toBeInTheDocument()
+    expect(within(drawer).getByRole('button', { name: /^Tích & Đổi điểm/ })).toHaveTextContent('Sắp ra mắt')
+    expect(within(drawer).getByRole('button', { name: 'Quét QR / OTP' })).not.toHaveTextContent('Sắp ra mắt')
+    expect(within(drawer).getByRole('button', { name: /^Bàn & Đặt chỗ/ })).toHaveTextContent('Chuẩn bị ra mắt')
+    expect(within(drawer).queryByRole('button', { name: /Tạo Hóa Đơn/i })).not.toBeInTheDocument()
+    await user.click(within(drawer).getByRole('button', { name: 'Giao dịch điểm' }))
+    expect(screen.queryByRole('complementary', { name: 'Menu nhân viên (di động)' })).not.toBeInTheDocument()
   })
 })

@@ -27,7 +27,8 @@ const ACTIVE_CUSTOMER_STATUSES = ['ACTIVE', 'LOCKED'];
 
 const bcryptRounds = () => Number(process.env.BCRYPT_ROUNDS) || 12; // cost >= 10 theo mục 16
 const accessExpiresIn = () => process.env.JWT_ACCESS_EXPIRES_IN || '2h';
-const refreshTtlMs = () => parseDuration(process.env.JWT_REFRESH_EXPIRES_IN || '30d');
+// Phiên đăng nhập sống 2 ngày tính từ lần đăng nhập cuối (21/12/2026); làm mới token KHÔNG kéo dài hạn này
+const refreshTtlMs = () => parseDuration(process.env.JWT_REFRESH_EXPIRES_IN || '2d');
 
 // "30d" | "2h" | "15m" | "45s" -> mili giây
 function parseDuration(value) {
@@ -168,7 +169,8 @@ async function resolveSignupStore(storeId, field = 'body.storeId') {
   return { create: false, storeId: null };
 }
 
-export async function issueTokens(user, ctx, familyId = crypto.randomUUID()) {
+// expiresAt: giữ hạn của phiên đang có (làm mới token, chuyển / tham gia quán); bỏ trống = đăng nhập mới → now + TTL
+export async function issueTokens(user, ctx, familyId = crypto.randomUUID(), expiresAt = null) {
   let customer = null;
   let store = null;
   if (user.role === ROLES.CUSTOMER) {
@@ -198,7 +200,7 @@ export async function issueTokens(user, ctx, familyId = crypto.randomUUID()) {
   // Refresh token dạng "<sessionId>.<chuỗi ngẫu nhiên>"; DB chỉ lưu sha256 của phần ngẫu nhiên.
   const sessionId = new mongoose.Types.ObjectId();
   const secret = crypto.randomBytes(48).toString('base64url');
-  const refreshExpiresAt = new Date(Date.now() + refreshTtlMs());
+  const refreshExpiresAt = expiresAt ?? new Date(Date.now() + refreshTtlMs());
   await Session.create({
     _id: sessionId,
     userId: user._id,
@@ -655,7 +657,8 @@ export async function refresh({ refreshToken }, ctx) {
   const user = await User.findById(session.userId);
   if (!user || user.status !== 'ACTIVE') throw invalidSession('ACCOUNT_DISABLED');
 
-  return issueTokens(user, ctx, session.familyId);
+  // Giữ nguyên hạn của phiên gốc: hết 2 ngày kể từ lần đăng nhập thì phải đăng nhập lại
+  return issueTokens(user, ctx, session.familyId, session.expiresAt);
 }
 
 // ===== UC-06: Quên và đặt lại mật khẩu (mã gửi qua Gmail) =====
@@ -1004,7 +1007,7 @@ export function switchStore(actor, storeId, ctx) {
     }
     const user = await User.findOneAndUpdate({ _id: actor.id, status: 'ACTIVE' }, { $set: { lastStoreId: storeId } }, { new: true });
     if (!user) throw invalidSession('ACCOUNT_DISABLED');
-    return issueTokens(user, ctx);
+    return issueTokens(user, ctx, undefined, await currentSessionExpiry(user._id));
   });
 }
 
@@ -1056,8 +1059,14 @@ export function joinStore(actor, storeId, ctx) {
       }
       throw err;
     }
-    return issueTokens(updated, ctx);
+    return issueTokens(updated, ctx, undefined, await currentSessionExpiry(updated._id));
   });
+}
+
+// Chuyển / tham gia quán không phải đăng nhập lại: token mới không được sống lâu hơn phiên đang có của user
+async function currentSessionExpiry(userId) {
+  const latest = await Session.findOne({ userId, revokedAt: null, expiresAt: { $gt: new Date() } }).sort({ expiresAt: -1 }).select('expiresAt');
+  return latest?.expiresAt ?? null;
 }
 
 /**

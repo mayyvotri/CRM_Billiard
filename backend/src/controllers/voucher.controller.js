@@ -8,9 +8,24 @@ export async function listMyVouchers(req, res) {
   return sendSuccess(res, items, { meta });
 }
 
+// POST /api/v1/vouchers/my/:id/otp – khách lấy mã OTP 6 số cho voucher của mình
+export async function issueOtp(req, res) {
+  return sendSuccess(res, await voucherService.issueVoucherOtp(req.user, req.validated.params.id), { status: 201 });
+}
+
+// GET /api/v1/vouchers/by-otp/:otp – thu ngân tra voucher theo OTP (quyền customer.read)
+export async function findByOtp(req, res) {
+  return sendSuccess(res, await voucherService.findCustomerVoucherByOtp(req.validated.params.otp, req.user));
+}
+
 // GET /api/v1/vouchers/by-code/:code – tra voucher đã phát theo mã (quyền customer.read)
 export async function findByCode(req, res) {
   return sendSuccess(res, await voucherService.findCustomerVoucherByCode(req.validated.params.code, req.user));
+}
+
+// POST /api/v1/vouchers/:id/redeem – thu ngân xác nhận khách đã dùng voucher tại quầy (quyền voucher.verify)
+export async function redeem(req, res) {
+  return sendSuccess(res, await voucherService.redeemAtCounter(req.validated.params.id, req.validated.body, { actor: req.user, requestId: req.id }));
 }
 
 // GET /api/v1/vouchers/search?q= – gợi ý voucher đã phát theo phần đầu mã (quyền customer.read)

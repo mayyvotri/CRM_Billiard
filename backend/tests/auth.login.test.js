@@ -156,6 +156,28 @@ describe('POST /api/v1/auth/refresh – làm mới token (xoay vòng)', () => {
     assert.equal(await Session.countDocuments({ revokedAt: null }), 0);
   });
 
+  it('phiên sống 2 ngày kể từ lần đăng nhập; làm mới token giữ nguyên hạn (không kéo dài)', async () => {
+    await createUser();
+    const before = Date.now();
+    const first = (await login()).body.data;
+    const exp = new Date(first.refreshExpiresAt).getTime();
+    const TWO_DAYS = 2 * 24 * 3600e3;
+    assert.ok(exp >= before + TWO_DAYS - 5000 && exp <= Date.now() + TWO_DAYS + 5000, first.refreshExpiresAt);
+
+    const second = (await refresh(first.refreshToken)).body.data;
+    const third = (await refresh(second.refreshToken)).body.data;
+    assert.equal(second.refreshExpiresAt, first.refreshExpiresAt);
+    assert.equal(third.refreshExpiresAt, first.refreshExpiresAt);
+    const live = await Session.findOne({ revokedAt: null });
+    assert.equal(live.expiresAt.toISOString(), first.refreshExpiresAt);
+
+    // Đăng nhập lại → phiên mới tính lại 2 ngày từ lúc đó
+    await Session.updateMany({}, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+    assert.equal((await refresh(third.refreshToken)).status, 401);
+    const again = (await login()).body.data;
+    assert.ok(new Date(again.refreshExpiresAt).getTime() > Date.now() + TWO_DAYS - 5000);
+  });
+
   it('2 request refresh cùng token đồng thời -> chỉ 1 thành công', async () => {
     await createUser();
     const { refreshToken } = (await login()).body.data;

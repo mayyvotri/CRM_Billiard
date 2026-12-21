@@ -2,32 +2,65 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Icon } from '../../components/Icon'
 import { COMING_SOON } from '../customer/format'
+import { ComingSoonModal } from '../customer/CustomerLayout'
+import CustomerRail from '../customer/CustomerRail'
+import type { RailItem } from '../customer/CustomerRail'
+import LiquidBackground from '../customer/LiquidBackground'
 import NotificationBell from '../customer/NotificationBell'
 import type { AdminPage } from '../admin/AdminLayout'
 
-// Khung màn nhân viên quầy theo Stitch "Dashboard Nhân Viên (Staff)" (dfc01b9b945843b195641a0491f5f4b5):
-// sidebar "Staff POS Edition" (nhóm Bàn & Thu Ngân) + header (tìm nhanh, phím tắt F1/F2/F4, chuông, tài khoản).
-// Mục chưa có màn (Bàn & Đặt chỗ, POS M16, Quét QR M17, Ca làm việc) → "Sắp ra mắt".
-// Banner "Online POS / Offline Sync" (UC-68, F-29) chưa có đặc tả → không hiển thị.
+// Khung màn nhân viên quầy. 21/12/2026: MỌI màn của nhân viên (hội viên, quà, giao dịch điểm, bảng giá, thông báo, hồ sơ…)
+// dùng khung này (AdminLayout tự chuyển sang StaffLayout khi role STAFF) → 1 menu trái duy nhất.
+// Giao diện đồng bộ với phía khách hàng: nền tối "cust-theme" + LiquidBackground, menu dọc co giãn CustomerRail
+// (thu gọn chỉ icon, rê chuột thì hiện tên; vạch ngăn giữa các nhóm), header kính mờ.
+// Mục chưa có màn (Tích & Đổi điểm) → "Sắp ra mắt". 21/12/2026: bỏ "Ca làm việc"; thêm màn "Quét QR / OTP".
+// 21/12/2026: bỏ "Tạo Hóa Đơn POS"; "Bàn & Đặt chỗ" bấm vào hiện hộp thoại "Chuẩn bị ra mắt".
 
-type NavItem = { label: string; icon: string; page?: AdminPage }
-const NAV: NavItem[] = [
-  { label: 'Dashboard', icon: 'dashboard', page: 'staffDashboard' },
-  { label: 'Bàn & Đặt chỗ', icon: 'table_restaurant' },
-  { label: 'Tạo Hóa Đơn POS', icon: 'point_of_sale' },
-  { label: 'Staff Quét QR', icon: 'qr_code_scanner' },
-  { label: 'Danh sách hội viên', icon: 'groups', page: 'customers' },
-  { label: 'Đổi quà & Voucher', icon: 'featured_seasonal_and_gifts', page: 'rewards' },
-  { label: 'Ca làm việc', icon: 'schedule' },
+// soon: mục chưa có màn nhưng bấm vào hiện hộp thoại báo (thay vì không làm gì)
+type NavItem = { label: string; icon: string; page?: AdminPage; soon?: string }
+const PREPARING = 'Chuẩn bị ra mắt'
+type NavGroup = { title: string; items: NavItem[] }
+const NAV_GROUPS: NavGroup[] = [
+  {
+    title: 'Bàn & Thu Ngân',
+    items: [
+      { label: 'Dashboard của tôi', icon: 'dashboard', page: 'staffDashboard' },
+      { label: 'Bàn & Đặt chỗ', icon: 'table_restaurant', soon: PREPARING },
+      { label: 'Quét QR / OTP', icon: 'qr_code_scanner', page: 'counterScan' },
+    ],
+  },
+  {
+    title: 'Hội viên & Ưu đãi',
+    items: [
+      { label: 'Danh sách hội viên', icon: 'groups', page: 'customers' },
+      { label: 'Tích & Đổi điểm', icon: 'loyalty' },
+      { label: 'Trao quà & Lượt đổi', icon: 'featured_seasonal_and_gifts', page: 'rewards' },
+      { label: 'Giao dịch điểm', icon: 'receipt_long', page: 'points' },
+    ],
+  },
+  {
+    title: 'Khác',
+    items: [
+      { label: 'Bảng giá & Bàn chơi', icon: 'sell', page: 'catalog' },
+      { label: 'Trung tâm thông báo', icon: 'notifications', page: 'notifications' },
+      { label: 'Hồ sơ cá nhân', icon: 'account_circle', page: 'profile' },
+    ],
+  },
 ]
+// Menu dọc desktop: danh sách phẳng, mục đầu mỗi nhóm mang tên nhóm (thu gọn = vạch ngăn, mở rộng = tên nhóm)
+// "Hồ sơ cá nhân" không lặp trên menu dọc: thẻ tài khoản cuối menu đã mở hồ sơ (như phía khách)
+const RAIL_ITEMS: RailItem<AdminPage>[] = NAV_GROUPS.flatMap((g) =>
+  g.items
+    .filter((it) => it.page !== 'profile')
+    .map((it, i) => ({ label: it.label, icon: it.icon, page: it.page, popup: !!it.soon, group: i === 0 ? g.title : undefined })),
+)
 
-export type ShiftBadge = { label: string; open: boolean } // vd "Đang mở (3h 25m)"
+type StaffUser = { fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null }
 
 type Props = {
   page: AdminPage
-  user: { fullName: string; role: string }
+  user: StaffUser
   position?: string | null
-  shiftBadge?: ShiftBadge | null
   onNavigate: (page: AdminPage) => void
   onLogout: () => void
   // Ô tìm nhanh trên header (UC-11): Enter → tìm
@@ -41,95 +74,118 @@ const initials = (name: string) => {
   return ((w[0]?.[0] ?? '') + (w.length > 1 ? (w[w.length - 1][0] ?? '') : '')).toUpperCase()
 }
 
-export default function StaffLayout({ page, user, position, shiftBadge, onNavigate, onLogout, onSearch, searchMessage, children }: Props) {
+export default function StaffLayout({ page, user, position, onNavigate, onLogout, onSearch, searchMessage, children }: Props) {
   const [drawerOpen, setDrawerOpen] = useState(false)
+  // Hộp thoại "Chuẩn bị ra mắt" (tên tính năng đang mở)
+  const [preparing, setPreparing] = useState<string | null>(null)
+  const brandName = user.store?.name ?? 'Điểm Hẹn CRM'
   return (
-    <div className="min-h-screen bg-surface pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-body-regular text-on-surface antialiased">
-      <aside
-        aria-label="Menu nhân viên"
-        className={`fixed top-0 left-0 z-50 h-screen w-64 flex-col justify-between bg-surface-container-lowest pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-[0_1px_8px_rgba(0,0,0,0.04)] ${
-          drawerOpen ? 'flex animate-drawer-in lg:animate-none' : 'hidden lg:flex'
-        }`}
-      >
-        <div className="flex flex-col">
-          <div className="flex h-16 items-center gap-space-sm bg-primary px-space-md">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-secondary-container text-on-secondary-container">
-              <Icon name="sports_bar" size={22} />
-            </div>
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="text-body-semibold leading-none tracking-tight text-on-primary">Điểm Hẹn CRM</span>
-              <span className="pt-space-xs text-caption font-medium tracking-wider text-primary-fixed-dim uppercase">Staff POS Edition</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(false)}
-              aria-label="Đóng menu"
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-on-primary hover:bg-white/10 lg:hidden"
-            >
-              <Icon name="close" size={20} />
-            </button>
-          </div>
-          <div className="px-space-md pt-space-md pb-space-xs">
-            <span className="text-caption font-medium tracking-wider text-on-surface-variant uppercase">Bàn &amp; Thu Ngân</span>
-          </div>
-          <nav aria-label="Bàn & Thu Ngân" className="flex flex-col gap-space-xs px-space-sm">
-            {NAV.map((item) => {
-              const target = item.page
-              const active = target === page
-              return (
-                <button
-                  key={item.label}
-                  type="button"
-                  aria-current={active ? 'page' : undefined}
-                  {...(target
-                    ? {
-                        onClick: () => {
-                          setDrawerOpen(false)
-                          onNavigate(target)
-                        },
-                      }
-                    : COMING_SOON)}
-                  className={`group flex w-full cursor-pointer items-center gap-space-sm rounded-lg px-space-md py-space-sm text-left transition-all ${
-                    active ? 'bg-primary text-body-semibold text-on-primary' : 'text-body-sm text-on-surface-variant hover:translate-x-0.5 hover:bg-surface-container hover:text-on-surface'
-                  }`}
-                >
-                  <Icon name={item.icon} size={20} className="transition-transform duration-200 group-hover:scale-110" />
-                  <span>{item.label}</span>
-                </button>
-              )
-            })}
-          </nav>
-        </div>
-        <div className="m-space-sm flex flex-col gap-space-sm rounded-xl bg-surface-container-low p-space-md">
-          {shiftBadge && (
-            <span
-              className={`inline-flex w-fit items-center gap-1.5 rounded-full px-2 py-0.5 text-caption font-medium ${
-                shiftBadge.open ? 'bg-primary-fixed text-on-primary-fixed' : 'bg-surface-container text-on-surface-variant'
-              }`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${shiftBadge.open ? 'animate-pulse bg-primary-container' : 'bg-outline'}`} />
-              {shiftBadge.label}
-            </span>
-          )}
-          <div className="flex items-center gap-space-sm pt-space-xs">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-secondary-container text-body-sm font-bold text-on-secondary-container">
-              {initials(user.fullName)}
-            </div>
-            <div className="flex min-w-0 flex-col">
-              <span className="truncate text-body-sm font-medium text-on-surface">{user.fullName}</span>
-              <span className="truncate text-caption text-on-surface-variant">{position || 'Nhân viên'}</span>
-            </div>
-          </div>
-        </div>
+    <div className="cust-theme flex min-h-screen pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-body-regular text-on-surface antialiased">
+      <LiquidBackground />
+      {/* Desktop (≥ lg): menu dọc co giãn như phía khách */}
+      <aside aria-label="Menu nhân viên" className="relative z-[45] hidden lg:block">
+        <CustomerRail
+          items={RAIL_ITEMS}
+          page={page}
+          brandName={brandName}
+          brandCaption="Nhân viên quầy"
+          brandLogoUrl={user.store?.logoUrl}
+          user={{ fullName: user.fullName, subtitle: position || 'Nhân viên', avatarUrl: user.avatarUrl ?? null }}
+          onNavigate={onNavigate}
+          onComingSoon={setPreparing}
+          onOpenProfile={() => onNavigate('profile')}
+        />
       </aside>
-      {drawerOpen && <div aria-hidden="true" className="animate-backdrop-in fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={() => setDrawerOpen(false)} />}
+      {/* Điện thoại / tablet: ngăn kéo liệt kê đủ mọi chức năng theo nhóm */}
+      {drawerOpen && (
+        <>
+          <aside
+            aria-label="Menu nhân viên (di động)"
+            className="animate-drawer-in fixed top-0 left-0 z-50 flex h-screen w-[272px] flex-col bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] shadow-2xl lg:hidden"
+          >
+            <div className="flex h-16 shrink-0 items-center gap-space-sm px-space-md">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-primary-container text-on-primary">
+                {user.store?.logoUrl ? <img src={user.store.logoUrl} alt="" className="h-full w-full object-cover" /> : <Icon name="sports_bar" size={20} />}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-body-semibold text-on-surface">{brandName}</span>
+                <span className="text-caption text-on-surface-variant">Nhân viên quầy</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                aria-label="Đóng menu"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+            <div className="flex flex-1 flex-col gap-space-sm overflow-y-auto px-space-sm pb-space-md">
+              {NAV_GROUPS.map((g) => (
+                <div key={g.title}>
+                  <div className="px-space-sm pt-space-sm pb-space-xs text-caption font-semibold tracking-wider text-on-surface-variant uppercase">{g.title}</div>
+                  <nav aria-label={g.title} className="flex flex-col gap-0.5">
+                    {g.items.map((item) => {
+                      const target = item.page
+                      const active = target === page
+                      const soonLabel = item.soon
+                      return (
+                        <button
+                          key={item.label}
+                          type="button"
+                          aria-current={active ? 'page' : undefined}
+                          {...(target
+                            ? {
+                                onClick: () => {
+                                  setDrawerOpen(false)
+                                  onNavigate(target)
+                                },
+                              }
+                            : soonLabel
+                              ? {
+                                  'aria-haspopup': 'dialog' as const,
+                                  onClick: () => {
+                                    setDrawerOpen(false)
+                                    setPreparing(item.label)
+                                  },
+                                }
+                              : COMING_SOON)}
+                          className={`group flex w-full cursor-pointer items-center gap-space-sm rounded-lg px-space-sm py-2 text-left text-body-sm transition-all ${
+                            active
+                              ? 'bg-primary-container font-bold text-on-primary shadow-sm'
+                              : target
+                                ? 'font-medium text-on-surface-variant hover:translate-x-0.5 hover:bg-surface-container-high hover:text-on-surface'
+                                : 'text-on-surface-variant/60 hover:bg-surface-container'
+                          }`}
+                        >
+                          <Icon name={item.icon} size={18} className={`shrink-0 ${active ? '' : 'text-outline group-hover:text-primary'}`} />
+                          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                          {!target && <span className="shrink-0 rounded-full bg-surface-container-high px-1.5 py-0.5 text-[10px] font-medium text-on-surface-variant">{item.soon ?? 'Sắp ra mắt'}</span>}
+                        </button>
+                      )
+                    })}
+                  </nav>
+                </div>
+              ))}
+            </div>
+          </aside>
+          <div aria-hidden="true" className="animate-backdrop-in fixed inset-0 z-40 bg-black/60 lg:hidden" onClick={() => setDrawerOpen(false)} />
+        </>
+      )}
 
-      <div className="flex min-h-screen flex-col lg:pl-64">
-        <Header user={user} position={position} onNavigate={onNavigate} onLogout={onLogout} onOpenMenu={() => setDrawerOpen(true)} onSearch={onSearch} searchMessage={searchMessage} />
-        <main className="w-full flex-1 bg-surface">
-          <div className="animate-page-in mx-auto w-full max-w-[1440px] space-y-space-md px-space-md py-space-md lg:px-space-xl">{children}</div>
-        </main>
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        <Header
+          user={user}
+          position={position}
+          onNavigate={onNavigate}
+          onLogout={onLogout}
+          onOpenMenu={() => setDrawerOpen(true)}
+          onSearch={onSearch}
+          searchMessage={searchMessage}
+        />
+        <main className="animate-page-in mx-auto w-full max-w-[1440px] flex-1 space-y-space-md px-space-md py-space-lg lg:px-space-lg">{children}</main>
       </div>
+      {preparing && <ComingSoonModal feature={preparing} title={`${PREPARING}!`} onClose={() => setPreparing(null)} />}
     </div>
   )
 }
@@ -143,7 +199,7 @@ function Header({
   searchMessage,
   onNavigate,
 }: {
-  user: { fullName: string; role: string }
+  user: StaffUser
   position?: string | null
   onNavigate: (page: AdminPage) => void
   onLogout: () => void
@@ -175,8 +231,8 @@ function Header({
   }
 
   return (
-    <header className="sticky top-0 z-30 box-content h-16 [view-transition-name:app-header] bg-surface-container-lowest/90 pt-[env(safe-area-inset-top)] shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-xl">
-      <div className="flex h-16 w-full items-center justify-between gap-space-md px-space-md lg:px-space-lg">
+    <header className="sticky top-0 z-40 box-content h-16 [view-transition-name:app-header] bg-surface/90 pt-[env(safe-area-inset-top)] shadow-[0_1px_0_rgba(255,255,255,0.08),0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl lg:h-20">
+      <div className="flex h-16 w-full items-center justify-between gap-space-md px-space-md lg:h-20 lg:px-space-lg">
         <div className="flex max-w-xl flex-1 items-center gap-space-md">
           <button
             type="button"
@@ -194,7 +250,7 @@ function Header({
               onChange={(e) => setQ(e.target.value)}
               aria-label="Tìm nhanh"
               placeholder="Tìm kiếm bàn, mã hóa đơn hoặc SĐT hội viên..."
-              className="h-10 w-full rounded-lg bg-surface-container-low pr-space-md pl-10 text-body-sm text-on-surface transition-all placeholder:text-on-surface-variant focus:bg-surface-container-lowest focus:ring-1 focus:ring-primary focus:outline-none"
+              className="h-10 w-full rounded-full border border-white/10 bg-surface-container-low pr-space-md pl-10 text-body-sm text-on-surface transition-all placeholder:text-on-surface-variant focus:border-primary/60 focus:bg-surface-container focus:ring-1 focus:ring-primary focus:outline-none"
             />
             {searchMessage && (
               <p role="status" className="absolute top-full left-0 mt-1 w-full rounded-lg bg-inverse-surface px-3 py-2 text-caption text-inverse-on-surface shadow-lg">
@@ -204,17 +260,15 @@ function Header({
           </form>
           <div className="hidden items-center gap-space-xs whitespace-nowrap xl:flex" aria-label="Phím tắt">
             {[
-              ['F1', 'Bill'],
               ['F2', 'Bàn'],
-              ['F4', 'Kết ca'],
             ].map(([k, l]) => (
-              <span key={k} className="rounded bg-surface-container px-2 py-1 text-caption font-medium text-on-surface">
+              <span key={k} className="rounded-full border border-white/10 bg-surface-container-low px-2.5 py-1 text-caption font-medium text-on-surface">
                 <strong className="text-primary">{k}</strong> {l}
               </span>
             ))}
           </div>
         </div>
-        <div className="flex items-center gap-space-md">
+        <div className="flex items-center gap-space-sm sm:gap-space-md">
           {/* UC-53: thông báo của nhân viên (vd Boss duyệt / từ chối yêu cầu điều chỉnh điểm – TC-M36-15) */}
           <NotificationBell
             onNavigate={(target) => {
@@ -230,18 +284,32 @@ function Header({
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               aria-label={`Tài khoản ${user.fullName}`}
-              className="flex cursor-pointer items-center gap-space-sm rounded-lg p-1 text-left select-none hover:bg-surface-container-low"
+              className="flex cursor-pointer items-center gap-space-sm rounded-full bg-surface-container-low p-1 pr-1 text-left select-none hover:bg-surface-container md:pr-space-sm"
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary">
-                <Icon name="person" size={18} className="text-on-primary" />
-              </span>
+              {user.avatarUrl ? (
+                <img src={user.avatarUrl} alt="" className="h-8 w-8 rounded-full object-cover" />
+              ) : (
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-container text-caption font-bold text-on-primary">{initials(user.fullName)}</span>
+              )}
               <span className="hidden flex-col md:flex">
                 <span className="text-body-sm leading-tight font-medium text-on-surface">{user.fullName}</span>
                 <span className="text-caption leading-none text-on-surface-variant">{position || 'Nhân viên'}</span>
               </span>
             </button>
             {menuOpen && (
-              <div role="menu" aria-label="Tài khoản" className="absolute top-full right-0 z-50 mt-1 flex w-52 flex-col gap-0.5 rounded-xl bg-surface-container-lowest p-space-xs shadow-[0_4px_12px_-2px_rgba(15,81,50,0.12)]">
+              <div role="menu" aria-label="Tài khoản" className="absolute top-full right-0 z-50 mt-2 flex w-56 flex-col gap-0.5 rounded-2xl border border-white/10 bg-surface-container/95 p-space-xs shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-xl">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    onNavigate('profile')
+                  }}
+                  className="flex cursor-pointer items-center gap-space-sm rounded-lg px-space-sm py-space-xs text-body-sm text-on-surface hover:bg-surface-container-high"
+                >
+                  <Icon name="account_circle" size={18} />
+                  Hồ sơ cá nhân
+                </button>
                 <button
                   type="button"
                   role="menuitem"

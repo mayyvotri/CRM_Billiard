@@ -168,23 +168,21 @@ describe('RewardShop (M13: GET /rewards, POST /rewards/{id}/redeem, GET /me/rede
     )
   })
 
-  it('danh mục: mặc định chỉ quà đủ điểm (affordable=true); thẻ quà có điểm, tồn kho, hạn nhận', async () => {
+  it('danh mục: hiện toàn bộ kho quà (không lọc khoảng điểm / đủ điểm); thẻ quà có điểm, tồn kho, hạn nhận', async () => {
     const { rewardCalls } = setup()
     const c = await card('01 Giờ chơi Bida Pocket tiêu chuẩn')
-    expect(rewardCalls[0]).toEqual({ affordable: 'true', page: '1', limit: '12' })
-    expect(screen.getByRole('checkbox', { name: /Chỉ hiện quà đủ điểm đổi \(≤ 1\.250 điểm\)/ })).toBeChecked()
+    expect(rewardCalls[0]).toEqual({ page: '1', limit: '12' })
+    expect(screen.queryByRole('checkbox', { name: /Chỉ hiện quà đủ điểm đổi/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Khoảng điểm' })).not.toBeInTheDocument()
     expect(c).toHaveTextContent('450 điểm')
     expect(c).toHaveTextContent('Còn 35 phần')
     expect(c).toHaveTextContent('Hạn nhận: 30 ngày')
     expect(within(await card('Găng tay Predator')).getByText('Chỉ còn 12 phần')).toBeInTheDocument()
   })
 
-  it('bỏ "chỉ quà đủ điểm": thẻ thiếu điểm có tiến độ + nút khoá "Còn thiếu N điểm"; hết hàng khoá "Hết quà"', async () => {
-    const { rewardCalls, user } = setup()
-    await catalog()
-    await user.click(screen.getByRole('checkbox', { name: /Chỉ hiện quà đủ điểm đổi/ }))
+  it('quà thiếu điểm có tiến độ + nút khoá "Còn thiếu N điểm"; hết hàng khoá "Hết quà"', async () => {
+    setup()
     const b = await card('Bao gậy Bida 2x4')
-    expect(rewardCalls.at(-1)).toEqual({ page: '1', limit: '12' })
     expect(b).toHaveTextContent('Cần 1.500 điểm')
     expect(b).toHaveTextContent('Tích lũy: 1.250 / 1.500')
     expect(within(b).getByRole('progressbar', { name: 'Tiến độ tích điểm' })).toHaveAttribute('aria-valuenow', '83')
@@ -208,23 +206,17 @@ describe('RewardShop (M13: GET /rewards, POST /rewards/{id}/redeem, GET /me/rede
     expect(within(l).getByRole('button', { name: /Đổi quà ngay/ })).toBeEnabled()
   })
 
-  it('chip khoảng điểm + ô tìm kiếm gửi đúng tham số, về trang 1', async () => {
+  it('chỉ còn ô tìm kiếm: gõ → gửi q (đã cắt khoảng trắng), về trang 1', async () => {
     const { rewardCalls, user } = setup()
     await catalog()
-    await user.click(screen.getByRole('button', { name: '200 - 500 điểm' }))
-    await waitFor(() => expect(rewardCalls.at(-1)).toEqual({ minPoints: '200', maxPoints: '500', affordable: 'true', page: '1', limit: '12' }))
-    await user.click(screen.getByRole('button', { name: 'Dưới 200 điểm' }))
-    await waitFor(() => expect(rewardCalls.at(-1)).toEqual({ maxPoints: '199', affordable: 'true', page: '1', limit: '12' }))
-    await user.click(screen.getByRole('button', { name: 'Trên 1.000 điểm' }))
-    await waitFor(() => expect(rewardCalls.at(-1)).toEqual({ minPoints: '1001', affordable: 'true', page: '1', limit: '12' }))
     await user.type(screen.getByRole('searchbox', { name: 'Tìm quà tặng' }), ' găng ')
-    await waitFor(() => expect(rewardCalls.at(-1)).toEqual({ q: 'găng', minPoints: '1001', affordable: 'true', page: '1', limit: '12' }))
+    await waitFor(() => expect(rewardCalls.at(-1)).toEqual({ q: 'găng', page: '1', limit: '12' }))
   })
 
-  it('không có quà phù hợp khi đang lọc "đủ điểm" → gợi ý bỏ lọc', async () => {
+  it('không có quà phù hợp → báo trống, không gợi ý bỏ lọc', async () => {
     setup({ rewards: () => HttpResponse.json({ success: true, data: [], meta: { page: 1, limit: 12, total: 0, pointBalance: 1250 } }) })
     expect(await screen.findByText('Không có quà nào phù hợp.')).toBeInTheDocument()
-    expect(screen.getByText(/Thử bỏ chọn "Chỉ hiện quà đủ điểm đổi"/)).toBeInTheDocument()
+    expect(screen.queryByText(/Thử bỏ chọn/)).not.toBeInTheDocument()
   })
 
   it('modal xác nhận: số dư, điểm trừ, số dư còn lại, hạn nhận; "Hủy bỏ" → không gọi API', async () => {

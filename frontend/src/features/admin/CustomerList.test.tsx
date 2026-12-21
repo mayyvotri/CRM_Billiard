@@ -314,11 +314,13 @@ describe('CustomerList (M19, UC-10/11/12)', () => {
     expect(localStorage.getItem('accessToken')).toBeNull()
   })
 
-  it('sidebar: "Danh sách hội viên" đang chọn; Staff không thấy mục Dashboard', async () => {
+  it('sidebar: Staff dùng chung menu thu ngân (không đổi sang menu quản trị); "Danh sách hội viên" đang chọn', async () => {
     useList()
     renderList(STAFF)
-    const menu = screen.getByRole('complementary', { name: 'Menu quản trị' })
+    expect(screen.queryByRole('complementary', { name: 'Menu quản trị' })).not.toBeInTheDocument()
+    const menu = screen.getByRole('complementary', { name: 'Menu nhân viên' })
     expect(within(menu).getByRole('button', { name: 'Danh sách hội viên' })).toHaveAttribute('aria-current', 'page')
+    expect(within(menu).getByRole('button', { name: 'Dashboard của tôi' })).toBeInTheDocument()
     expect(within(menu).queryByRole('button', { name: 'Bàn & Doanh thu' })).not.toBeInTheDocument()
     await screen.findByRole('checkbox', { name: 'Chọn KH000123' })
   })

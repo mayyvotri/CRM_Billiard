@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { QRCodeSVG } from 'qrcode.react'
 import type { AuthUser } from '../../api/auth'
 import { getSavedSession } from '../../api/client'
 import type { MyCustomer } from '../../api/me'
@@ -15,25 +14,25 @@ import CustomerRail from './CustomerRail'
 import LiquidBackground from './LiquidBackground'
 import StoreSwitcher from './StoreSwitcher'
 
-// Khung chung cho các màn khách hàng theo Stitch: header (menu, điểm, QR, đăng xuất), footer, modal QR.
+// Khung chung cho các màn khách hàng theo Stitch: header (menu, điểm, đăng xuất), footer.
+// Mã QR hội viên tại quầy đã bỏ (21/12/2026): tích điểm khớp theo số điện thoại.
 
 // notifications: Trung tâm thông báo (M14), mở từ chuông, không có trên menu chính
 // profile: Hồ sơ cá nhân (UC-07), mở từ khối tên / điểm trên header
-export type CustomerPage = 'home' | 'wallet' | 'vouchers' | 'rewards' | 'notifications' | 'profile'
+// 'my-vouchers' = màn Săn Voucher mở sẵn tab "Voucher của tôi"
+export type CustomerPage = 'home' | 'wallet' | 'vouchers' | 'my-vouchers' | 'rewards' | 'notifications' | 'profile'
 
 type Props = {
   page: CustomerPage
   customer: MyCustomer | null // null khi đang tải / lỗi
   onNavigate: (page: CustomerPage) => void
   onLogout: () => void
-  qrOpen: boolean
-  onQrOpenChange: (open: boolean) => void
   children: ReactNode
 }
 
 type StoreBrandInfo = { name: string; logoUrl: string | null }
 
-export default function CustomerLayout({ page, customer, onNavigate, onLogout, qrOpen, onQrOpenChange, children }: Props) {
+export default function CustomerLayout({ page, customer, onNavigate, onLogout, children }: Props) {
   // Thương hiệu quán đang chọn (tên + logo) ở góc trái: lấy mới mỗi lần mở trang → quán đổi tên / logo là thấy ngay
   const [brand, setBrand] = useState<StoreBrandInfo | null>(null)
   useEffect(() => {
@@ -69,7 +68,6 @@ export default function CustomerLayout({ page, customer, onNavigate, onLogout, q
         page={page}
         customer={customer}
         onNavigate={onNavigate}
-        onShowQr={() => onQrOpenChange(true)}
         onLogout={onLogout}
         onComingSoon={setComingSoon}
         brand={brand}
@@ -77,7 +75,6 @@ export default function CustomerLayout({ page, customer, onNavigate, onLogout, q
       <main className="animate-page-in mx-auto w-full max-w-[1360px] flex-1 px-space-md py-space-lg lg:px-space-lg">{children}</main>
       <Footer />
       </div>
-      {qrOpen && customer && <QrModal customer={customer} storeName={brand?.name ?? 'Điểm Hẹn'} onClose={() => onQrOpenChange(false)} />}
       {comingSoon && <ComingSoonModal feature={comingSoon} onClose={() => setComingSoon(null)} />}
     </div>
   )
@@ -97,7 +94,6 @@ function Header({
   page,
   customer,
   onNavigate,
-  onShowQr,
   onLogout,
   onComingSoon,
   brand,
@@ -106,7 +102,6 @@ function Header({
   customer: MyCustomer | null
   brand: StoreBrandInfo | null
   onNavigate: (page: CustomerPage) => void
-  onShowQr: () => void
   onLogout: () => void
   onComingSoon: (feature: string) => void
 }) {
@@ -132,6 +127,8 @@ function Header({
           </div>
         </div>
 
+        {/* Giữa header (màn ≥ lg): hoạt cảnh bida trang trí */}
+        <HeaderBilliards />
 
         <div className="flex shrink-0 items-center gap-space-sm">
           {/* Nhiều quán: chọn / tham gia quán (ẩn khi hệ thống chỉ có 1 quán) */}
@@ -156,7 +153,6 @@ function Header({
               avatarUrl={avatarUrl}
               items={[
                 { label: 'Hồ sơ cá nhân', icon: 'profile', onSelect: () => onNavigate('profile') },
-                { label: 'Mã QR thẻ thành viên', icon: 'qr', onSelect: onShowQr },
                 { label: 'Hỗ trợ', icon: 'help', onSelect: () => onComingSoon('Hỗ trợ') },
               ]}
               onLogout={onLogout}
@@ -195,6 +191,106 @@ function Header({
         })}
       </nav>
     </header>
+  )
+}
+
+// Hoạt cảnh bida trên header (màn ≥ lg, chỉ trang trí): cơ kéo chậm rồi đánh → bi trắng lăn, giảm tốc, chạm bi 8 → bi 8 lăn vào lỗ, lặp lại.
+// Bi "lăn": chấm trên mặt bi (lặp lại mỗi 37.7 = chu vi bi) trượt qua mặt bi, bị cắt theo hình tròn của bi.
+// SVG + CSS (styles/animations.css, class hdr-*). Bật "giảm chuyển động" thì đứng yên.
+function HeaderBilliards() {
+  return (
+    <div data-testid="header-billiards" aria-hidden="true" className="pointer-events-none hidden min-w-0 flex-1 items-center justify-center px-space-sm lg:flex">
+      <svg viewBox="0 0 420 44" className="h-10 w-full max-w-[420px] drop-shadow-[0_4px_10px_rgba(0,0,0,0.35)]">
+        <defs>
+          <linearGradient id="hdr-felt" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#13704a" />
+            <stop offset="1" stopColor="#0a4a30" />
+          </linearGradient>
+          <linearGradient id="hdr-wood" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stopColor="#3b1d0c" />
+            <stop offset="0.7" stopColor="#a8642a" />
+            <stop offset="1" stopColor="#f2d4a0" />
+          </linearGradient>
+          <radialGradient id="hdr-shine" cx="0.35" cy="0.3" r="0.7">
+            <stop offset="0" stopColor="#ffffff" stopOpacity="0.9" />
+            <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+          </radialGradient>
+          <clipPath id="hdr-clip-white">
+            <circle cx="76" cy="22" r="6" />
+          </clipPath>
+          <clipPath id="hdr-clip-eight">
+            <circle cx="250" cy="22" r="6" />
+          </clipPath>
+        </defs>
+        {/* Bàn: băng gỗ + mặt nỉ + 2 lỗ */}
+        <rect x="4" y="6" width="412" height="32" rx="16" fill="#4a2410" />
+        <rect x="9" y="10" width="402" height="24" rx="12" fill="url(#hdr-felt)" />
+        <circle cx="20" cy="22" r="6.5" fill="#050505" />
+        <circle cx="400" cy="22" r="7" fill="#050505" />
+        <circle className="hdr-flash" cx="400" cy="22" r="9" fill="none" stroke="#fbbf24" strokeWidth="1.5" />
+        {/* Cây cơ */}
+        <g className="hdr-cue">
+          <rect x="-40" y="20.6" width="104" height="2.8" rx="1.4" fill="url(#hdr-wood)" />
+          <rect x="63" y="20.8" width="3" height="2.4" rx="1" fill="#60a5fa" />
+        </g>
+        {/* Bi trắng: bóng đổ + thân bi + chấm đỏ trượt qua mặt bi (lăn) + vệt sáng cố định */}
+        <g className="hdr-white">
+          <ellipse cx="77.5" cy="25" rx="6" ry="3" fill="#000000" opacity="0.35" />
+          <circle cx="76" cy="22" r="6" fill="#f1f5f9" />
+          <g clipPath="url(#hdr-clip-white)">
+            <g className="hdr-white-roll">
+              <circle cx="76" cy="20.6" r="1.5" fill="#dc2626" />
+              <circle cx="38.3" cy="20.6" r="1.5" fill="#dc2626" />
+              <circle cx="0.6" cy="20.6" r="1.5" fill="#dc2626" />
+              <circle cx="-37.1" cy="20.6" r="1.5" fill="#dc2626" />
+              <circle cx="-74.8" cy="20.6" r="1.5" fill="#dc2626" />
+              <circle cx="-112.5" cy="20.6" r="1.5" fill="#dc2626" />
+            </g>
+          </g>
+          <circle cx="76" cy="22" r="6" fill="url(#hdr-shine)" />
+        </g>
+        {/* Bi số 8 */}
+        <g className="hdr-eight">
+          <ellipse cx="251.5" cy="25" rx="6" ry="3" fill="#000000" opacity="0.35" />
+          <circle cx="250" cy="22" r="6" fill="#111111" />
+          <g clipPath="url(#hdr-clip-eight)">
+            <g className="hdr-eight-roll">
+              <g>
+                <circle cx="250" cy="21.2" r="2.7" fill="#f8fafc" />
+                <text x="250" y="22.8" textAnchor="middle" fontSize="4.2" fontWeight="700" fill="#111111">
+                  8
+                </text>
+              </g>
+              <g>
+                <circle cx="212.3" cy="21.2" r="2.7" fill="#f8fafc" />
+                <text x="212.3" y="22.8" textAnchor="middle" fontSize="4.2" fontWeight="700" fill="#111111">
+                  8
+                </text>
+              </g>
+              <g>
+                <circle cx="174.6" cy="21.2" r="2.7" fill="#f8fafc" />
+                <text x="174.6" y="22.8" textAnchor="middle" fontSize="4.2" fontWeight="700" fill="#111111">
+                  8
+                </text>
+              </g>
+              <g>
+                <circle cx="136.9" cy="21.2" r="2.7" fill="#f8fafc" />
+                <text x="136.9" y="22.8" textAnchor="middle" fontSize="4.2" fontWeight="700" fill="#111111">
+                  8
+                </text>
+              </g>
+              <g>
+                <circle cx="99.2" cy="21.2" r="2.7" fill="#f8fafc" />
+                <text x="99.2" y="22.8" textAnchor="middle" fontSize="4.2" fontWeight="700" fill="#111111">
+                  8
+                </text>
+              </g>
+            </g>
+          </g>
+          <circle cx="250" cy="22" r="6" fill="url(#hdr-shine)" />
+        </g>
+      </svg>
+    </div>
   )
 }
 
@@ -254,7 +350,8 @@ function HeaderGreeting({ customer }: { customer: MyCustomer }) {
 }
 
 // Hộp thoại "Sắp ra mắt" cho tính năng chưa làm (vd Đặt bàn). Đóng bằng nút, Esc hoặc bấm nền.
-function ComingSoonModal({ feature, onClose }: { feature: string; onClose: () => void }) {
+// Dùng chung với khung nhân viên (StaffLayout); title đổi được (vd "Chuẩn bị ra mắt!").
+export function ComingSoonModal({ feature, title = 'Sắp ra mắt!', onClose }: { feature: string; title?: string; onClose: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
@@ -285,7 +382,7 @@ function ComingSoonModal({ feature, onClose }: { feature: string; onClose: () =>
           <Icon name="rocket_launch" size={28} />
         </div>
         <h2 id="coming-soon-title" className="text-headline-sm text-on-surface">
-          Sắp ra mắt!
+          {title}
         </h2>
         <p id="coming-soon-desc" className="mt-1 text-body-sm text-on-surface-variant">
           Tính năng <strong className="text-on-surface">{feature}</strong> đang được hoàn thiện và sẽ sớm có mặt. Hẹn gặp bạn
@@ -328,53 +425,6 @@ function Footer() {
         </div>
       </div>
     </footer>
-  )
-}
-
-function QrModal({ customer, storeName, onClose }: { customer: MyCustomer; storeName: string; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
-  return (
-    <div className="animate-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-space-md backdrop-blur-sm" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="qr-modal-title"
-        onClick={(e) => e.stopPropagation()}
-        className="animate-dialog-in relative w-full max-w-sm rounded-xl bg-surface-container-lowest p-space-lg text-center shadow-xl"
-      >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Đóng"
-          className="absolute top-3 right-3 flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-low"
-        >
-          <Icon name="close" size={20} />
-        </button>
-        <div className="mx-auto mb-space-sm flex h-12 w-12 items-center justify-center rounded-full bg-primary-fixed text-on-primary-fixed">
-          <Icon name="qr_code_scanner" size={24} />
-        </div>
-        <h2 id="qr-modal-title" className="text-headline-sm text-on-surface">
-          Mã thẻ hội viên điện tử
-        </h2>
-        <p className="mt-1 text-body-sm text-on-surface-variant">
-          Đưa mã QR này cho nhân viên thu ngân {storeName} để tích điểm.
-        </p>
-        <div className="mx-auto my-space-md w-fit rounded-xl bg-surface-container-low p-3">
-          <QRCodeSVG value={customer.customerCode} size={220} level="M" fgColor="#1a0508" marginSize={2} />
-        </div>
-        <div className="font-mono text-headline-sm font-bold tracking-wider text-primary">{customer.customerCode}</div>
-        <div className="text-caption text-on-surface-variant uppercase">
-          {customer.fullName} · {tierLabel(customer.customerTier)}
-        </div>
-      </div>
-    </div>
   )
 }
 

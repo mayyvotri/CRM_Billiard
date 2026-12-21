@@ -472,6 +472,7 @@ export function PhoneRequiredForm({ user, onDone, onLogout }: { user: AuthUser; 
   const [formError, setFormError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null) // số đang chờ khách xác nhận
   const [saving, setSaving] = useState(false)
+  const isCustomer = user.role === 'CUSTOMER'
 
   function handleSubmit(ev: FormEvent) {
     ev.preventDefault()
@@ -502,7 +503,11 @@ export function PhoneRequiredForm({ user, onDone, onLogout }: { user: AuthUser; 
         }
       }
       if (err instanceof ApiError && reason === 'PHONE_TAKEN')
-        return setError('Số điện thoại này đã được dùng cho tài khoản tích điểm khác. Vui lòng nhập số khác hoặc liên hệ thu ngân.')
+        return setError(
+          isCustomer
+            ? 'Số điện thoại này đã được dùng cho tài khoản tích điểm khác. Vui lòng nhập số khác hoặc liên hệ thu ngân.'
+            : 'Số điện thoại này đã được dùng cho tài khoản khác. Vui lòng nhập số khác.',
+        )
       if (err instanceof ApiError && err.code === 'VALIDATION_ERROR') return setError(err.details[0]?.message ?? 'Số điện thoại không hợp lệ.')
       setFormError(err instanceof ApiError ? errorMessage(err) : DEFAULT_ERROR)
     } finally {
@@ -515,8 +520,10 @@ export function PhoneRequiredForm({ user, onDone, onLogout }: { user: AuthUser; 
       <section aria-label="Cập nhật số điện thoại" className={`${glassCardClass} animate-fade-slide-up relative z-10 mx-auto w-full max-w-[480px]`}>
         <GlassTitle>Cập nhật số điện thoại</GlassTitle>
         <p className="-mt-2 text-center text-body-sm text-slate-300">
-          Xin chào <strong className="text-white">{user.fullName}</strong>! Nhập số điện thoại bạn dùng khi thanh toán tại quầy để được
-          tự động tích điểm vào tài khoản.
+          Xin chào <strong className="text-white">{user.fullName}</strong>!{' '}
+          {isCustomer
+            ? 'Nhập số điện thoại bạn dùng khi thanh toán tại quầy để được tự động tích điểm vào tài khoản.'
+            : 'Tài khoản của bạn chưa có số điện thoại. Vui lòng cập nhật để tiếp tục sử dụng hệ thống.'}
         </p>
 
         <form onSubmit={handleSubmit} noValidate className="space-y-space-md">
@@ -547,14 +554,14 @@ export function PhoneRequiredForm({ user, onDone, onLogout }: { user: AuthUser; 
 
       {confirming &&
         createPortal(
-          <PhoneConfirmDialog phone={confirming} busy={saving} onConfirm={() => void save()} onCancel={() => setConfirming(null)} />,
+          <PhoneConfirmDialog phone={confirming} customer={isCustomer} busy={saving} onConfirm={() => void save()} onCancel={() => setConfirming(null)} />,
           document.body,
         )}
     </GlassPage>
   )
 }
 
-function PhoneConfirmDialog({ phone, busy, onConfirm, onCancel }: { phone: string; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+function PhoneConfirmDialog({ phone, customer, busy, onConfirm, onCancel }: { phone: string; customer: boolean; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
   return (
     <div className="fixed inset-0 z-[120] flex items-end justify-center p-4 sm:items-center">
       <div aria-hidden="true" className="animate-backdrop-in absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={busy ? undefined : onCancel} />
@@ -571,10 +578,17 @@ function PhoneConfirmDialog({ phone, busy, onConfirm, onCancel }: { phone: strin
         <p className="my-4 text-center font-mono text-[26px] font-bold tracking-wider text-white">{phone}</p>
         <div id="phone-confirm-desc" className="flex gap-3 rounded-xl border border-amber-300/40 bg-amber-400/10 p-3 text-[13px] leading-snug text-amber-100">
           <Icon name="warning" size={20} className="mt-0.5 text-amber-300" />
-          <p>
-            Số điện thoại này dùng để liên kết với <strong>tài khoản tích điểm</strong> tại quầy. Vui lòng nhập đúng số của bạn: nhập sai bạn sẽ
-            không được cộng điểm, và muốn đổi lại phải xác nhận qua email.
-          </p>
+          {customer ? (
+            <p>
+              Số điện thoại này dùng để liên kết với <strong>tài khoản tích điểm</strong> tại quầy. Vui lòng nhập đúng số của bạn: nhập sai bạn sẽ
+              không được cộng điểm, và muốn đổi lại phải xác nhận qua email.
+            </p>
+          ) : (
+            <p>
+              Số điện thoại này được gắn với <strong>tài khoản của bạn</strong> để liên hệ khi cần. Vui lòng nhập đúng số: muốn đổi lại phải xác
+              nhận qua email.
+            </p>
+          )}
         </div>
         <div className="mt-5 grid grid-cols-2 gap-3">
           <button type="button" onClick={onCancel} disabled={busy} className="cursor-pointer rounded-xl border border-white/20 py-2.5 font-semibold text-white hover:bg-white/10 disabled:opacity-60">

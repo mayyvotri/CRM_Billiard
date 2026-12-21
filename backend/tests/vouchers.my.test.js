@@ -166,3 +166,85 @@ describe('GET /vouchers/my (UC-47)', () => {
     assert.equal(res.status, 423);
   });
 });
+
+// OTP 6 số cho voucher (21/12/2026): POST /vouchers/my/:id/otp (khách) + GET /vouchers/by-otp/:otp (thu ngân)
+describe('OTP voucher: POST /vouchers/my/:id/otp + GET /vouchers/by-otp/:otp', () => {
+  before(startTestDB);
+  after(stopTestDB);
+  beforeEach(clearDB);
+
+  const STAFF = `Bearer ${signToken({ role: 'STAFF', permissions: ['customer.read'] })}`;
+  const otpOf = (id, token) => request(app).post(`/api/v1/vouchers/my/${id}/otp`).set('Authorization', token);
+  const byOtp = (otp, token = STAFF) => request(app).get(`/api/v1/vouchers/by-otp/${otp}`).set('Authorization', token);
+
+  async function seedOne(extra = {}) {
+    const c = await makeCustomer();
+    const v = await Voucher.create({ name: 'Giảm 20.000đ', discountType: 'FIXED', discountValue: 20000, minInvoiceAmount: 150000, validDurationDays: 7 });
+    const doc = await CustomerVoucher.create(cv(c._id, v._id, extra));
+    return { c, v, doc };
+  }
+
+  it('201: OTP đúng 6 chữ số, sống 10 phút; DB chỉ lưu bản băm; thu ngân tra ra đúng voucher', async () => {
+    const { c, doc } = await seedOne();
+    const res = await otpOf(doc._id, auth(c._id));
+    assert.equal(res.status, 201);
+    const { otp, expiresAt, ttlSeconds } = res.body.data;
+    assert.match(otp, /^\d{6}$/);
+    assert.equal(ttlSeconds, 600);
+    assert.ok(Math.abs(new Date(expiresAt).getTime() - (Date.now() + 600_000)) < 5000);
+    const saved = await CustomerVoucher.findById(doc._id).lean();
+    assert.ok(saved.otpHash && saved.otpHash !== otp && !saved.otpHash.includes(otp));
+
+    const found = await byOtp(otp);
+    assert.equal(found.status, 200);
+    assert.equal(found.body.data.id, doc._id.toString());
+    assert.equal(found.body.data.voucherCode, doc.voucherCode);
+    assert.equal(found.body.data.status, 'AVAILABLE');
+    assert.equal(found.body.data.customer.customerCode, c.customerCode);
+  });
+
+  it('lấy OTP mới → OTP cũ hết hiệu lực', async () => {
+    const { c, doc } = await seedOne();
+    const first = (await otpOf(doc._id, auth(c._id))).body.data.otp;
+    let second = (await otpOf(doc._id, auth(c._id))).body.data.otp;
+    while (second === first) second = (await otpOf(doc._id, auth(c._id))).body.data.otp;
+    assert.equal((await byOtp(first)).status, 404);
+    assert.equal((await byOtp(second)).status, 200);
+  });
+
+  it('OTP hết hạn → 404; voucher đã dùng → OTP bị xoá khỏi tra cứu', async () => {
+    const { c, doc } = await seedOne();
+    const otp = (await otpOf(doc._id, auth(c._id))).body.data.otp;
+    await CustomerVoucher.updateOne({ _id: doc._id }, { $set: { otpExpiresAt: new Date(Date.now() - 1000) } });
+    const r = await byOtp(otp);
+    assert.equal(r.status, 404);
+    assert.equal(r.body.error.code, 'NOT_FOUND');
+  });
+
+  it('409 voucher không còn dùng được (đã dùng / quá hạn / khoá)', async () => {
+    for (const extra of [{ status: 'REDEEMED', usedAt: new Date() }, { expiresInDays: -1 }, { status: 'LOCKED' }]) {
+      await clearDB();
+      const { c, doc } = await seedOne(extra);
+      const res = await otpOf(doc._id, auth(c._id));
+      assert.equal(res.status, 409);
+      assert.equal(res.body.error.details[0].reason, 'VOUCHER_NOT_USABLE');
+    }
+  });
+
+  it('404 voucher của khách khác (chặn IDOR); 400 id sai; 401; 403 không phải khách', async () => {
+    const { doc } = await seedOne();
+    const other = await makeCustomer();
+    assert.equal((await otpOf(doc._id, auth(other._id))).status, 404);
+    assert.equal((await otpOf('abc', auth(other._id))).status, 400);
+    assert.equal((await request(app).post(`/api/v1/vouchers/my/${doc._id}/otp`)).status, 401);
+    assert.equal((await otpOf(doc._id, STAFF)).status, 403);
+  });
+
+  it('tra theo OTP: 400 không đủ 6 số; 401; 403 khách; 404 không có', async () => {
+    assert.equal((await byOtp('12345')).status, 400);
+    assert.equal((await byOtp('12a456')).status, 400);
+    assert.equal((await request(app).get('/api/v1/vouchers/by-otp/123456')).status, 401);
+    assert.equal((await byOtp('123456', auth(new Types.ObjectId()))).status, 403);
+    assert.equal((await byOtp('123456')).status, 404);
+  });
+});

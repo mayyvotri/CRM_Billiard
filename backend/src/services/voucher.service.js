@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import { CustomerVoucher, CUSTOMER_VOUCHER_STATUS } from '../models/CustomerVoucher.js';
 import { Campaign } from '../models/Campaign.js';
 import { Customer } from '../models/Customer.js';
+import { AuditLog } from '../models/AuditLog.js';
 import { AppError } from '../utils/AppError.js';
 import { maskPhone } from '../utils/phone.js';
 import { customerSearchFilter } from './customer.service.js';
@@ -207,4 +209,117 @@ export async function searchCustomerVouchers({ q, limit }, viewer, now = new Dat
   const seen = new Set();
   const cvs = [...codeHits, ...customerHits].filter((cv) => cv && !seen.has(cv.id) && seen.add(cv.id)).slice(0, limit);
   return toLookupDTOs(cvs, viewer, now);
+}
+
+// ---------------- OTP voucher (21/12/2026): khách lấy mã 6 số, thu ngân nhập để tra voucher ----------------
+export const VOUCHER_OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_MAX_TRIES = 8;
+
+/** HMAC-SHA256 (khoá bí mật của server) → không đoán ngược 6 số từ DB. */
+export const hashVoucherOtp = (otp) =>
+  crypto.createHmac('sha256', process.env.JWT_ACCESS_SECRET ?? 'voucher-otp').update(`voucher-otp:${otp}`).digest('hex');
+
+/**
+ * Khách lấy mã OTP 6 số cho 1 voucher CÒN DÙNG ĐƯỢC của chính mình (sống 10 phút, lấy lại → mã cũ mất hiệu lực).
+ * OTP không trùng với OTP đang hiệu lực khác trong quán (unique index storeId + otpHash).
+ * Lỗi: FORBIDDEN (không phải khách), NOT_FOUND (không phải voucher của mình), INVALID_STATE (đã dùng / hết hạn / khoá).
+ * @param {object} actor req.user
+ * @param {string} id customerVoucher id
+ */
+export async function issueVoucherOtp(actor, id, now = new Date()) {
+  const customer = await getActiveCustomerOf(actor);
+  const cv = await CustomerVoucher.findOne({ _id: id, customerId: customer._id });
+  if (!cv) throw new AppError('NOT_FOUND', 'Không tìm thấy voucher');
+  const status = effectiveStatus(cv, now);
+  if (status !== 'AVAILABLE') {
+    throw new AppError('INVALID_STATE', 'Voucher không còn dùng được', [{ field: 'status', reason: 'VOUCHER_NOT_USABLE', status }]);
+  }
+  const expiresAt = new Date(Math.min(now.getTime() + VOUCHER_OTP_TTL_MS, cv.expiresAt.getTime()));
+  for (let i = 0; i < OTP_MAX_TRIES; i += 1) {
+    const otp = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+    const otpHash = hashVoucherOtp(otp);
+    // Giải phóng OTP trùng đã hết hạn của voucher khác (để unique index không chặn oan)
+    await CustomerVoucher.updateMany({ otpHash, otpExpiresAt: { $lte: now } }, { $set: { otpHash: null, otpExpiresAt: null } });
+    try {
+      // Chỉ cấp khi voucher vẫn AVAILABLE (chống race với lúc thu ngân đang giữ mã cho hoá đơn)
+      const r = await CustomerVoucher.updateOne({ _id: cv._id, status: 'AVAILABLE' }, { $set: { otpHash, otpExpiresAt: expiresAt } });
+      if (!r.matchedCount) throw new AppError('INVALID_STATE', 'Voucher không còn dùng được', [{ field: 'status', reason: 'VOUCHER_NOT_USABLE' }]);
+      return { otp, expiresAt: expiresAt.toISOString(), ttlSeconds: Math.round((expiresAt - now) / 1000) };
+    } catch (err) {
+      if (err?.code !== 11000) throw err; // trùng OTP đang hiệu lực của voucher khác → thử số khác
+    }
+  }
+  throw new AppError('INTERNAL_ERROR', 'Không tạo được mã OTP, vui lòng thử lại');
+}
+
+/**
+ * Thu ngân tra voucher theo OTP 6 số khách đọc (quyền customer.read), trong quán đang làm việc.
+ * OTP sai / hết hạn → NOT_FOUND. Trả cùng dạng với tra theo mã (kèm voucherCode để gắn vào hoá đơn).
+ */
+export async function findCustomerVoucherByOtp(otp, viewer, now = new Date()) {
+  const cv = await CustomerVoucher.findOne({ otpHash: hashVoucherOtp(otp), otpExpiresAt: { $gt: now } }).populate('voucherId');
+  if (!cv) throw new AppError('NOT_FOUND', 'Mã OTP không đúng hoặc đã hết hạn');
+  return (await toLookupDTOs([cv], viewer, now))[0];
+}
+
+// ===================== Xác nhận dùng voucher tại quầy (quét QR / OTP) =====================
+
+/** Số tiền giảm của 1 voucher cho hoá đơn orderAmount (VND, làm tròn xuống, không vượt quá hoá đơn). */
+export function counterDiscountOf(v, orderAmount) {
+  const raw = v.discountType === 'PERCENT' ? Math.floor((orderAmount * v.discountValue) / 100) : v.discountValue;
+  const capped = v.discountType === 'PERCENT' && v.maxDiscountAmount ? Math.min(raw, v.maxDiscountAmount) : raw;
+  return Math.min(capped, orderAmount);
+}
+
+/**
+ * Thu ngân xác nhận khách đã dùng voucher tại quầy (sau khi quét QR / nhập OTP), quyền voucher.verify.
+ * AVAILABLE → REDEEMED bằng update có điều kiện (2 máy cùng bấm: chỉ 1 máy thành công), xoá OTP, ghi verifiedBy/usedAt
+ * (tính vào KPI "Voucher & Quà đã giao" của nhân viên). Mẫu có "HĐ tối thiểu" → bắt buộc orderAmount và phải đủ mức.
+ * Lỗi: NOT_FOUND; VOUCHER_ALREADY_USED (đã dùng); VOUCHER_EXPIRED (hết hạn); INVALID_STATE (đang giữ cho HĐ / khoá / huỷ,
+ * hoặc vừa bị máy khác xác nhận); VALIDATION_ERROR (thiếu số tiền HĐ); VOUCHER_NOT_APPLICABLE (HĐ chưa đủ mức tối thiểu).
+ * @param {string} id customerVoucher id
+ * @param {{ orderAmount?: number }} input
+ */
+export async function redeemAtCounter(id, { orderAmount }, { actor, requestId }, now = new Date()) {
+  const cv = await CustomerVoucher.findById(id).populate('voucherId');
+  if (!cv) throw new AppError('NOT_FOUND', 'Không tìm thấy voucher');
+  const status = effectiveStatus(cv, now);
+  if (status === 'REDEEMED') throw new AppError('VOUCHER_ALREADY_USED', 'Voucher đã được sử dụng', [{ field: 'id', reason: 'ALREADY_REDEEMED' }]);
+  if (status === 'EXPIRED') throw new AppError('VOUCHER_EXPIRED', 'Voucher đã hết hạn', [{ field: 'id', reason: 'EXPIRED' }]);
+  if (status !== 'AVAILABLE') {
+    const message = status === 'RESERVED' ? 'Voucher đang được giữ cho một hóa đơn khác' : status === 'LOCKED' ? 'Voucher đang bị khóa' : 'Voucher đã bị hủy';
+    throw new AppError('INVALID_STATE', message, [{ field: 'id', reason: `VOUCHER_${status}`, status }]);
+  }
+  const tpl = cv.voucherId;
+  const min = tpl?.minInvoiceAmount ?? 0;
+  if (min > 0 && orderAmount === undefined) {
+    const message = 'Voucher yêu cầu hóa đơn tối thiểu, nhập số tiền hóa đơn để kiểm tra';
+    throw new AppError('VALIDATION_ERROR', message, [{ field: 'body.orderAmount', message }]);
+  }
+  if (orderAmount !== undefined && orderAmount < min) {
+    throw new AppError('VOUCHER_NOT_APPLICABLE', `Hóa đơn chưa đủ ${min.toLocaleString('vi-VN')}đ để dùng voucher này`, [
+      { field: 'body.orderAmount', reason: 'MIN_INVOICE_NOT_MET', minInvoiceAmount: min },
+    ]);
+  }
+  const discountAmount = orderAmount !== undefined && tpl ? counterDiscountOf(tpl, orderAmount) : null;
+
+  const updated = await CustomerVoucher.findOneAndUpdate(
+    { _id: cv._id, status: 'AVAILABLE', expiresAt: { $gt: now } },
+    { $set: { status: 'REDEEMED', usedAt: now, verifiedBy: actor.id, otpHash: null, otpExpiresAt: null } },
+    { returnDocument: 'after' },
+  ).populate('voucherId');
+  if (!updated) throw new AppError('INVALID_STATE', 'Voucher vừa được xác nhận ở máy khác', [{ field: 'id', reason: 'CONCURRENT_UPDATE' }]);
+
+  // Audit: không lưu thông tin cá nhân của khách
+  await AuditLog.create({
+    actorId: actor.id,
+    action: 'VOUCHER_REDEEM_AT_COUNTER',
+    entityType: 'CustomerVoucher',
+    entityId: cv._id,
+    before: { status: 'AVAILABLE' },
+    after: { status: 'REDEEMED', voucherCode: cv.voucherCode, orderAmount: orderAmount ?? null, discountAmount },
+    requestId,
+  });
+  const [voucher] = await toLookupDTOs([updated], actor, now);
+  return { voucher, orderAmount: orderAmount ?? null, discountAmount };
 }

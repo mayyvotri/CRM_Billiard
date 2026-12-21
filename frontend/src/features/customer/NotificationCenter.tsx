@@ -52,7 +52,6 @@ const errorMessageOf = (err: unknown) => ERROR_MESSAGES[err instanceof ApiError 
 export default function NotificationCenter({ onLogout, onNavigate }: Props) {
   const [customer, setCustomer] = useState<CustomerState>({ status: 'loading' })
   const [customerReload, setCustomerReload] = useState(0)
-  const [qrOpen, setQrOpen] = useState(false)
 
   const [tab, setTab] = useState<NotificationTab>('all')
   const [type, setType] = useState<NotificationType | null>(null)
@@ -174,8 +173,6 @@ export default function NotificationCenter({ onLogout, onNavigate }: Props) {
       customer={customer.status === 'ready' ? customer.data : null}
       onNavigate={onNavigate}
       onLogout={logout}
-      qrOpen={qrOpen}
-      onQrOpenChange={setQrOpen}
     >
       {customer.status === 'error' && (
         <div role="alert" className="animate-slide-down mb-space-lg flex items-center justify-between gap-space-sm rounded-xl bg-error-container px-space-md py-space-sm text-body-sm text-on-error-container">

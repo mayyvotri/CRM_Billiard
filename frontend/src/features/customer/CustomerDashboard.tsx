@@ -1,6 +1,5 @@
 import { CountUp } from '../../components/CountUp'
 import { useEffect, useRef, useState } from 'react'
-import { QRCodeSVG } from 'qrcode.react'
 import { ApiError, clearTokens } from '../../api/client'
 import { listCampaigns } from '../../api/campaigns'
 import type { Campaign } from '../../api/campaigns'
@@ -19,7 +18,6 @@ import {
   ERROR_MESSAGES,
   fmtDate,
   fmtDateTime,
-  fmtPhone,
   fmtPoints,
   fmtSigned,
   greeting,
@@ -29,7 +27,7 @@ import {
 
 // Màn "Trang Chủ Khách Hàng - Điểm Hẹn CRM" (Stitch adde8459ab4d4284b08e196594407621), §9.4.
 // Dữ liệu thật: /me/dashboard (thẻ, QR, hoạt động), /campaigns (banner sự kiện, UC-43),
-// /rewards (quà gợi ý, UC-34), /vouchers/my (số voucher trong "Ví của tôi", UC-47).
+// /rewards (quà gợi ý, UC-34), /vouchers/my (số mã trong "Ví của tôi" → mở "Voucher của tôi" ở màn Săn Voucher, UC-47).
 // Ba khối phụ tải sau khi có hồ sơ, mỗi khối có trạng thái tải/lỗi riêng: một khối lỗi không làm hỏng cả trang.
 // Điểm sắp hết hạn: đặc tả chưa có cơ chế hết hạn điểm → chỉ nhận qua props (mặc định ẩn).
 // Nút của chức năng chưa làm (nhận voucher, đổi quà...) gắn "Sắp ra mắt" (aria-disabled).
@@ -99,7 +97,6 @@ async function loadAvailableVoucherCount(signal: AbortSignal): Promise<number> {
 export default function CustomerDashboard({ onLogout, onNavigate, expiringPoints = null }: Props) {
   const [state, setState] = useState<State>({ status: 'loading' })
   const [reloadKey, setReloadKey] = useState(0)
-  const [qrOpen, setQrOpen] = useState(false)
   // Giữ onLogout mới nhất mà không làm effect tải lại dữ liệu khi App re-render
   const onLogoutRef = useRef(onLogout)
   useEffect(() => {
@@ -148,8 +145,6 @@ export default function CustomerDashboard({ onLogout, onNavigate, expiringPoints
       customer={customer}
       onNavigate={onNavigate}
       onLogout={logout}
-      qrOpen={qrOpen}
-      onQrOpenChange={setQrOpen}
     >
         {state.status === 'loading' && <DashboardSkeleton />}
 
@@ -175,10 +170,9 @@ export default function CustomerDashboard({ onLogout, onNavigate, expiringPoints
             <WelcomeBanner customer={state.data.customer} />
             <div className="stagger grid grid-cols-1 items-start gap-space-lg lg:grid-cols-12">
               <div className="flex flex-col gap-space-lg lg:col-span-5">
-                <MemberCard customer={state.data.customer} onShowQr={() => setQrOpen(true)} />
+                <MemberCard customer={state.data.customer} />
                 <TierProgress />
                 {expiringPoints && expiringPoints.points > 0 && <ExpiringPointsAlert data={expiringPoints} />}
-                <MemberQr customer={state.data.customer} />
                 <QuickActions availableVoucherCount={availableVoucherCount} onNavigate={onNavigate} />
                 <RecentActivity
                   transactions={state.data.recentTransactions}
@@ -222,7 +216,7 @@ function WelcomeBanner({ customer }: { customer: MyCustomer }) {
   )
 }
 
-function MemberCard({ customer, onShowQr }: { customer: MyCustomer; onShowQr: () => void }) {
+function MemberCard({ customer }: { customer: MyCustomer }) {
   return (
     <section
       aria-label="Thẻ hội viên"
@@ -273,47 +267,7 @@ function MemberCard({ customer, onShowQr }: { customer: MyCustomer; onShowQr: ()
             </span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onShowQr}
-          className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-surface-container-lowest/15 px-3 py-1.5 text-body-sm-medium text-on-primary shadow-sm backdrop-blur-md transition-all hover:bg-surface-container-lowest/25 active:scale-95"
-        >
-          <Icon name="qr_code_2" size={18} className="text-secondary-fixed" />
-          Hiện QR
-        </button>
       </div>
-    </section>
-  )
-}
-
-function MemberQr({ customer }: { customer: MyCustomer }) {
-  return (
-    <section className="relative flex flex-col items-center overflow-hidden rounded-xl bg-surface-container-lowest p-space-md text-center shadow-sm">
-      <div className="mb-3 flex w-full items-center justify-between gap-space-sm">
-        <h2 className="text-body-semibold text-on-surface">Mã quét hội viên tại quầy</h2>
-        <span className="rounded-full bg-primary-fixed px-2 py-0.5 text-label-badge text-on-primary-fixed">
-          Tự động tích điểm
-        </span>
-      </div>
-      <div className="mb-3 rounded-xl bg-surface-container-low p-3 shadow-inner">
-        <QRCodeSVG
-          value={customer.customerCode}
-          size={160}
-          level="M"
-          fgColor="#1a0508"
-          bgColor="#ffffff"
-          marginSize={2}
-          role="img"
-          aria-label={`Mã QR hội viên ${customer.customerCode}`}
-        />
-      </div>
-      <div className="font-mono text-headline-sm font-bold tracking-wider text-primary">{customer.customerCode}</div>
-      <div className="font-mono text-body-sm text-on-surface-variant">
-        {customer.phone ? fmtPhone(customer.phone) : 'Chưa có số điện thoại'}
-      </div>
-      <p className="mt-1 max-w-xs text-body-sm text-on-surface-variant">
-        Đưa mã này cho thu ngân quầy POS khi mở/đóng bàn để tích lũy điểm.
-      </p>
     </section>
   )
 }
@@ -340,7 +294,7 @@ function RecentActivity({ transactions, onViewAll }: { transactions: PointTransa
         <div className="flex flex-col items-center gap-space-xs py-space-xl text-center text-on-surface-variant">
           <Icon name="history" size={32} className="text-outline" />
           <p className="text-body-sm-medium">Chưa có giao dịch điểm nào.</p>
-          <p className="text-caption">Thanh toán tại quầy kèm mã hội viên để bắt đầu tích điểm.</p>
+          <p className="text-caption">Đọc số điện thoại cho thu ngân khi thanh toán tại quầy để bắt đầu tích điểm.</p>
         </div>
       ) : (
         <ul className="space-y-space-sm">
@@ -442,6 +396,7 @@ function QuickActions({
       icon: 'account_balance_wallet',
       bg: 'from-amber-500 to-yellow-400 text-on-secondary-fixed',
       badge: availableVoucherCount,
+      page: 'my-vouchers' as CustomerPage,
     },
     {
       label: 'Lịch sử',

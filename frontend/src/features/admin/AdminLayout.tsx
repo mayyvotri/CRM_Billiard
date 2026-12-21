@@ -1,4 +1,5 @@
 import { useContext, useEffect, useId, useRef, useState } from 'react'
+import StaffLayout from '../staff/StaffLayout'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ApiError, clearTokens } from '../../api/client'
@@ -36,7 +37,7 @@ import { fmtDate, fmtPhone, fmtPoints } from '../customer/format'
 // staffDashboard: M36 dashboard ca cá nhân (chỉ Staff, quyền report.shift) · catalog: M18 danh mục (Boss sửa, Staff xem)
 // tiers: hạng thành viên của quán (chủ quán đặt ngưỡng) · stores: quản lý quán + chủ quán (chỉ ADMIN, nhiều quán 14/12/2026)
 // adminDashboard / auditLogs / security: màn của ADMIN (tổng quan hệ thống, nhật ký thao tác, chính sách bảo mật)
-export type AdminPage = 'dashboard' | 'staffDashboard' | 'notifications' | 'catalog' | 'customers' | 'points' | 'pointApprovals' | 'reconciliation' | 'pointConfigs' | 'voucherTemplates' | 'campaigns' | 'rewards' | 'reports' | 'staff' | 'tiers' | 'stores' | 'adminDashboard' | 'auditLogs' | 'security' | 'alerts' | 'profile' | 'pointDesk'
+export type AdminPage = 'dashboard' | 'staffDashboard' | 'notifications' | 'catalog' | 'customers' | 'points' | 'pointApprovals' | 'reconciliation' | 'pointConfigs' | 'voucherTemplates' | 'campaigns' | 'rewards' | 'reports' | 'staff' | 'tiers' | 'stores' | 'adminDashboard' | 'auditLogs' | 'security' | 'alerts' | 'profile' | 'pointDesk' | 'counterScan'
 
 type NavItem = { label: string; icon: string; page?: AdminPage; bossOnly?: boolean; staffOnly?: boolean }
 // icon: icon của nhóm trên menu dọc thu gọn
@@ -67,7 +68,7 @@ const NAV_GROUPS: NavGroup[] = [
     icon: 'space_dashboard',
     items: [
       { label: 'Bàn & Doanh thu', icon: 'monitoring', page: 'dashboard', bossOnly: true },
-      { label: 'Dashboard ca của tôi', icon: 'dashboard', page: 'staffDashboard', staffOnly: true },
+      { label: 'Dashboard của tôi', icon: 'dashboard', page: 'staffDashboard', staffOnly: true },
       { label: 'Báo cáo & Thống kê', icon: 'analytics', page: 'reports', bossOnly: true },
     ],
   },
@@ -94,6 +95,7 @@ const NAV_GROUPS: NavGroup[] = [
       // Chủ quán: màn quầy tích / đổi điểm; nhân viên: giữ "Sắp ra mắt" như cũ
       { label: 'Tích & Đổi điểm', icon: 'loyalty', page: 'pointDesk', bossOnly: true },
       { label: 'Tích & Đổi điểm', icon: 'loyalty', staffOnly: true },
+      { label: 'Quét QR / OTP', icon: 'qr_code_scanner', page: 'counterScan' },
       { label: 'Quà tặng & Lượt đổi', icon: 'card_giftcard', page: 'rewards' },
       { label: 'Giao dịch điểm', icon: 'receipt_long', page: 'points' },
       { label: 'Duyệt điều chỉnh điểm', icon: 'published_with_changes', page: 'pointApprovals', bossOnly: true },
@@ -139,7 +141,20 @@ function navGroups(role: string) {
     : NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => (isBoss ? !i.staffOnly : !i.bossOnly)) })).filter((g) => g.items.length)
 }
 
-export default function AdminLayout({ page, user, onNavigate, onLogout, children }: Props) {
+// Nhân viên quầy (STAFF): mọi màn dùng chung khung thu ngân (StaffLayout) → 1 menu trái duy nhất, không đổi giao diện
+export default function AdminLayout(props: Props) {
+  if (props.user.role === 'STAFF') {
+    const { page, user, onNavigate, onLogout, children } = props
+    return (
+      <StaffLayout page={page} user={user} onNavigate={onNavigate} onLogout={onLogout}>
+        {children}
+      </StaffLayout>
+    )
+  }
+  return <ManagerLayout {...props} />
+}
+
+function ManagerLayout({ page, user, onNavigate, onLogout, children }: Props) {
   // Mobile/tablet: sidebar mở dạng ngăn kéo
   const [drawerOpen, setDrawerOpen] = useState(false)
   const brand = useStoreBrand(user.role, user.store ?? null)

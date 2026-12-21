@@ -37,7 +37,6 @@ type Props = {
 export default function ProfilePage({ user, onLogout, onUserUpdated, onNavigateAdmin = () => {}, onNavigateCustomer = () => {} }: Props) {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [qrOpen, setQrOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const logoutRef = useRef(onLogout)
   const logout = () => {
@@ -148,7 +147,7 @@ export default function ProfilePage({ user, onLogout, onUserUpdated, onNavigateA
 
   if (user.role === 'CUSTOMER')
     return (
-      <CustomerLayout page="profile" customer={profile?.customer ?? null} onNavigate={onNavigateCustomer} onLogout={logout} qrOpen={qrOpen} onQrOpenChange={setQrOpen}>
+      <CustomerLayout page="profile" customer={profile?.customer ?? null} onNavigate={onNavigateCustomer} onLogout={logout}>
         {body}
       </CustomerLayout>
     )

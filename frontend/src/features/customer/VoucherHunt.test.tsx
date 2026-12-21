@@ -119,9 +119,11 @@ function setup({
     return HttpResponse.json({ success: true, data: items, meta: meta(items.length) })
   },
   claim = (_c: Claim) => HttpResponse.json({ success: true, data: claimResult(0, 1250) }, { status: 201 }) as Response,
+  initialView = 'hunt',
 }: {
   list?: (p: URLSearchParams) => Response
   claim?: (c: Claim) => Response | Promise<Response>
+  initialView?: 'hunt' | 'mine'
 } = {}) {
   const listCalls: URLSearchParams[] = []
   const claims: Claim[] = []
@@ -140,7 +142,7 @@ function setup({
   )
   const onLogout = vi.fn()
   const onNavigate = vi.fn()
-  render(<VoucherHunt onLogout={onLogout} onNavigate={onNavigate} />)
+  render(<VoucherHunt onLogout={onLogout} onNavigate={onNavigate} initialView={initialView} />)
   return { listCalls, claims, onLogout, onNavigate, user: userEvent.setup() }
 }
 
@@ -253,7 +255,7 @@ describe('VoucherHunt (M12: GET /campaigns + POST /campaigns/{id}/claim)', () =>
     expect(toast).toHaveTextContent('Săn voucher thành công!')
     expect(toast).toHaveTextContent('Mã #VCK7M2Q9XA4P (Giảm 50.000đ giờ chơi) đã lưu vào Ví.')
     expect(toast).not.toHaveTextContent('điểm)')
-    expect(within(toast).getByRole('button', { name: /Xem ví voucher/ })).toHaveAttribute('aria-disabled', 'true')
+    expect(within(toast).getByRole('button', { name: /Xem trong Voucher của tôi/ })).not.toHaveAttribute('aria-disabled')
     expect(claims).toHaveLength(1)
     expect(claims[0].id).toBe('c1')
     expect(claims[0].auth).toBe('Bearer tok123')
@@ -402,5 +404,91 @@ describe('VoucherHunt (M12: GET /campaigns + POST /campaigns/{id}/claim)', () =>
     fails = false
     await user.click(screen.getByRole('button', { name: 'Thử lại' }))
     expect(await card('Giờ vàng Pocket')).toBeInTheDocument()
+  })
+})
+
+describe('VoucherHunt – tab "Voucher của tôi" (GET /vouchers/my) + mã QR cho thu ngân', () => {
+  const VOUCHERS = '/api/v1/vouchers/my'
+  const tpl = {
+    id: 't1', name: 'Giảm 10% hoá đơn khu Carom', description: '', discountType: 'PERCENT', discountValue: 10, maxDiscountAmount: 50000,
+    minInvoiceAmount: 200000, applicableCategories: [], applicableAreas: ['CARAM'], stackingPolicy: 'NONE',
+  }
+  const mv = (extra: Record<string, unknown> = {}) => ({
+    id: 'cv1', voucherCode: 'CRM10-AB12CD', status: 'AVAILABLE', claimMode: 'FREE', pointsUsed: 0, campaignId: 'c1',
+    issuedAt: '2026-12-20T03:00:00.000Z', expiresAt: '2026-12-23T16:59:00.000Z', usedAt: null, daysLeft: 2, expiringSoon: true, voucher: tpl, ...extra,
+  })
+  const used = mv({ id: 'cv2', voucherCode: 'PKT20-ZZ99XX', status: 'REDEEMED', usedAt: '2026-12-19T05:00:00.000Z', daysLeft: null, expiringSoon: false, voucher: { ...tpl, id: 't2', name: 'Giảm 20.000đ giờ chơi Pocket', discountType: 'FIXED', discountValue: 20000, maxDiscountAmount: null, minInvoiceAmount: 150000, applicableAreas: ['POCKET'] } })
+  const counts = { AVAILABLE: 1, RESERVED: 0, REDEEMED: 1, EXPIRED: 0, CANCELLED: 0, LOCKED: 0 }
+
+  function setupMine(data: Record<string, unknown[]> = { AVAILABLE: [mv()], REDEEMED: [used] }) {
+    const queries: string[] = []
+    server.use(
+      http.get(VOUCHERS, ({ request }) => {
+        const p = new URL(request.url).searchParams
+        queries.push(p.toString())
+        const items = data[p.get('status') ?? 'AVAILABLE'] ?? []
+        return HttpResponse.json({ success: true, data: items, meta: { page: 1, limit: Number(p.get('limit')), total: items.length, counts } })
+      }),
+    )
+    server.use(
+      http.post('/api/v1/vouchers/my/:id/otp', ({ params }) =>
+        params.id === 'cv1'
+          ? HttpResponse.json({ success: true, data: { otp: '482913', expiresAt: new Date(Date.now() + 600_000).toISOString(), ttlSeconds: 600 } }, { status: 201 })
+          : HttpResponse.json({ success: false, error: { code: 'INVALID_STATE', message: 'x' } }, { status: 409 }),
+      ),
+    )
+    return { queries, ...setup({ initialView: 'mine' }) }
+  }
+
+  it('initialView="mine" mở sẵn tab; thẻ hiện mức giảm + điều kiện + mã + hạn dùng', async () => {
+    const { queries } = setupMine()
+    expect(await screen.findByRole('tab', { name: /Voucher của tôi/, selected: true })).toBeInTheDocument()
+    const sec = await screen.findByRole('region', { name: 'Voucher của tôi' })
+    const card = await within(sec).findByRole('listitem', { name: 'Giảm 10% hoá đơn khu Carom' })
+    for (const text of ['-10%', 'Giảm 10% (tối đa 50.000đ)', 'Cho hoá đơn từ 200.000đ', 'Khu Carom', 'Không dùng chung với mã khác', 'CRM10-AB12CD', 'HSD 23/12/2026 · còn 2 ngày']) {
+      expect(card).toHaveTextContent(text)
+    }
+    expect(queries).toContain('status=AVAILABLE&limit=6')
+    // Không hiện danh sách chiến dịch khi đang ở tab của tôi
+    expect(screen.queryByRole('list', { name: 'Danh sách chiến dịch' })).not.toBeInTheDocument()
+  })
+
+  it('bấm voucher còn dùng được → hộp "Dùng voucher" có QR + mã chữ; Esc đóng', async () => {
+    const { user } = setupMine()
+    await user.click(await screen.findByRole('button', { name: 'Dùng voucher Giảm 10% hoá đơn khu Carom' }))
+    const dialog = screen.getByRole('dialog', { name: 'Dùng voucher' })
+    expect(within(dialog).getByTestId('voucher-qr').querySelector('svg')).not.toBeNull()
+    expect(within(dialog).getByLabelText('Mã voucher CRM10-AB12CD')).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Đưa mã QR này cho thu ngân quét khi thanh toán')
+    // OTP 6 số tự lấy khi mở + đếm ngược
+    expect(await within(dialog).findByLabelText('Mã OTP 482913')).toBeInTheDocument()
+    expect(within(dialog).getByRole('timer')).toHaveTextContent(/Hết hạn sau (10:00|09:5\d)/)
+    expect(dialog).toHaveTextContent('Cho hoá đơn từ 200.000đ')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'Dùng voucher' })).not.toBeInTheDocument()
+  })
+
+  it('voucher đã dùng → không còn QR, báo hết hiệu lực', async () => {
+    const { queries, user } = setupMine()
+    const sec = await screen.findByRole('region', { name: 'Voucher của tôi' })
+    await user.click(within(sec).getByRole('tab', { name: /Đã dùng/ }))
+    await user.click(await within(sec).findByRole('button', { name: 'Xem voucher Giảm 20.000đ giờ chơi Pocket' }))
+    expect(queries).toContain('status=REDEEMED&limit=6')
+    const dialog = screen.getByRole('dialog', { name: 'Dùng voucher' })
+    expect(within(dialog).queryByTestId('voucher-qr')).not.toBeInTheDocument()
+    expect(within(dialog).queryByTestId('voucher-otp')).not.toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Mã đã được sử dụng, không còn hiệu lực.')
+    expect(dialog).toHaveTextContent('Đã dùng 19/12/2026')
+  })
+
+  it('chưa có voucher → "Săn voucher ngay" chuyển về tab Săn voucher; nhận xong bấm "Xem trong Voucher của tôi"', async () => {
+    const { user } = setupMine({})
+    await user.click(await screen.findByRole('button', { name: 'Săn voucher ngay' }))
+    expect(screen.getByRole('tab', { name: /Săn voucher/, selected: true })).toBeInTheDocument()
+    const c = await card('Giờ vàng Pocket')
+    await user.click(within(c).getByRole('button', { name: /Nhận ngay/ }))
+    const toast = (await screen.findByText('Săn voucher thành công!')).closest('[role="status"]') as HTMLElement
+    await user.click(within(toast).getByRole('button', { name: /Xem trong Voucher của tôi/ }))
+    expect(screen.getByRole('tab', { name: /Voucher của tôi/, selected: true })).toBeInTheDocument()
   })
 })

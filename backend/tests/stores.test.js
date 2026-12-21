@@ -380,6 +380,9 @@ describe('Nhiều quán – khách hàng: 1 tài khoản, mỗi quán 1 thẻ h�
     const back = await request(app).post(`/api/v1/me/stores/${a.store.id}/switch`).set(...auth(tokenB));
     assert.equal(back.status, 200);
     assert.equal(back.body.data.user.customerId, customerA);
+    // Tham gia / chuyển quán không kéo dài phiên: giữ hạn 2 ngày của lần đăng nhập (đăng ký)
+    assert.equal(join.body.data.refreshExpiresAt, reg.body.data.refreshExpiresAt);
+    assert.equal(back.body.data.refreshExpiresAt, reg.body.data.refreshExpiresAt);
     // Đăng nhập lại: vào quán chọn gần nhất (A)
     const relog = await login('khach@gmail.com', 'Khach@123');
     assert.equal(relog.body.data.user.store.id, a.store.id);

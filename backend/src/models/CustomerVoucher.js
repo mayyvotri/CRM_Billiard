@@ -46,6 +46,9 @@ const customerVoucherSchema = new mongoose.Schema(
     lockNote: { type: String, default: '' },
     refundedPoints: { type: Number, default: 0 },
     lockHistory: { type: [lockEventSchema], default: [] },
+    // Mã OTP 6 số khách đưa thu ngân (thay cho quét QR). Chỉ lưu HMAC, sống ngắn; dùng xong / hết hạn thì xoá.
+    otpHash: { type: String, default: null },
+    otpExpiresAt: { type: Date, default: null },
   },
   { timestamps: true, collection: 'customerVouchers' },
 );
@@ -55,6 +58,8 @@ customerVoucherSchema.index({ voucherCode: 1 }, { unique: true });
 customerVoucherSchema.index({ customerId: 1, status: 1 });
 customerVoucherSchema.index({ status: 1, expiresAt: 1 });
 customerVoucherSchema.index({ campaignId: 1, issuedAt: -1 });
+// OTP không trùng trong cùng quán (chỉ tính bản ghi đang giữ OTP)
+customerVoucherSchema.index({ storeId: 1, otpHash: 1 }, { unique: true, partialFilterExpression: { otpHash: { $type: 'string' } } });
 
 // Nhiều quán: gắn storeId + tự lọc theo quán đang làm việc
 customerVoucherSchema.plugin(tenantPlugin);

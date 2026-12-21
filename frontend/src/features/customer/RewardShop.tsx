@@ -22,14 +22,6 @@ const SEARCH_DEBOUNCE_MS = 300
 
 type View = 'catalog' | 'mine'
 
-const RANGES: { label: string; min?: number; max?: number }[] = [
-  { label: 'Tất cả mức điểm' },
-  { label: 'Dưới 200 điểm', max: 199 },
-  { label: '200 - 500 điểm', min: 200, max: 500 },
-  { label: '500 - 1.000 điểm', min: 501, max: 1000 },
-  { label: 'Trên 1.000 điểm', min: 1001 },
-]
-
 const MINE_TABS: { value: RedemptionTab; label: string; icon: string }[] = [
   { value: 'pending', label: 'Chờ nhận', icon: 'qr_code' },
   { value: 'completed', label: 'Đã nhận', icon: 'check_circle' },
@@ -86,18 +78,15 @@ export default function RewardShop({ onLogout, onNavigate }: Props) {
     { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: MyCustomer }
   >({ status: 'loading' })
   const [customerReload, setCustomerReload] = useState(0)
-  const [qrOpen, setQrOpen] = useState(false)
   const [view, setView] = useState<View>('catalog')
 
   // Bộ lọc danh mục
   const [searchText, setSearchText] = useState('')
   const [q, setQ] = useState('')
-  const [range, setRange] = useState(0)
-  const [affordable, setAffordable] = useState(true) // TC-M13-03: bật mặc định
   const [page, setPage] = useState(1)
   const [dataReload, setDataReload] = useState(0)
 
-  const catalogKey = JSON.stringify([q, range, affordable, page, dataReload])
+  const catalogKey = JSON.stringify([q, page, dataReload])
   const [catalog, setCatalog] = useState<Result<CatalogData> | null>(null)
   const catalogLoading = catalog?.key !== catalogKey
   const catalogError = !catalogLoading ? (catalog?.error ?? null) : null
@@ -155,18 +144,15 @@ export default function RewardShop({ onLogout, onNavigate }: Props) {
 
   useEffect(() => {
     const ctrl = new AbortController()
-    const r = RANGES[range]
-    listRewards(
-      { q: q || undefined, minPoints: r.min, maxPoints: r.max, affordable: affordable ? 'true' : undefined, page, limit: PAGE_SIZE },
-      ctrl.signal,
-    )
+    // Chỉ lọc theo ô tìm kiếm (bỏ chip khoảng điểm + "chỉ quà đủ điểm" 21/12/2026): hiện toàn bộ kho quà, quà thiếu điểm có nút khoá "Còn thiếu N điểm"
+    listRewards({ q: q || undefined, page, limit: PAGE_SIZE }, ctrl.signal)
       .then((data) => setCatalog({ key: catalogKey, data, error: null }))
       .catch((err: unknown) => {
         if (ctrl.signal.aborted || handleAuthRef.current(err)) return
         setCatalog((prev) => ({ key: catalogKey, data: prev?.data ?? null, error: errorMessageOf(err) }))
       })
     return () => ctrl.abort()
-  }, [catalogKey, q, range, affordable, page])
+  }, [catalogKey, q, page])
 
   // Luôn tải "Quà của tôi" (cả khi đang ở danh mục) để có số chờ nhận + thống kê tháng ở thẻ hội viên
   useEffect(() => {
@@ -232,8 +218,6 @@ export default function RewardShop({ onLogout, onNavigate }: Props) {
       customer={customer.status === 'ready' ? customer.data : null}
       onNavigate={onNavigate}
       onLogout={logout}
-      qrOpen={qrOpen}
-      onQrOpenChange={setQrOpen}
     >
       {customer.status === 'loading' && (
         <div role="status" aria-label="Đang tải đổi quà" className="flex animate-pulse flex-col gap-space-lg">
@@ -264,7 +248,7 @@ export default function RewardShop({ onLogout, onNavigate }: Props) {
 
           {view === 'catalog' ? (
             <>
-              <section aria-label="Bộ lọc quà" className="flex flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
+              <section aria-label="Tìm quà" className="rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
                 <div className="relative w-full lg:max-w-md">
                   <Icon name="search" size={20} className="absolute top-1/2 left-3 -translate-y-1/2 text-outline" />
                   <input
@@ -277,45 +261,6 @@ export default function RewardShop({ onLogout, onNavigate }: Props) {
                     className="w-full rounded-xl bg-surface-container-low py-2.5 pr-3 pl-10 text-body-sm text-on-surface placeholder:text-outline focus:ring-2 focus:ring-primary/20 focus:outline-none"
                   />
                 </div>
-                <div className="h-px w-full bg-surface-container" />
-                <div className="flex flex-col justify-between gap-space-md lg:flex-row lg:items-center">
-                  <div role="group" aria-label="Khoảng điểm" className="flex flex-wrap items-center gap-space-xs">
-                    <span className="flex items-center gap-1 text-caption text-on-surface-variant">
-                      <Icon name="tune" size={16} />
-                      Khoảng điểm:
-                    </span>
-                    {RANGES.map((r, i) => (
-                      <button
-                        key={r.label}
-                        type="button"
-                        aria-pressed={i === range}
-                        onClick={() => {
-                          setRange(i)
-                          setPage(1)
-                        }}
-                        className={`cursor-pointer rounded-lg px-space-sm py-1 text-caption font-medium transition-colors ${
-                          i === range
-                            ? 'bg-primary-fixed text-on-primary-fixed'
-                            : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'
-                        }`}
-                      >
-                        {r.label}
-                      </button>
-                    ))}
-                  </div>
-                  <label className="flex cursor-pointer items-center gap-2 text-body-sm-medium text-on-surface">
-                    <input
-                      type="checkbox"
-                      checked={affordable}
-                      onChange={(e) => {
-                        setAffordable(e.target.checked)
-                        setPage(1)
-                      }}
-                      className="h-4 w-4 accent-primary"
-                    />
-                    Chỉ hiện quà đủ điểm đổi (≤ {fmtPoints(pointBalance)} điểm)
-                  </label>
-                </div>
               </section>
 
               <Catalog
@@ -323,7 +268,6 @@ export default function RewardShop({ onLogout, onNavigate }: Props) {
                 loading={catalogLoading}
                 error={catalogError}
                 pointBalance={pointBalance}
-                affordable={affordable}
                 onRedeem={openConfirm}
                 onRetry={() => setDataReload((k) => k + 1)}
                 onPage={setPage}
@@ -532,7 +476,6 @@ function Catalog({
   loading,
   error,
   pointBalance,
-  affordable,
   onRedeem,
   onRetry,
   onPage,
@@ -541,7 +484,6 @@ function Catalog({
   loading: boolean
   error: string | null
   pointBalance: number
-  affordable: boolean
   onRedeem: (r: Reward) => void
   onRetry: () => void
   onPage: (p: number) => void
@@ -574,7 +516,6 @@ function Catalog({
         <div className="flex flex-col items-center gap-space-xs rounded-2xl bg-surface-container-lowest py-14 text-center text-on-surface-variant shadow-sm">
           <Icon name="featured_seasonal_and_gifts" size={32} className="text-outline" />
           <p className="text-body-sm-medium">Không có quà nào phù hợp.</p>
-          {affordable && <p className="text-caption">Thử bỏ chọn "Chỉ hiện quà đủ điểm đổi" để xem toàn bộ kho quà.</p>}
         </div>
       ) : (
         <>

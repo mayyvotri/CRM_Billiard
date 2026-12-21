@@ -389,7 +389,8 @@ export async function payInvoice(id, { paymentMethod }, { actor, requestId }, no
     if (inv.appliedVouchers.length) {
       const used = await CustomerVoucher.updateMany(
         { _id: { $in: inv.appliedVouchers.map((v) => v.customerVoucherId) }, status: 'RESERVED', reservedInvoiceId: inv._id },
-        { $set: { status: 'REDEEMED', usedAt: now, usedInvoiceId: inv._id, verifiedBy: actor.id, reservedInvoiceId: null } },
+        // Dùng xong: OTP của voucher cũng hết hiệu lực
+        { $set: { status: 'REDEEMED', usedAt: now, usedInvoiceId: inv._id, verifiedBy: actor.id, reservedInvoiceId: null, otpHash: null, otpExpiresAt: null } },
         { session },
       );
       if (used.modifiedCount !== inv.appliedVouchers.length) {

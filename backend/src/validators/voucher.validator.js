@@ -22,6 +22,10 @@ export const voucherCodeParamsSchema = z.object({
     .regex(/^#?[A-Za-z0-9_-]+$/, 'Mã voucher không hợp lệ'),
 });
 
+// OTP voucher: id voucher của khách; OTP đúng 6 chữ số
+export const myVoucherIdParamsSchema = z.object({ id: z.string().regex(/^[0-9a-f]{24}$/i, 'Mã voucher không hợp lệ') });
+export const voucherOtpParamsSchema = z.object({ otp: z.string().trim().regex(/^\d{6}$/, 'Mã OTP gồm 6 chữ số') });
+
 // Gợi ý voucher (ô tìm nhanh): q = đoạn mã voucher, tên / mã / SĐT khách; 2–100 ký tự, tối đa 10 kết quả
 export const searchVouchersQuerySchema = z.object({
   q: z
@@ -86,4 +90,16 @@ export const templateSchema = z
       if (v.maxDiscountAmount !== null) ctx.addIssue({ code: 'custom', path: ['maxDiscountAmount'], message: 'Giảm cố định không áp dụng "Giảm tối đa"' });
     }
   });
+// POST /vouchers/:id/redeem – xác nhận dùng voucher tại quầy; orderAmount (VND) để kiểm "HĐ tối thiểu" + tính tiền giảm
+export const redeemVoucherParamsSchema = z.object({ id: z.string().regex(/^[a-f\d]{24}$/i, 'id voucher không hợp lệ') });
+export const redeemVoucherSchema = z
+  .object({
+    orderAmount: z
+      .number({ error: 'Số tiền hóa đơn phải là số' })
+      .int('Số tiền hóa đơn là số nguyên (VND)')
+      .min(0, 'Số tiền hóa đơn không được âm')
+      .max(1_000_000_000, 'Số tiền hóa đơn quá lớn')
+      .optional(),
+  })
+  .strict();
 export const templateStatusSchema = z.object({ action: z.enum(['activate', 'pause'], { error: 'action chỉ nhận activate hoặc pause' }) });

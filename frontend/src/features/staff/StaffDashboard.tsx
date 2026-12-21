@@ -6,8 +6,6 @@ import { listTables } from '../../api/catalog'
 import type { PlayTable } from '../../api/catalog'
 import { listCustomers } from '../../api/customers'
 import { INVOICE_STATUS_LABEL, listInvoices } from '../../api/invoices'
-import { getMyWeek, openShift } from '../../api/shifts'
-import type { MyWeek } from '../../api/shifts'
 import { getStaffDashboard } from '../../api/staff'
 import type { ChartBucket, StaffActivity, StaffCampaign, StaffDashboard as Dashboard, StaffDashboardRange, StaffTask, TableSummary } from '../../api/staff'
 import { Icon } from '../../components/Icon'
@@ -15,21 +13,22 @@ import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, fmtPoints, fmtTime, TZ } fr
 import type { AdminPage } from '../admin/AdminLayout'
 import AttachCustomerDialog from './AttachCustomerDialog'
 import type { AttachTarget } from './AttachCustomerDialog'
-import ShiftCloseDialog from './ShiftCloseDialog'
 import StaffLayout from './StaffLayout'
 
 // Màn M36 "Dashboard nhân viên" (UC-B09) theo Stitch "Dashboard Nhân Viên (Staff)" (dfc01b9b945843b195641a0491f5f4b5).
 // - Mọi số liệu là của chính nhân viên đăng nhập (API lấy từ token).
 // - Đã nối API: KPI, biểu đồ, tình trạng bàn (TC-M36-10), việc cần làm gồm bàn giữ chỗ (TC-M36-14), gắn hội viên
-//   (UC-62, TC-M36-12), mở / kết ca (UC-70, UC-B03), lịch ca tuần, tìm nhanh hội viên / mã HĐ / bàn (TC-M36-24).
-// - "Sắp ra mắt" (cần màn khác chưa làm): F1 Tạo HĐ & "Tiếp tục" HĐ lưu tạm (POS M16), Quét QR (M17),
-//   F2 / "Mở bàn" (API mở bàn UC-B02), "Đăng ký đổi ca" (F-32 chưa có đặc tả).
+//   (UC-62, TC-M36-12), tìm nhanh hội viên / mã HĐ / bàn (TC-M36-24).
+// - 21/12/2026: bỏ tính năng ca làm việc trên giao diện nhân viên (mở / kết ca, F4, lịch ca tuần, phạm vi "Ca hiện tại");
+//   số liệu mặc định theo "Hôm nay".
+// - "Sắp ra mắt" (cần màn khác chưa làm): "Tiếp tục" HĐ lưu tạm (POS M16). Nút "Quét QR" mở màn Quét QR / OTP (CounterScan).
+// - "Chuẩn bị ra mắt": F2 / "Mở bàn" (API mở bàn UC-B02).
+// - 21/12/2026: bỏ chức năng tạo hóa đơn POS (nút "Tạo hóa đơn" + phím F1).
 // - Bỏ theo quyết định F-29 / F-32: banner Online/Offline POS, "Đạt % chỉ tiêu", ghi chú giao ca.
 
 export const AUTO_REFRESH_MS = 30_000
 
 const RANGES: { value: StaffDashboardRange; label: string }[] = [
-  { value: 'shift', label: 'Ca hiện tại' },
   { value: 'today', label: 'Hôm nay' },
   { value: '7d', label: '7 ngày qua' },
 ]
@@ -39,9 +38,9 @@ const STAFF_ERRORS: Record<string, string> = {
   FORBIDDEN: 'Tài khoản chưa được cấp quyền xem số liệu ca cá nhân. Vui lòng liên hệ quản lý.',
 }
 
-// Phím tắt POS (TC-M36-19, F-26): chức năng chưa có → báo "Sắp ra mắt"
+// Phím tắt (TC-M36-19, F-26): bàn chưa có màn → báo "Chuẩn bị ra mắt" (F1 tạo hóa đơn POS đã bỏ)
+const PREPARING = 'Chuẩn bị ra mắt'
 const HOTKEYS: Record<string, string> = {
-  F1: 'Tạo hóa đơn (POS M16)',
   F2: 'Mở bàn (sơ đồ bàn UC-B02)',
 }
 
@@ -88,22 +87,18 @@ const greeting = (d: Date) => {
   return h < 11 ? 'Chào buổi sáng' : h < 13 ? 'Chào buổi trưa' : h < 18 ? 'Chào buổi chiều' : 'Chào buổi tối'
 }
 const firstName = (name: string) => name.trim().split(/\s+/).pop() ?? name
-const fmtDuration = (minutes: number) => `${Math.floor(minutes / 60)} giờ ${pad2(minutes % 60)} phút`
-const fmtShort = (minutes: number) => `${Math.floor(minutes / 60)}h ${pad2(minutes % 60)}m`
 const AREA_LABEL: Record<string, string> = { POCKET: 'Pocket', CARAM: 'Carom', LOUNGE: 'Lounge' }
 const tableLabel = (area: string | null | undefined, table: string | null | undefined) =>
   [area ? `Bàn ${AREA_LABEL[area] ?? area}` : null, table].filter(Boolean).join(' ')
 const METHOD_LABEL: Record<string, string> = { CASH: 'Tiền mặt', TRANSFER: 'Chuyển khoản', CARD: 'Thẻ' }
 
 export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, onOpenCustomer = () => {} }: Props) {
-  const [range, setRange] = useState<StaffDashboardRange>('shift')
+  const [range, setRange] = useState<StaffDashboardRange>('today')
   const [reload, setReload] = useState(0)
   const [result, setResult] = useState<Result | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [notice, setNotice] = useState<string | null>(null)
   const [searchMessage, setSearchMessage] = useState<string | null>(null)
-  const [closing, setClosing] = useState(false)
-  const [week, setWeek] = useState<MyWeek | null>(null)
   const [attaching, setAttaching] = useState<AttachTarget | null>(null)
 
   const loading = result?.range !== range
@@ -144,17 +139,6 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
     return () => ctrl.abort()
   }, [range, reload])
 
-  // Lịch ca tuần (UC-70, TC-M36-20)
-  useEffect(() => {
-    const ctrl = new AbortController()
-    getMyWeek(undefined, ctrl.signal)
-      .then(setWeek)
-      .catch((err: unknown) => {
-        if (!ctrl.signal.aborted) authCheck(err)
-      })
-    return () => ctrl.abort()
-  }, [reload, authCheck])
-
   // Hoạt động "thời gian thực": làm mới định kỳ; đồng hồ đếm ngược gắn khách chạy mỗi phút
   useEffect(() => {
     const timer = window.setInterval(() => setReload((r) => r + 1), AUTO_REFRESH_MS)
@@ -165,34 +149,17 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
     }
   }, [])
 
-  const shiftId = data?.shift?.id ?? null
-  // Phím tắt F1 / F2 (chưa có màn) và F4 kết ca
+  // Phím tắt F2 (bàn chưa có màn)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'F4') {
-        e.preventDefault()
-        if (shiftId) setClosing(true)
-        else setNotice('F4 · Kết ca: bạn chưa mở ca làm việc.')
-        return
-      }
       const label = HOTKEYS[e.key]
       if (!label) return
       e.preventDefault()
-      setNotice(`${e.key} · ${label}: Sắp ra mắt`)
+      setNotice(`${e.key} · ${label}: ${PREPARING}`)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [shiftId])
-
-  async function startShift() {
-    try {
-      const r = await openShift()
-      setNotice(`Đã mở ${r.shift.name}${r.shift.code ? ` (${r.shift.code})` : ''}. Hóa đơn tạo từ giờ được tính vào ca này.`)
-      setReload((x) => x + 1)
-    } catch (err) {
-      if (!authCheck(err)) setNotice(err instanceof ApiError && err.code === 'INVALID_STATE' ? 'Bạn đang có ca làm việc chưa kết thúc.' : (STAFF_ERRORS[err instanceof ApiError ? err.code : ''] ?? DEFAULT_ERROR))
-    }
-  }
+  }, [])
 
   // Tìm nhanh trên header (TC-M36-24): số bàn (P03, C.02) → trạng thái bàn; mã HĐ → hóa đơn
   // (chưa gắn khách & còn hạn → mở hộp thoại gắn hội viên); còn lại (SĐT / mã KH / tên) → hội viên.
@@ -242,8 +209,6 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
     }
   }
 
-  const shift = data?.shift ?? null
-  const shiftBadge = data ? (shift ? { label: `Đang mở (${fmtShort(shift.workedMinutes)})`, open: true } : { label: 'Chưa mở ca', open: false }) : null
   const displayName = data?.staff.fullName ?? user.fullName
 
   return (
@@ -251,13 +216,12 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
       page="staffDashboard"
       user={{ ...user, fullName: displayName }}
       position={data?.staff.position}
-      shiftBadge={shiftBadge}
       onNavigate={onNavigate}
       onLogout={onLogout}
       onSearch={search}
       searchMessage={searchMessage}
     >
-      <Hero name={displayName} data={data} now={now} onNotice={setNotice} onOpenShift={startShift} onCloseShift={() => setClosing(true)} />
+      <Hero name={displayName} data={data} now={now} onNotice={setNotice} onScan={() => onNavigate('counterScan')} />
 
       {notice && (
         <div role="status" className="animate-slide-down flex items-center justify-between gap-space-sm rounded-xl bg-secondary-fixed/60 px-space-md py-2.5 text-body-sm text-on-surface">
@@ -271,7 +235,7 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
         </div>
       )}
 
-      {/* Bộ lọc phạm vi + thông tin ca */}
+      {/* Bộ lọc phạm vi số liệu */}
       <div className="flex flex-col justify-between gap-space-sm rounded-xl bg-surface-container-lowest p-space-sm shadow-sm md:flex-row md:items-center">
         <div role="group" aria-label="Phạm vi số liệu" className="inline-flex rounded-lg bg-surface-container p-1">
           {RANGES.map((r) => (
@@ -288,36 +252,11 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
             </button>
           ))}
         </div>
-        {data && (
-          <div className="flex flex-wrap items-center gap-space-sm px-space-sm text-caption text-on-surface-variant">
-            {shift ? (
-              <>
-                <span className="inline-flex items-center gap-1 font-medium text-on-surface">
-                  <Icon name="point_of_sale" size={16} className="text-primary" />
-                  {shift.name}
-                </span>
-                <span className="text-outline-variant">•</span>
-                <span>Bắt đầu lúc: {fmtTime(shift.startAt)}</span>
-              </>
-            ) : (
-              <span className="inline-flex items-center gap-1">
-                <Icon name="info" size={16} className="text-secondary" />
-                Chưa mở ca
-              </span>
-            )}
-            {data.period.range === 'shift' && data.period.effectiveRange === 'today' && (
-              <>
-                <span className="text-outline-variant">•</span>
-                <span className="rounded bg-surface-container px-2 py-0.5 font-medium text-on-surface">Số liệu tính theo hôm nay</span>
-              </>
-            )}
-          </div>
-        )}
       </div>
 
       {loading && (
         <p role="status" className="rounded-2xl bg-surface-container-lowest p-space-lg text-center text-body-sm text-on-surface-variant shadow-sm">
-          Đang tải số liệu ca…
+          Đang tải số liệu…
         </p>
       )}
       {error && (
@@ -345,13 +284,12 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
               onNavigate={onNavigate}
               onOpenCustomer={onOpenCustomer}
               onAttach={setAttaching}
-              onSoon={(label) => setNotice(`${label}: Sắp ra mắt`)}
+              onSoon={(label, status = 'Sắp ra mắt') => setNotice(`${label}: ${status}`)}
             />
             <Activities items={data.activities} />
           </div>
 
           <div className="grid grid-cols-1 items-start gap-space-md pb-space-lg xl:grid-cols-12">
-            <Roster week={week} />
             <Campaigns items={data.campaigns} />
           </div>
         </>
@@ -368,54 +306,21 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
           }}
         />
       )}
-      {closing && shiftId && (
-        <ShiftCloseDialog
-          shiftId={shiftId}
-          onAuth={authCheck}
-          onClose={() => setClosing(false)}
-          onClosed={(s) => {
-            setClosing(false)
-            const d = s.closingSummary?.cashDifference ?? 0
-            setNotice(`Đã kết ${s.name}. Tiền mặt ${d === 0 ? 'khớp' : d > 0 ? `thừa ${fmtVnd(d)}` : `thiếu ${fmtVnd(-d)}`}.`)
-            setReload((x) => x + 1)
-          }}
-        />
-      )}
     </StaffLayout>
   )
 }
 
 // ---------------- Hero ----------------
 
-function Hero({
-  name,
-  data,
-  now,
-  onNotice,
-  onOpenShift,
-  onCloseShift,
-}: {
-  name: string
-  data: Dashboard | null
-  now: number
-  onNotice: (m: string) => void
-  onOpenShift: () => void
-  onCloseShift: () => void
-}) {
-  const shift = data?.shift ?? null
+function Hero({ name, data, now, onNotice, onScan }: { name: string; data: Dashboard | null; now: number; onNotice: (m: string) => void; onScan: () => void }) {
   const code = data?.staff.employeeCode
-  const soon = (label: string) => () => onNotice(`${label}: Sắp ra mắt`)
   return (
-    <section aria-label="Ca làm việc của tôi" className="relative overflow-hidden rounded-[24px] bg-gradient-to-r from-[#4f46e5] via-[#6366f1] to-[#8b5cf6] p-space-lg text-white shadow-lg lg:p-space-xl">
+    <section aria-label="Tổng quan của tôi" className="relative overflow-hidden rounded-[24px] bg-gradient-to-r from-[#4f46e5] via-[#6366f1] to-[#8b5cf6] p-space-lg text-white shadow-lg lg:p-space-xl">
       <div aria-hidden="true" className="pointer-events-none absolute -top-20 -right-16 h-80 w-80 rounded-full bg-white/10 blur-3xl" />
       <div aria-hidden="true" className="pointer-events-none absolute right-48 -bottom-24 h-72 w-72 rounded-full bg-amber-400/15 blur-2xl" />
       <div className="relative z-10 flex flex-col gap-space-lg xl:flex-row xl:items-center xl:justify-between">
         <div className="max-w-xl space-y-space-xs">
           <div className="flex flex-wrap items-center gap-space-sm">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1 text-label-badge tracking-wide text-white backdrop-blur-md">
-              <span className={`h-2 w-2 rounded-full ${shift ? 'animate-pulse bg-emerald-400' : 'bg-white/60'}`} />
-              {!data ? 'Đang tải ca…' : shift ? 'Đang mở ca làm việc' : 'Chưa mở ca làm việc'}
-            </span>
             <span className="rounded-full bg-black/20 px-2.5 py-0.5 text-caption text-white/90">
               Thu ngân: {name}
               {code ? ` (#${code})` : ''}
@@ -425,31 +330,13 @@ function Hero({
             {greeting(new Date(now))}, {firstName(name)} 👋
           </h1>
           <p className="text-body-regular text-white/90">
-            {shift ? (
-              <>
-                {shift.name} từ {fmtTime(shift.startAt)} · Đã làm <strong className="font-semibold text-white">{fmtDuration(shift.workedMinutes)}</strong> ·{' '}
-              </>
-            ) : data ? (
-              <>Chưa có ca đang mở · </>
-            ) : null}
-            Phân quyền: <span className="text-white/80 italic">Số liệu ca cá nhân</span>
+            Phân quyền: <span className="text-white/80 italic">Số liệu cá nhân</span>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-space-sm">
           <button
             type="button"
-            {...COMING_SOON}
-            onClick={soon('F1 · Tạo hóa đơn (POS M16)')}
-            className="flex cursor-pointer items-center gap-space-sm rounded-xl bg-white px-space-md py-3 text-body-sm font-semibold text-primary shadow-md transition-all hover:scale-[1.02] hover:bg-white/95"
-          >
-            <Icon name="add_shopping_cart" size={20} />
-            Tạo hóa đơn
-            <kbd className="rounded bg-surface-container px-1.5 py-0.5 text-caption text-primary">F1</kbd>
-          </button>
-          <button
-            type="button"
-            {...COMING_SOON}
-            onClick={soon('Quét QR voucher & quà (M17)')}
+            onClick={onScan}
             className="flex cursor-pointer items-center gap-space-sm rounded-xl bg-white/20 px-space-md py-3 text-body-sm font-medium text-white backdrop-blur-md transition-all hover:scale-[1.02] hover:bg-white/30"
           >
             <Icon name="qr_code_scanner" size={20} />
@@ -458,34 +345,13 @@ function Hero({
           <button
             type="button"
             {...COMING_SOON}
-            onClick={soon('F2 · Mở bàn (sơ đồ bàn UC-B02)')}
+            onClick={() => onNotice(`F2 · Mở bàn (sơ đồ bàn UC-B02): ${PREPARING}`)}
             className="flex cursor-pointer items-center gap-space-sm rounded-xl bg-white/20 px-space-md py-3 text-body-sm font-medium text-white backdrop-blur-md transition-all hover:scale-[1.02] hover:bg-white/30"
           >
             <Icon name="table_bar" size={20} />
             Mở bàn
             <kbd className="rounded bg-black/20 px-1.5 py-0.5 text-caption text-white/90">F2</kbd>
           </button>
-          {data && !shift ? (
-            <button
-              type="button"
-              onClick={onOpenShift}
-              className="flex cursor-pointer items-center gap-space-sm rounded-xl bg-emerald-500 px-space-md py-3 text-body-sm font-semibold text-white shadow-sm transition-all hover:scale-[1.02] hover:bg-emerald-600"
-            >
-              <Icon name="login" size={20} />
-              Mở ca
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={!shift}
-              onClick={onCloseShift}
-              className="flex cursor-pointer items-center gap-space-sm rounded-xl bg-amber-500/80 px-space-md py-3 text-body-sm font-semibold text-white shadow-sm transition-all hover:scale-[1.02] hover:bg-amber-500 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <Icon name="logout" size={20} />
-              Kết ca
-              <kbd className="rounded bg-black/25 px-1.5 py-0.5 text-caption text-white">F4</kbd>
-            </button>
-          )}
         </div>
       </div>
     </section>
@@ -563,7 +429,7 @@ function Kpis({ data, onNavigate }: { data: Dashboard; onNavigate: (p: AdminPage
     ...(revenue.other ? [`Khác: ${fmtK(revenue.other)} (${pct(revenue.other, revenue.value)}%)`] : []),
   ]
   return (
-    <section aria-label="Chỉ số ca cá nhân" className="stagger grid grid-cols-1 gap-space-md sm:grid-cols-2 xl:grid-cols-4">
+    <section aria-label="Chỉ số cá nhân" className="stagger grid grid-cols-1 gap-space-md sm:grid-cols-2 xl:grid-cols-4">
       <KpiCard
         label="Hóa đơn đã thanh toán"
         icon="receipt_long"
@@ -754,55 +620,6 @@ function TableStatus({ summary, onOpen }: { summary: TableSummary; onOpen: () =>
   )
 }
 
-const WEEKDAY = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
-const fmtHours = (m: number) => `${Math.floor(m / 60)}${m % 60 ? `h${pad2(m % 60)}` : ''} giờ`
-const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
-
-function Roster({ week }: { week: MyWeek | null }) {
-  return (
-    <section aria-label="Lịch ca của tôi" className="rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm xl:col-span-6">
-      <div className="flex items-center justify-between border-b border-surface-container pb-space-sm">
-        <div>
-          <h2 className="text-headline-sm text-on-surface">Lịch ca của tôi tuần này</h2>
-          <p className="text-caption text-on-surface-variant">{week ? `${ddmm(week.weekStart)} - ${ddmm(week.weekEnd)}/${week.weekEnd.slice(0, 4)}` : 'Đang tải lịch ca…'}</p>
-        </div>
-        {week && <span className="rounded bg-surface-container px-2 py-0.5 text-caption text-on-surface">Tổng: {fmtHours(week.totalMinutes)}</span>}
-      </div>
-      {week && (
-        <ol className="grid grid-cols-7 gap-2 pt-space-md text-center">
-          {week.days.map((d, i) => {
-            const s = d.shifts[0]
-            const label = s ? (d.isToday && s.status === 'OPEN' ? `${fmtTime(s.startAt)}${s.plannedEndAt ? `-${fmtTime(s.plannedEndAt)}` : ''}` : s.name.replace(/\s*\(.*\)$/, '')) : 'Nghỉ'
-            return (
-              <li
-                key={d.date}
-                aria-label={`${WEEKDAY[i]} ${ddmm(d.date)}: ${s ? `${s.name}${s.status === 'CLOSED' ? ' (đã kết)' : s.status === 'OPEN' ? ' (đang mở)' : ''}` : 'Nghỉ'}`}
-                className={`flex flex-col items-center rounded-xl p-2 ${d.isToday ? 'border-2 border-indigo-500 bg-gradient-to-b from-indigo-50 to-purple-50 shadow-sm' : 'bg-surface-container-low'}`}
-              >
-                <span className={`text-caption font-medium ${d.isToday ? 'font-semibold text-indigo-700' : 'text-on-surface-variant'}`}>{d.isToday ? 'Hôm nay' : WEEKDAY[i]}</span>
-                <span className={`py-1 text-body-sm font-semibold ${d.isToday ? 'text-indigo-900' : 'text-on-surface'}`}>{d.date.slice(8, 10)}</span>
-                <span
-                  className={`w-full truncate rounded px-1 py-0.5 text-[10px] ${
-                    !s ? 'bg-rose-100 font-medium text-rose-700' : d.isToday ? 'bg-indigo-600 font-semibold text-white' : s.status === 'CLOSED' ? 'bg-surface-container text-on-surface-variant line-through' : 'bg-surface-container text-on-surface'
-                  }`}
-                >
-                  {label}
-                </span>
-              </li>
-            )
-          })}
-        </ol>
-      )}
-      <div className="mt-space-md flex items-center justify-between pt-space-xs text-caption text-on-surface-variant">
-        <span>Yêu cầu đổi ca: Cần gửi trước 24h</span>
-        <button type="button" {...COMING_SOON} className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-primary hover:underline">
-          Đăng ký đổi ca <Icon name="arrow_forward" size={14} />
-        </button>
-      </div>
-    </section>
-  )
-}
-
 // ---------------- Việc cần làm ----------------
 
 function countdown(deadline: string, now: number) {
@@ -850,20 +667,19 @@ function Tasks({
   onNavigate: (p: AdminPage) => void
   onOpenCustomer: (id: string, opts?: { tab?: 'points' }) => void
   onAttach: (inv: AttachTarget) => void
-  onSoon: (label: string) => void
+  onSoon: (label: string, status?: string) => void
 }) {
   // Hóa đơn hết hạn gắn khách trong lúc đang mở màn → ẩn ngay (TC-M36-12)
   const visible = tasks.filter((t) => t.type !== 'UNATTACHED_INVOICE' || countdown(t.attachDeadline, now))
   return (
-    <section aria-label="Việc cần làm trong ca" className="rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm xl:col-span-7">
+    <section aria-label="Việc cần làm" className="rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm xl:col-span-7">
       <div className="flex items-center justify-between border-b border-surface-container pb-space-sm">
         <div className="flex items-center gap-space-sm">
-          <h2 className="text-headline-sm text-on-surface">Việc cần làm trong ca</h2>
+          <h2 className="text-headline-sm text-on-surface">Việc cần làm</h2>
           <span className={`rounded-full px-2 py-0.5 text-label-badge ${visible.length ? 'bg-error-container text-on-error-container' : 'bg-surface-container text-on-surface-variant'}`}>
             {pad2(visible.length)} việc
           </span>
         </div>
-        <span className="text-caption text-on-surface-variant">Cần xử lý trước giờ giao ca</span>
       </div>
       {visible.length === 0 ? (
         <p className="py-space-lg text-center text-body-sm text-on-surface-variant">Tuyệt vời! Không còn việc nào cần xử lý.</p>
@@ -962,7 +778,7 @@ function Tasks({
                     <button
                       type="button"
                       {...COMING_SOON}
-                      onClick={() => onSoon(`Mở bàn ${t.tableCode} (UC-B02)`)}
+                      onClick={() => onSoon(`Mở bàn ${t.tableCode} (UC-B02)`, PREPARING)}
                       aria-label={`Mở bàn ${t.tableCode}`}
                       className={`${actionCls} bg-indigo-600 text-white hover:bg-indigo-700`}
                     >
@@ -1084,7 +900,7 @@ function voucherText(c: StaffCampaign) {
 
 function Campaigns({ items }: { items: StaffCampaign[] }) {
   return (
-    <section aria-label="Chiến dịch đang chạy" className="space-y-space-md rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm xl:col-span-6">
+    <section aria-label="Chiến dịch đang chạy" className="space-y-space-md rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm xl:col-span-12">
       <div className="flex items-center justify-between border-b border-surface-container pb-space-sm">
         <h2 className="text-headline-sm text-on-surface">Chiến dịch đang chạy &amp; Nhắc nhở</h2>
         <span className="text-caption font-semibold text-secondary">Áp dụng tại POS</span>

@@ -21,7 +21,7 @@ services:
       - key: JWT_ACCESS_EXPIRES_IN
         value: 2h
       - key: JWT_REFRESH_EXPIRES_IN
-        value: 30d
+        value: 2d # phiên sống 2 ngày kể từ lần đăng nhập cuối, làm mới token không kéo dài
       - key: BCRYPT_ROUNDS
         value: "12"
       # Link frontend trên Vercel, vd https://diem-hen-crm.vercel.app (nhiều link: ngăn cách bằng dấu phẩy)

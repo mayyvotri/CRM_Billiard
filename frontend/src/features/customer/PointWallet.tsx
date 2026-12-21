@@ -82,7 +82,6 @@ export default function PointWallet({ onLogout, onNavigate }: Props) {
 
   const [summary, setSummary] = useState<SummaryState>({ status: 'loading' })
   const [summaryReload, setSummaryReload] = useState(0)
-  const [qrOpen, setQrOpen] = useState(false)
   const [rulesOpen, setRulesOpen] = useState(false)
 
   // Bộ lọc danh sách
@@ -204,8 +203,6 @@ export default function PointWallet({ onLogout, onNavigate }: Props) {
       customer={customer}
       onNavigate={onNavigate}
       onLogout={logout}
-      qrOpen={qrOpen}
-      onQrOpenChange={setQrOpen}
     >
       {summary.status === 'loading' && <WalletSkeleton />}
 

@@ -7,7 +7,7 @@ import { MongoMemoryReplSet } from 'mongodb-memory-server';
 process.env.NODE_ENV = 'test';
 process.env.JWT_ACCESS_SECRET = 'test-access-secret';
 process.env.JWT_ACCESS_EXPIRES_IN = '2h';
-process.env.JWT_REFRESH_EXPIRES_IN = '30d';
+process.env.JWT_REFRESH_EXPIRES_IN = '2d';
 // bcrypt cost thấp chỉ để test chạy nhanh; production mặc định 12
 process.env.BCRYPT_ROUNDS = '4';
 

@@ -54,6 +54,14 @@ export async function listMyVouchers(query: ListMyVouchersQuery = {}, signal?: A
   return { items: body.data, meta: body.meta as MyVoucherListMeta }
 }
 
+// POST /vouchers/my/{id}/otp (issueVoucherOtp): OTP 6 số sống 10 phút, lấy lại → OTP cũ mất hiệu lực
+// Lỗi: 404 NOT_FOUND, 409 INVALID_STATE (reason VOUCHER_NOT_USABLE), 401, 403, 423
+export type VoucherOtp = { otp: string; expiresAt: string; ttlSeconds: number }
+export async function issueVoucherOtp(id: string, signal?: AbortSignal) {
+  const { body } = await apiRequest<VoucherOtp>(`/vouchers/my/${id}/otp`, { method: 'POST', signal })
+  return body.data
+}
+
 // components.schemas.CustomerVoucherLookup
 export type CustomerVoucherLookup = MyVoucher & {
   lockedAt: string | null
@@ -67,6 +75,25 @@ export const VOUCHER_STATUS_LABEL: Record<CustomerVoucherStatus, string> = {
   EXPIRED: 'Hết hạn',
   CANCELLED: 'Đã hủy',
   LOCKED: 'Đang khóa',
+}
+
+// GET /vouchers/by-otp/{otp} (findCustomerVoucherByOtp), quyền customer.read. 404 khi OTP sai / hết hạn
+export async function findCustomerVoucherByOtp(otp: string, signal?: AbortSignal) {
+  const { body } = await apiRequest<CustomerVoucherLookup>(`/vouchers/by-otp/${otp}`, { signal })
+  return body.data
+}
+
+// POST /vouchers/{id}/redeem (redeemVoucherAtCounter): thu ngân xác nhận khách đã dùng voucher tại quầy, quyền voucher.verify.
+// Bắt buộc Idempotency-Key (mới cho mỗi lần xác nhận; lỗi mạng thì bấm lại dùng CÙNG key). orderAmount bắt buộc khi voucher có HĐ tối thiểu.
+// Lỗi: 400 VALIDATION_ERROR, 404, 409 VOUCHER_ALREADY_USED | INVALID_STATE, 422 VOUCHER_EXPIRED | VOUCHER_NOT_APPLICABLE
+export type RedeemVoucherResult = { voucher: CustomerVoucherLookup; orderAmount: number | null; discountAmount: number | null }
+export async function redeemCustomerVoucher(id: string, orderAmount: number | undefined, idempotencyKey: string) {
+  const { body } = await apiRequest<RedeemVoucherResult>(`/vouchers/${id}/redeem`, {
+    method: 'POST',
+    body: orderAmount === undefined ? {} : { orderAmount },
+    idempotencyKey,
+  })
+  return body.data
 }
 
 // GET /vouchers/by-code/{code} (findCustomerVoucherByCode), quyền customer.read (Boss, Staff)

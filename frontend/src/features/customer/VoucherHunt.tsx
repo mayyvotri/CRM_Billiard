@@ -4,6 +4,9 @@ import type { Campaign, CampaignListMeta, CampaignTab, ClaimResult } from '../..
 import { ApiError, clearTokens } from '../../api/client'
 import { getMyDashboard } from '../../api/me'
 import type { MyCustomer } from '../../api/me'
+import { issueVoucherOtp, listMyVouchers, VOUCHER_STATUS_LABEL } from '../../api/vouchers'
+import type { CustomerVoucherStatus, MyVoucher, MyVoucherListMeta, VoucherOtp } from '../../api/vouchers'
+import { QRCodeSVG } from 'qrcode.react'
 import { Icon } from '../../components/Icon'
 import CustomerLayout from './CustomerLayout'
 import type { CustomerPage } from './CustomerLayout'
@@ -11,7 +14,8 @@ import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, TZ, fmtDate, fmtPoints, tie
 
 // Màn "Săn Voucher & Giờ Vàng Ưu Đãi - Điểm Hẹn CRM" (Stitch 7e9825bf8a634ecd8834785a995d59b4), M12 / UC-43..UC-46.
 // Chỉ hiện dữ liệu thật từ API. Không bịa: pill khu vực (campaign không có khu vực), số khách bật nhắc,
-// hạn dùng voucher, "VIP Only", khối chính sách cuối trang. "Nhắc tôi" (UC-B05) và "Xem ví voucher" (M11) → Sắp ra mắt.
+// "VIP Only", khối chính sách cuối trang. "Nhắc tôi" (UC-B05) → Sắp ra mắt.
+// Tab "Voucher của tôi" (21/12/2026): voucher đã nhận + điều kiện; bấm → mã QR cho thu ngân quét.
 
 const PAGE_SIZE = 12
 
@@ -106,14 +110,17 @@ const toListData = ({ items, meta }: { items: Campaign[]; meta: CampaignListMeta
 type Props = {
   onLogout: () => void
   onNavigate: (page: CustomerPage) => void
+  // 'mine' = mở sẵn "Voucher của tôi" (từ lối tắt "Ví của tôi" trên trang chủ)
+  initialView?: 'hunt' | 'mine'
 }
 
-export default function VoucherHunt({ onLogout, onNavigate }: Props) {
+export default function VoucherHunt({ onLogout, onNavigate, initialView = 'hunt' }: Props) {
+  const [view, setView] = useState<'hunt' | 'mine'>(initialView)
+  const [using, setUsing] = useState<MyVoucher | null>(null)
   const [customer, setCustomer] = useState<
     { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: MyCustomer }
   >({ status: 'loading' })
   const [customerReload, setCustomerReload] = useState(0)
-  const [qrOpen, setQrOpen] = useState(false)
 
   const [tab, setTab] = useState<CampaignTab>('active')
   const [mode, setMode] = useState<Mode>('')
@@ -238,8 +245,6 @@ export default function VoucherHunt({ onLogout, onNavigate }: Props) {
       customer={customer.status === 'ready' ? customer.data : null}
       onNavigate={onNavigate}
       onLogout={logout}
-      qrOpen={qrOpen}
-      onQrOpenChange={setQrOpen}
     >
       {customer.status === 'loading' && (
         <div role="status" aria-label="Đang tải săn voucher" className="flex animate-pulse flex-col gap-space-lg">
@@ -263,91 +268,423 @@ export default function VoucherHunt({ onLogout, onNavigate }: Props) {
         <div className="flex w-full flex-col gap-space-xl">
           <TopBar customer={customer.data} />
 
-          {notice && <NoticeBanner notice={notice} onClose={() => setNotice(null)} />}
+          <div role="tablist" aria-label="Săn voucher hoặc voucher của tôi" className="inline-flex self-start rounded-xl bg-surface-container-low p-1 shadow-sm">
+            {(
+              [
+                ['hunt', 'Săn voucher', 'bolt'],
+                ['mine', 'Voucher của tôi', 'confirmation_number'],
+              ] as const
+            ).map(([v, label, icon]) => (
+              <button
+                key={v}
+                type="button"
+                role="tab"
+                aria-selected={view === v}
+                onClick={() => setView(v)}
+                className={`flex cursor-pointer items-center gap-2 rounded-lg px-space-md py-2 text-body-sm-medium transition-colors ${
+                  view === v ? 'bg-primary-container text-on-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                <Icon name={icon} size={18} />
+                {label}
+              </button>
+            ))}
+          </div>
 
-          {heroResult?.data && (
-            <FlashHero
-              campaign={hero}
-              serverOffsetMs={heroOffset}
-              pointBalance={pointBalance}
-              claiming={!!hero && claimingId === hero.id}
-              busy={!!claimingId}
-              onClaim={claim}
-              onShowRules={setRulesOf}
+          {notice && (
+            <NoticeBanner
+              notice={notice}
+              onClose={() => setNotice(null)}
+              onViewMine={() => {
+                setNotice(null)
+                setView('mine')
+              }}
             />
           )}
 
-          <div className="flex flex-col items-stretch justify-between gap-space-md lg:flex-row lg:items-center">
-            <div
-              role="group"
-              aria-label="Trạng thái chiến dịch"
-              className="inline-flex max-w-full self-start overflow-x-auto rounded-xl bg-surface-container-low p-1 shadow-sm"
-            >
-              {TABS.map((t) => {
-                const active = t.value === tab
-                const count = list?.meta.counts[t.value]
-                return (
-                  <button
-                    key={t.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => changeTab(t.value)}
-                    className={`flex cursor-pointer items-center gap-2 rounded-lg px-space-md py-2 text-body-sm-medium whitespace-nowrap transition-colors ${
-                      active ? 'bg-surface-container-lowest text-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'
-                    }`}
-                  >
-                    <span aria-hidden="true" className={`h-2 w-2 rounded-full ${t.dot}`} />
-                    {t.label}
-                    {count !== undefined && ' '}
-                    {count !== undefined && (
-                      <span
-                        className={`rounded-full px-1.5 text-caption ${
-                          active ? 'bg-primary-container text-on-primary' : 'bg-surface-container-high text-on-surface'
+          {view === 'mine' ? (
+            <MyVouchers onHunt={() => setView('hunt')} onOpen={setUsing} />
+          ) : (
+            <>
+              {heroResult?.data && (
+                <FlashHero
+                  campaign={hero}
+                  serverOffsetMs={heroOffset}
+                  pointBalance={pointBalance}
+                  claiming={!!hero && claimingId === hero.id}
+                  busy={!!claimingId}
+                  onClaim={claim}
+                  onShowRules={setRulesOf}
+                />
+              )}
+
+              <div className="flex flex-col items-stretch justify-between gap-space-md lg:flex-row lg:items-center">
+                <div
+                  role="group"
+                  aria-label="Trạng thái chiến dịch"
+                  className="inline-flex max-w-full self-start overflow-x-auto rounded-xl bg-surface-container-low p-1 shadow-sm"
+                >
+                  {TABS.map((t) => {
+                    const active = t.value === tab
+                    const count = list?.meta.counts[t.value]
+                    return (
+                      <button
+                        key={t.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => changeTab(t.value)}
+                        className={`flex cursor-pointer items-center gap-2 rounded-lg px-space-md py-2 text-body-sm-medium whitespace-nowrap transition-colors ${
+                          active ? 'bg-surface-container-lowest text-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'
                         }`}
                       >
-                        {count}
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-            <div role="group" aria-label="Hình thức nhận" className="flex flex-wrap items-center gap-space-xs">
-              {MODES.map((m) => (
-                <button
-                  key={m.value || 'all'}
-                  type="button"
-                  aria-pressed={m.value === mode}
-                  onClick={() => changeMode(m.value)}
-                  className={`cursor-pointer rounded-lg px-space-sm py-1.5 text-body-sm shadow-sm transition-colors ${
-                    m.value === mode
-                      ? 'bg-primary text-on-primary'
-                      : 'bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          </div>
+                        <span aria-hidden="true" className={`h-2 w-2 rounded-full ${t.dot}`} />
+                        {t.label}
+                        {count !== undefined && ' '}
+                        {count !== undefined && (
+                          <span
+                            className={`rounded-full px-1.5 text-caption ${
+                              active ? 'bg-primary-container text-on-primary' : 'bg-surface-container-high text-on-surface'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+                <div role="group" aria-label="Hình thức nhận" className="flex flex-wrap items-center gap-space-xs">
+                  {MODES.map((m) => (
+                    <button
+                      key={m.value || 'all'}
+                      type="button"
+                      aria-pressed={m.value === mode}
+                      onClick={() => changeMode(m.value)}
+                      className={`cursor-pointer rounded-lg px-space-sm py-1.5 text-body-sm shadow-sm transition-colors ${
+                        m.value === mode
+                          ? 'bg-primary text-on-primary'
+                          : 'bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          <CampaignGrid
-            tab={tab}
-            list={list}
-            loading={listLoading}
-            error={listError}
-            pointBalance={pointBalance}
-            claimingId={claimingId}
-            onClaim={claim}
-            onShowRules={setRulesOf}
-            onRetry={() => setDataReload((k) => k + 1)}
-            onPage={setPage}
-          />
+              <CampaignGrid
+                tab={tab}
+                list={list}
+                loading={listLoading}
+                error={listError}
+                pointBalance={pointBalance}
+                claimingId={claimingId}
+                onClaim={claim}
+                onShowRules={setRulesOf}
+                onRetry={() => setDataReload((k) => k + 1)}
+                onPage={setPage}
+              />
+            </>
+          )}
         </div>
       )}
 
       {rulesOf && <RulesModal campaign={rulesOf} onClose={() => setRulesOf(null)} />}
+      {using && <VoucherUseModal v={using} onClose={() => setUsing(null)} />}
     </CustomerLayout>
+  )
+}
+
+// ===== Voucher của tôi (GET /vouchers/my, UC-47) =====
+// Mỗi mã hiện rõ mức giảm + điều kiện (hoá đơn tối thiểu, giảm tối đa, khu, nhóm dịch vụ) và hạn dùng.
+// Bấm 1 voucher → mở mã QR (nội dung = mã voucher) để thu ngân quét; mã đã dùng / hết hạn không hiện QR.
+const MY_VOUCHER_TABS: { value: CustomerVoucherStatus; label: string }[] = [
+  { value: 'AVAILABLE', label: 'Có thể dùng' },
+  { value: 'REDEEMED', label: 'Đã dùng' },
+  { value: 'EXPIRED', label: 'Hết hạn' },
+]
+const MY_VOUCHER_PAGE = 6
+const AREA_LABEL: Record<string, string> = { POCKET: 'Khu Pocket', CARAM: 'Khu Carom', LOUNGE: 'Lounge' }
+const CATEGORY_LABEL: Record<string, string> = { TABLE_POCKET: 'Giờ chơi Pocket', TABLE_CARAM: 'Giờ chơi Carom', DRINK: 'Đồ uống', FOOD: 'Đồ ăn', OTHER: 'Khác' }
+const fmtVnd = (n: number) => `${fmtPoints(n)}đ`
+
+// "Giảm 20.000đ" / "Giảm 10% (tối đa 50.000đ)"
+function voucherDiscountText(v: NonNullable<MyVoucher['voucher']>) {
+  if (v.discountType === 'PERCENT') return `Giảm ${v.discountValue}%${v.maxDiscountAmount ? ` (tối đa ${fmtVnd(v.maxDiscountAmount)})` : ''}`
+  return `Giảm ${fmtVnd(v.discountValue)}`
+}
+// Các điều kiện dùng, mỗi điều kiện 1 dòng
+function voucherConditions(v: NonNullable<MyVoucher['voucher']>) {
+  const out = [v.minInvoiceAmount > 0 ? `Cho hoá đơn từ ${fmtVnd(v.minInvoiceAmount)}` : 'Áp dụng mọi hoá đơn']
+  if (v.applicableAreas.length) out.push(v.applicableAreas.map((a) => AREA_LABEL[a] ?? a).join(', '))
+  if (v.applicableCategories.length) out.push(`Áp dụng cho: ${v.applicableCategories.map((c) => CATEGORY_LABEL[c] ?? c).join(', ')}`)
+  if (v.stackingPolicy === 'NONE') out.push('Không dùng chung với mã khác')
+  return out
+}
+
+const expiryText = (v: MyVoucher) =>
+  v.status === 'REDEEMED' && v.usedAt
+    ? `Đã dùng ${fmtDate(v.usedAt)}`
+    : v.status === 'EXPIRED'
+      ? `Hết hạn ${fmtDate(v.expiresAt)}`
+      : `HSD ${fmtDate(v.expiresAt)}${v.daysLeft !== null ? ` · còn ${v.daysLeft} ngày` : ''}`
+
+function MyVouchers({ onHunt, onOpen }: { onHunt: () => void; onOpen: (v: MyVoucher) => void }) {
+  const [tab, setTab] = useState<CustomerVoucherStatus>('AVAILABLE')
+  const [limit, setLimit] = useState(MY_VOUCHER_PAGE)
+  const [reload, setReload] = useState(0)
+  const key = JSON.stringify([tab, limit, reload])
+  const [result, setResult] = useState<{ key: string; items: MyVoucher[]; meta: MyVoucherListMeta | null; error: boolean } | null>(null)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    listMyVouchers({ status: tab, limit }, ctrl.signal)
+      .then(({ items, meta }) => setResult({ key, items, meta, error: false }))
+      .catch(() => {
+        if (!ctrl.signal.aborted) setResult((p) => ({ key, items: p?.items ?? [], meta: p?.meta ?? null, error: true }))
+      })
+    return () => ctrl.abort()
+  }, [key, tab, limit])
+  const loading = result?.key !== key
+  const items = result?.items ?? []
+  const counts = result?.meta?.counts
+
+  return (
+    <section aria-labelledby="my-vouchers-title" className="flex flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-space-sm">
+        <h2 id="my-vouchers-title" className="flex items-center gap-2 text-headline-sm text-on-surface">
+          <Icon name="confirmation_number" size={22} className="text-secondary" />
+          Voucher của tôi
+        </h2>
+        <div role="tablist" aria-label="Trạng thái voucher" className="inline-flex rounded-lg bg-surface-container-low p-1">
+          {MY_VOUCHER_TABS.map((t) => (
+            <button
+              key={t.value}
+              type="button"
+              role="tab"
+              aria-selected={t.value === tab}
+              onClick={() => {
+                setTab(t.value)
+                setLimit(MY_VOUCHER_PAGE)
+              }}
+              className={`cursor-pointer rounded-md px-3 py-1 text-caption font-medium transition-colors ${
+                t.value === tab ? 'bg-surface-container-lowest text-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              {t.label}
+              {counts && <span className="ml-1 tabular-nums opacity-70">{counts[t.value]}</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {result?.error && !loading ? (
+        <ErrorBanner message="Không tải được voucher của bạn." onRetry={() => setReload((k) => k + 1)} />
+      ) : !result ? (
+        <div role="status" aria-label="Đang tải voucher của tôi" className="grid animate-pulse gap-space-sm md:grid-cols-2 xl:grid-cols-3">
+          <div className="h-36 rounded-xl bg-surface-container" />
+          <div className="h-36 rounded-xl bg-surface-container" />
+        </div>
+      ) : items.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 rounded-xl bg-surface-container-low py-8 text-center text-on-surface-variant">
+          <Icon name="local_activity" size={30} className="text-outline" />
+          <p className="text-body-sm">
+            {tab === 'AVAILABLE' ? 'Bạn chưa có voucher nào có thể dùng.' : tab === 'REDEEMED' ? 'Bạn chưa dùng voucher nào.' : 'Không có voucher hết hạn.'}
+          </p>
+          {tab === 'AVAILABLE' && (
+            <button type="button" onClick={onHunt} className="cursor-pointer rounded-lg bg-primary-container px-3 py-1.5 text-body-sm-medium text-on-primary hover:bg-primary">
+              Săn voucher ngay
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          <ul aria-label="Danh sách voucher của tôi" aria-busy={loading || undefined} className="grid gap-space-sm md:grid-cols-2 xl:grid-cols-3">
+            {items.map((v) => (
+              <MyVoucherCard key={v.id} v={v} onOpen={() => onOpen(v)} />
+            ))}
+          </ul>
+          {result.meta && items.length < result.meta.total && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => setLimit((l) => l + MY_VOUCHER_PAGE)}
+              className="cursor-pointer self-center rounded-lg px-3 py-1.5 text-body-sm-medium text-primary hover:bg-primary-fixed/40 disabled:opacity-60"
+            >
+              Xem thêm ({result.meta.total - items.length})
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+function MyVoucherCard({ v, onOpen }: { v: MyVoucher; onOpen: () => void }) {
+  const t = v.voucher
+  const usable = v.status === 'AVAILABLE'
+  return (
+    <li aria-label={t?.name ?? v.voucherCode}>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={usable ? `Dùng voucher ${t?.name ?? v.voucherCode}` : `Xem voucher ${t?.name ?? v.voucherCode}`}
+        className={`relative flex h-full w-full cursor-pointer overflow-hidden rounded-xl border border-outline-variant/50 bg-surface-container-low text-left transition hover:-translate-y-0.5 hover:shadow-md ${usable ? '' : 'opacity-70 grayscale-[40%]'}`}
+      >
+      {/* Cuống vé: mức giảm */}
+      <div className="flex w-24 shrink-0 flex-col items-center justify-center gap-1 bg-gradient-to-b from-primary-container to-primary px-2 py-3 text-center text-on-primary">
+        <Icon name={t?.discountType === 'PERCENT' ? 'percent' : 'payments'} size={20} />
+        <span className="text-body-semibold leading-tight">
+          {t ? (t.discountType === 'PERCENT' ? `-${t.discountValue}%` : `-${fmtPoints(t.discountValue / 1000)}K`) : '—'}
+        </span>
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-1 p-3">
+        <span className="block truncate text-body-sm-medium font-semibold text-on-surface">{t?.name ?? 'Voucher'}</span>
+        {t && <span className="block text-body-sm text-primary">{voucherDiscountText(t)}</span>}
+        {t && (
+          <ul className="space-y-0.5 text-caption text-on-surface-variant">
+            {voucherConditions(t).map((c) => (
+              <li key={c} className="flex items-start gap-1">
+                <Icon name="check" size={14} className="mt-px shrink-0 text-secondary" />
+                {c}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-outline-variant/70 pt-2">
+          <span className="font-mono text-body-sm font-semibold tracking-wider text-on-surface" title="Đưa mã này cho thu ngân khi thanh toán">
+            {v.voucherCode}
+          </span>
+          <span className={`text-caption ${v.expiringSoon ? 'font-semibold text-error' : 'text-on-surface-variant'}`}>
+            {expiryText(v)}
+          </span>
+        </div>
+        {usable && (
+          <span className="flex items-center gap-1 text-caption font-semibold text-primary">
+            <Icon name="qr_code_2" size={16} /> Bấm để hiện mã QR cho thu ngân
+          </span>
+        )}
+      </div>
+      </button>
+    </li>
+  )
+}
+
+// Mã OTP 6 số của voucher: tự lấy khi mở hộp, đếm ngược, hết hạn → "Lấy mã mới".
+function VoucherOtpBox({ id }: { id: string }) {
+  const [reload, setReload] = useState(0)
+  const [result, setResult] = useState<{ key: number; data: VoucherOtp | null; error: string | null } | null>(null)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    issueVoucherOtp(id, ctrl.signal)
+      .then((data) => setResult({ key: reload, data, error: null }))
+      .catch((err: unknown) => {
+        if (ctrl.signal.aborted) return
+        const code = err instanceof ApiError ? err.code : ''
+        setResult({ key: reload, data: null, error: code === 'INVALID_STATE' ? 'Voucher không còn dùng được.' : (ERROR_MESSAGES[code] ?? DEFAULT_ERROR) })
+      })
+    return () => ctrl.abort()
+  }, [id, reload])
+  const loading = result?.key !== reload
+  const now = useNow(!!result?.data && !loading)
+  // now có thể "cũ" vài trăm ms lúc vừa nhận OTP → kẹp tối đa ttlSeconds
+  const left = result?.data ? Math.min(result.data.ttlSeconds, Math.max(0, Math.ceil((new Date(result.data.expiresAt).getTime() - now) / 1000))) : 0
+  const expired = !!result?.data && left <= 0
+
+  return (
+    <div className="flex w-full flex-col items-center gap-1 rounded-xl bg-primary-fixed/30 px-3 py-3" data-testid="voucher-otp">
+      <p className="text-caption font-semibold tracking-wider text-on-surface-variant uppercase">Mã OTP</p>
+      {loading ? (
+        <p role="status" className="h-10 w-48 animate-pulse rounded-lg bg-surface-container" aria-label="Đang lấy mã OTP" />
+      ) : result?.error ? (
+        <p role="alert" className="text-body-sm text-error">{result.error}</p>
+      ) : result?.data && !expired ? (
+        <>
+          <p className="font-mono text-[2.25rem] leading-none font-bold tracking-[0.35em] text-primary tabular-nums" aria-label={`Mã OTP ${result.data.otp}`}>
+            {result.data.otp}
+          </p>
+          <p className="text-caption text-on-surface-variant" role="timer">
+            Hết hạn sau {String(Math.floor(left / 60)).padStart(2, '0')}:{String(left % 60).padStart(2, '0')}
+          </p>
+        </>
+      ) : (
+        <p className="text-body-sm text-on-surface-variant">Mã OTP đã hết hạn.</p>
+      )}
+      {!loading && (result?.error || expired || result?.data) && (
+        <button type="button" onClick={() => setReload((k) => k + 1)} className="mt-1 flex cursor-pointer items-center gap-1 text-caption font-semibold text-primary hover:underline">
+          <Icon name="refresh" size={14} /> Lấy mã mới
+        </button>
+      )}
+    </div>
+  )
+}
+
+// Màn dùng voucher: QR (mã voucher) + OTP 6 số + mã chữ để thu ngân quét / nhập. Mã đã dùng / hết hạn → không còn QR / OTP.
+function VoucherUseModal({ v, onClose }: { v: MyVoucher; onClose: () => void }) {
+  const t = v.voucher
+  const usable = v.status === 'AVAILABLE'
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-space-md sm:items-center" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Dùng voucher"
+        onClick={(e) => e.stopPropagation()}
+        className="animate-fade-up flex max-h-[90vh] w-full max-w-sm flex-col items-center gap-space-sm overflow-y-auto rounded-2xl bg-surface-container-lowest p-space-lg text-center shadow-2xl"
+      >
+        <div className="flex w-full items-start justify-between gap-2">
+          <div className="min-w-0 text-left">
+            <p className="text-caption font-semibold tracking-wider text-secondary uppercase">{VOUCHER_STATUS_LABEL[v.status]}</p>
+            <h3 className="text-headline-sm text-on-surface">{t?.name ?? 'Voucher'}</h3>
+            {t && <p className="text-body-sm text-primary">{voucherDiscountText(t)}</p>}
+          </div>
+          <button type="button" aria-label="Đóng" onClick={onClose} className="cursor-pointer rounded-full p-1 text-on-surface-variant hover:bg-surface-container">
+            <Icon name="close" size={22} />
+          </button>
+        </div>
+
+        {usable ? (
+          <>
+            <div className="rounded-2xl bg-white p-3 shadow-inner ring-1 ring-outline-variant/40" data-testid="voucher-qr">
+              <QRCodeSVG value={v.voucherCode} size={208} level="M" marginSize={1} />
+            </div>
+            <p className="text-caption text-on-surface-variant">Đưa mã QR này cho thu ngân quét khi thanh toán</p>
+            <VoucherOtpBox id={v.id} />
+            <p className="text-caption text-on-surface-variant">
+              Không quét được? Đọc mã OTP cho thu ngân. Mã voucher:{' '}
+              <span className="font-mono font-semibold text-on-surface" aria-label={`Mã voucher ${v.voucherCode}`}>
+                {v.voucherCode}
+              </span>
+            </p>
+          </>
+        ) : (
+          <div className="flex w-full flex-col items-center gap-2 rounded-xl bg-surface-container-low px-3 py-6 text-on-surface-variant">
+            <Icon name={v.status === 'REDEEMED' ? 'task_alt' : 'event_busy'} size={36} className="text-outline" />
+            <p className="text-body-sm-medium">{v.status === 'REDEEMED' ? 'Mã đã được sử dụng, không còn hiệu lực.' : 'Mã không còn hiệu lực.'}</p>
+            <p className="font-mono text-body-sm line-through">{v.voucherCode}</p>
+          </div>
+        )}
+
+        {t && (
+          <ul className="w-full space-y-1 rounded-xl bg-surface-container-low p-3 text-left text-caption text-on-surface-variant">
+            {voucherConditions(t).map((c) => (
+              <li key={c} className="flex items-start gap-1">
+                <Icon name="check" size={14} className="mt-px shrink-0 text-secondary" />
+                {c}
+              </li>
+            ))}
+            <li className={`flex items-start gap-1 ${v.expiringSoon ? 'font-semibold text-error' : ''}`}>
+              <Icon name="schedule" size={14} className="mt-px shrink-0" />
+              {expiryText(v)}
+            </li>
+          </ul>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -404,7 +741,7 @@ function TopBar({ customer }: { customer: MyCustomer }) {
   )
 }
 
-function NoticeBanner({ notice, onClose }: { notice: Exclude<Notice, null>; onClose: () => void }) {
+function NoticeBanner({ notice, onClose, onViewMine }: { notice: Exclude<Notice, null>; onClose: () => void; onViewMine: () => void }) {
   if (notice.kind === 'success') {
     const { result } = notice
     return (
@@ -425,10 +762,10 @@ function NoticeBanner({ notice, onClose }: { notice: Exclude<Notice, null>; onCl
           </p>
           <button
             type="button"
-            {...COMING_SOON}
+            onClick={onViewMine}
             className="mt-space-sm flex cursor-pointer items-center gap-1 text-body-sm-medium text-primary hover:underline"
           >
-            Xem ví voucher <Icon name="arrow_forward" size={16} />
+            Xem trong Voucher của tôi <Icon name="arrow_forward" size={16} />
           </button>
         </div>
         <CloseButton onClick={onClose} />

@@ -8,7 +8,12 @@ import TierProgress from './TierProgress'
 
 // Nhiều quán + hạng thành viên phía khách (14/12/2026)
 const tier = (code: string, name: string, minPoints: number, benefits = '') => ({ code, name, minPoints, benefits })
-const TIERS = [tier('MEMBER', 'Member', 0), tier('SILVER', 'Bạc', 1000, 'Tặng 1 ly nước mỗi tuần'), tier('GOLD', 'Vàng', 3000), tier('PLATINUM', 'Bạch kim', 5000)]
+const TIERS = [
+  tier('MEMBER', 'Member', 0),
+  tier('SILVER', 'Bạc', 1000, 'Tặng 1 ly nước mỗi tuần'),
+  tier('GOLD', 'Vàng', 3000, '- Giảm 5% mỗi hoá đơn\n- Ưu tiên đặt bàn VIP'),
+  tier('PLATINUM', 'Bạch kim', 5000),
+]
 
 const myStore = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -39,6 +44,38 @@ describe('TierProgress (thẻ hạng trên trang chủ khách)', () => {
     expect(card).toHaveTextContent('trước 01/03/2027 để giữ hạng Bạc')
     expect(card).toHaveTextContent('Tặng 1 ly nước mỗi tuần')
     expect(within(card).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
+  })
+
+  it('bấm từng hạng → hiện ưu đãi của hạng đó (mỗi dòng 1 ưu đãi); mặc định hạng của mình; phím ← → chuyển hạng', async () => {
+    server.use(
+      http.get('/api/v1/me/tier', () =>
+        HttpResponse.json({
+          success: true,
+          data: { current: TIERS[1], next: TIERS[2], tierPoints: 1800, pointsToNext: 1200, inactivityDays: 90, lastActivityAt: null, downgradeAt: null, tiers: TIERS },
+        }),
+      ),
+    )
+    const user = userEvent.setup()
+    render(<TierProgress />)
+    const tabs = await screen.findByRole('tablist', { name: 'Các hạng' })
+    expect(within(tabs).getByRole('tab', { name: /^Bạc\s*1\.000/ })).toHaveAttribute('aria-selected', 'true')
+    let panel = screen.getByRole('tabpanel')
+    expect(panel).toHaveTextContent('Ưu đãi hạng Bạc')
+    expect(panel).toHaveTextContent('Hạng của bạn')
+    expect(panel).toHaveTextContent('Tặng 1 ly nước mỗi tuần')
+
+    await user.click(within(tabs).getByRole('tab', { name: /^Vàng/ }))
+    panel = screen.getByRole('tabpanel')
+    expect(panel).toHaveTextContent('Ưu đãi hạng Vàng')
+    expect(panel).toHaveTextContent('Cần thêm 1.200 điểm')
+    expect(within(panel).getAllByRole('listitem').map((li) => li.textContent?.replace('check_circle', ''))).toEqual(['Giảm 5% mỗi hoá đơn', 'Ưu tiên đặt bàn VIP'])
+
+    await user.keyboard('{ArrowRight}')
+    panel = screen.getByRole('tabpanel')
+    expect(panel).toHaveTextContent('Ưu đãi hạng Bạch kim')
+    expect(panel).toHaveTextContent('Quán chưa công bố ưu đãi cho hạng này.')
+    await user.click(within(tabs).getByRole('tab', { name: /^(Member|Thành viên)/ }))
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('Đã vượt qua')
   })
 
   it('hạng cao nhất, quán tắt tụt hạng → không có hạn giữ hạng', async () => {

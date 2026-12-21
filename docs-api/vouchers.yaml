@@ -213,6 +213,206 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /vouchers/my/{id}/otp:
+    post:
+      tags: [Vouchers]
+      operationId: issueVoucherOtp
+      summary: Khách lấy mã OTP 6 số cho voucher của mình (đưa thu ngân thay cho quét QR)
+      description: |
+        Chỉ CUSTOMER, chỉ voucher của chính mình (id voucher khách khác → 404, chặn IDOR).
+
+        - Voucher phải còn dùng được (AVAILABLE, chưa quá hạn); khác → 409 INVALID_STATE, `details[0].reason = VOUCHER_NOT_USABLE`.
+        - OTP gồm đúng 6 chữ số, sống 10 phút (không quá hạn dùng của voucher). Lấy lại → OTP cũ mất hiệu lực ngay.
+        - Server chỉ lưu HMAC của OTP; OTP không trùng với OTP đang hiệu lực khác trong quán.
+        - Voucher được thanh toán xong (REDEEMED) → OTP bị xoá.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: id voucher của khách (MyVoucher.id)
+          schema: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+      responses:
+        '201':
+          description: Đã tạo OTP
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data:
+                    type: object
+                    required: [otp, expiresAt, ttlSeconds]
+                    properties:
+                      otp: { type: string, pattern: '^\d{6}$', description: 'Mã 6 chữ số, chỉ trả 1 lần' }
+                      expiresAt: { type: string, format: date-time }
+                      ttlSeconds: { type: integer, description: 'Số giây còn hiệu lực (tối đa 600)' }
+              example:
+                success: true
+                data: { otp: '482913', expiresAt: '2026-12-21T12:40:00.000Z', ttlSeconds: 600 }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Voucher không còn dùng được (đã dùng / hết hạn / khoá / huỷ / đang giữ cho hoá đơn)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: INVALID_STATE, message: Voucher không còn dùng được, details: [{ field: status, reason: VOUCHER_NOT_USABLE, status: REDEEMED }] }
+        '423':
+          $ref: '#/components/responses/AccountLocked'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /vouchers/by-otp/{otp}:
+    get:
+      tags: [Vouchers]
+      operationId: findCustomerVoucherByOtp
+      summary: Thu ngân tra voucher theo mã OTP 6 số khách đọc
+      description: |
+        Quyền cần có: `customer.read` (Boss, Staff). Chỉ đọc, trong quán đang làm việc.
+        Trả cùng dạng với `GET /vouchers/by-code/{code}` (có `voucherCode` để gắn vào hoá đơn qua `POST /invoices/{id}/vouchers`).
+        OTP sai hoặc đã hết hạn → 404.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: otp
+          in: path
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+      responses:
+        '200':
+          description: Tìm thấy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data: { $ref: '#/components/schemas/CustomerVoucherLookup' }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: OTP không đúng hoặc đã hết hạn
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: NOT_FOUND, message: Mã OTP không đúng hoặc đã hết hạn }
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /vouchers/{id}/redeem:
+    post:
+      tags: [Vouchers]
+      operationId: redeemVoucherAtCounter
+      summary: Thu ngân xác nhận khách đã dùng voucher tại quầy (sau khi quét QR / nhập OTP)
+      description: |
+        Quyền cần có: `voucher.verify` (Boss, Staff). Bắt buộc header `Idempotency-Key` (8–100 ký tự); gửi lại cùng key → trả lại kết quả cũ
+        (header `Idempotent-Replay: true`).
+        Chỉ voucher **còn dùng được** (`AVAILABLE`, chưa quá hạn). Đổi `AVAILABLE → REDEEMED` bằng update có điều kiện
+        (nhiều máy cùng bấm: chỉ 1 máy thành công), ghi `usedAt`, `verifiedBy` (tính vào KPI "Voucher & Quà đã giao" của nhân viên),
+        xoá OTP đang có, ghi audit `VOUCHER_REDEEM_AT_COUNTER`.
+        `orderAmount` (VND): số tiền hoá đơn khách trả. **Bắt buộc** khi mẫu voucher có `minInvoiceAmount > 0` và phải ≥ mức đó.
+        Có `orderAmount` → backend tính `discountAmount` (PERCENT làm tròn xuống, áp trần `maxDiscountAmount`; không vượt quá hoá đơn);
+        không gửi → `discountAmount: null`.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: id voucher đã phát (CustomerVoucherLookup.id)
+          schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,100}$' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                orderAmount: { type: integer, minimum: 0, maximum: 1000000000, description: Số tiền hoá đơn (VND) }
+            example: { orderAmount: 180000 }
+      responses:
+        '200':
+          description: Đã xác nhận dùng voucher
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data:
+                    type: object
+                    required: [voucher, orderAmount, discountAmount]
+                    properties:
+                      voucher: { $ref: '#/components/schemas/CustomerVoucherLookup' }
+                      orderAmount: { type: [integer, 'null'] }
+                      discountAmount: { type: [integer, 'null'], description: Tiền giảm (VND); null khi không gửi orderAmount }
+              example:
+                success: true
+                data: { voucher: { id: 6b29a1c0f82752906206b6c1, voucherCode: PKT20-7KQ2MX, status: REDEEMED }, orderAmount: 180000, discountAmount: 20000 }
+        '400':
+          description: Sai id / số tiền, thiếu Idempotency-Key, hoặc voucher có HĐ tối thiểu mà không gửi `orderAmount`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error:
+                  code: VALIDATION_ERROR
+                  message: Voucher yêu cầu hóa đơn tối thiểu, nhập số tiền hóa đơn để kiểm tra
+                  details: [{ field: body.orderAmount, message: 'Voucher yêu cầu hóa đơn tối thiểu, nhập số tiền hóa đơn để kiểm tra' }]
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            `VOUCHER_ALREADY_USED` – đã dùng; `INVALID_STATE` – đang giữ cho hoá đơn (`VOUCHER_RESERVED`), đang khoá (`VOUCHER_LOCKED`),
+            đã huỷ (`VOUCHER_CANCELLED`), vừa được máy khác xác nhận (`CONCURRENT_UPDATE`) hoặc request cùng key đang xử lý.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: VOUCHER_ALREADY_USED, message: Voucher đã được sử dụng, details: [{ field: id, reason: ALREADY_REDEEMED }] }
+        '422':
+          description: |
+            `VOUCHER_EXPIRED` – hết hạn; `VOUCHER_NOT_APPLICABLE` – hoá đơn chưa đủ mức tối thiểu (reason `MIN_INVOICE_NOT_MET`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error:
+                  code: VOUCHER_NOT_APPLICABLE
+                  message: Hóa đơn chưa đủ 150.000đ để dùng voucher này
+                  details: [{ field: body.orderAmount, reason: MIN_INVOICE_NOT_MET, minInvoiceAmount: 150000 }]
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /vouchers/templates:
     get:
       tags: [VoucherTemplates]

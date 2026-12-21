@@ -293,14 +293,6 @@ describe('PointWallet (M10: GET /me/points/summary + /me/points/transactions)', 
     expect(onNavigate).toHaveBeenCalledWith('home')
   })
 
-  it('QR thẻ thành viên từ header mở modal', async () => {
-    const { user } = setup()
-    await screen.findByTestId('wallet-balance')
-    await user.click(screen.getByRole('button', { name: 'Mở menu tài khoản' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Mã QR thẻ thành viên' }))
-    expect(screen.getByRole('dialog', { name: 'Mã thẻ hội viên điện tử' })).toHaveTextContent('KH000001')
-  })
-
   it('401 → xoá token, về đăng nhập', async () => {
     localStorage.setItem('accessToken', 'old')
     server.use(http.get(SUMMARY_URL, () => fail(401, 'UNAUTHENTICATED')))

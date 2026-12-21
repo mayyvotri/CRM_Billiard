@@ -38,6 +38,7 @@ const ProfilePage = lazy(() => import('./features/profile/ProfilePage'))
 const TierSettings = lazy(() => import('./features/admin/TierSettings'))
 const VoucherTemplates = lazy(() => import('./features/admin/VoucherTemplates'))
 const StaffDashboard = lazy(() => import('./features/staff/StaffDashboard'))
+const CounterScan = lazy(() => import('./features/staff/CounterScan'))
 const CustomerDashboard = lazy(() => import('./features/customer/CustomerDashboard'))
 const NotificationCenter = lazy(() => import('./features/customer/NotificationCenter'))
 const PointWallet = lazy(() => import('./features/customer/PointWallet'))
@@ -190,6 +191,12 @@ export default function App() {
   )
 
   function renderView() {
+  // Mọi tài khoản chưa có SĐT (khách đăng ký bằng Google, chủ quán / nhân viên / admin chưa khai báo):
+  // bắt buộc cập nhật trước khi vào app. Khách: SĐT dùng để tích điểm hoá đơn tại quầy.
+  if ('user' in view && !view.user.phone) {
+    const current = view
+    return <PhoneRequiredForm user={current.user} onLogout={goLogin} onDone={(u) => updateUser(u, (next) => setView({ ...current, user: next }))} />
+  }
   switch (view.name) {
     case 'restoring':
       return (
@@ -283,6 +290,8 @@ export default function App() {
       if (view.page === 'catalog') return <CatalogManager user={user} onLogout={goLogin} onNavigate={navigate} />
       // M29: Boss quản lý danh mục; Staff trao quà (reward.verify)
       if (view.page === 'rewards') return <RewardManager user={user} onLogout={goLogin} onNavigate={navigate} />
+      // Quét QR / nhập OTP tại quầy: voucher (xác nhận đã dùng) + mã nhận quà RED-… (trao quà) – Boss & Staff
+      if (view.page === 'counterScan') return <CounterScan user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'points')
         return <PointLedger user={user} onLogout={goLogin} onNavigate={navigate} onOpenCustomer={(customerId) => setView({ name: 'customerDetail', user, customerId })} />
       return (
@@ -348,15 +357,12 @@ export default function App() {
       // Boss / Staff đi nhánh 'admin'; màn chào bên dưới chỉ còn cho vai trò không xác định
       if (view.user.role === 'CUSTOMER') {
         const user = view.user
-        const page = view.page
-        // Chưa có SĐT (đăng ký bằng Google): bắt buộc cập nhật trước khi vào app – SĐT dùng để tích điểm hoá đơn tại quầy
-        if (!user.phone)
-          return <PhoneRequiredForm user={user} onLogout={goLogin} onDone={(u) => updateUser(u, (next) => setView({ name: 'home', user: next, page }))} />
         const navigate = (page: CustomerPage) => setView({ name: 'home', user, page })
         if (view.page === 'profile')
           return <ProfilePage user={user} onLogout={goLogin} onNavigateCustomer={navigate} onUserUpdated={(u) => updateUser(u, (next) => setView({ name: 'home', user: next, page: 'profile' }))} />
         if (view.page === 'wallet') return <PointWallet onLogout={goLogin} onNavigate={navigate} />
-        if (view.page === 'vouchers') return <VoucherHunt onLogout={goLogin} onNavigate={navigate} />
+        if (view.page === 'vouchers' || view.page === 'my-vouchers')
+          return <VoucherHunt key={view.page} initialView={view.page === 'my-vouchers' ? 'mine' : 'hunt'} onLogout={goLogin} onNavigate={navigate} />
         if (view.page === 'rewards') return <RewardShop onLogout={goLogin} onNavigate={navigate} />
         if (view.page === 'notifications') return <NotificationCenter onLogout={goLogin} onNavigate={navigate} />
         return <CustomerDashboard onLogout={goLogin} onNavigate={navigate} />

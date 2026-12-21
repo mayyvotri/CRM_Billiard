@@ -138,12 +138,26 @@ describe('CustomerDashboard (GET /me/dashboard, §9.4)', () => {
     expect(within(card).getByText('KH000001')).toBeInTheDocument()
   })
 
-  it('QR hội viên chứa customerCode, hiện SĐT định dạng', async () => {
+  it('header: hoạt cảnh bida chỉ để trang trí (ẩn với trình đọc màn hình), không lặp nội dung có sẵn', async () => {
     server.use(http.get(URL, () => ok()))
     renderDashboard()
-    expect(await screen.findByRole('img', { name: 'Mã QR hội viên KH000001' })).toBeInTheDocument()
-    expect(screen.getByText('0987 654 321')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Mã quét hội viên tại quầy' })).toBeInTheDocument()
+    await screen.findByTestId('point-balance')
+    const art = screen.getByTestId('header-billiards')
+    expect(art).toHaveAttribute('aria-hidden', 'true')
+    expect(art.querySelector('.hdr-white')).not.toBeNull()
+    expect(art.querySelector('.hdr-eight')).not.toBeNull()
+    expect(screen.queryByTestId('header-shortcuts')).not.toBeInTheDocument()
+  })
+
+  it('đã bỏ mã QR hội viên tại quầy: không còn khối "Mã quét hội viên", nút "Hiện QR", mục menu QR', async () => {
+    server.use(http.get(URL, () => ok()))
+    const { user } = renderDashboard()
+    await screen.findByTestId('point-balance')
+    expect(screen.queryByRole('heading', { name: 'Mã quét hội viên tại quầy' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: /Mã QR hội viên/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Hiện QR/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Mở menu tài khoản' }))
+    expect(screen.queryByRole('menuitem', { name: 'Mã QR thẻ thành viên' })).not.toBeInTheDocument()
   })
 
   it('hoạt động gần đây: nhãn theo type, ±điểm, số dư sau, giờ Việt Nam', async () => {
@@ -199,7 +213,7 @@ describe('CustomerDashboard (GET /me/dashboard, §9.4)', () => {
   // Cập nhật theo màn Ví điểm (M10), Săn Voucher (M12), Đổi quà (M13): các mục đó chuyển màn; còn lại vẫn "Sắp ra mắt".
   it('menu, lối tắt, footer theo Stitch: Trang chủ + Ví điểm + Săn Voucher + Đổi quà hoạt động, còn lại "Sắp ra mắt"', async () => {
     server.use(http.get(URL, () => ok()))
-    renderDashboard()
+    const { user, onNavigate } = renderDashboard()
     await screen.findByTestId('point-balance')
 
     const menu = screen.getByRole('navigation', { name: 'Menu chính' })
@@ -213,8 +227,10 @@ describe('CustomerDashboard (GET /me/dashboard, §9.4)', () => {
 
     const shortcuts = screen.getByRole('navigation', { name: 'Lối tắt' })
     const wallet = within(shortcuts).getByRole('button', { name: /Ví của tôi/ })
-    expect(wallet).toHaveAttribute('aria-disabled', 'true')
-    expect(wallet).toHaveAttribute('title', 'Sắp ra mắt')
+    // "Ví của tôi" → màn Săn Voucher, tab "Voucher của tôi"
+    expect(wallet).not.toHaveAttribute('aria-disabled')
+    await user.click(wallet)
+    expect(onNavigate).toHaveBeenCalledWith('my-vouchers')
     expect(within(shortcuts).getByRole('button', { name: /Đổi quà/ })).not.toHaveAttribute('aria-disabled')
     expect(within(shortcuts).getByRole('button', { name: /Lịch sử/ })).not.toHaveAttribute('aria-disabled')
     expect(within(shortcuts).getByRole('button', { name: /Săn voucher/ })).not.toHaveAttribute('aria-disabled')
@@ -401,13 +417,13 @@ describe('CustomerDashboard (GET /me/dashboard, §9.4)', () => {
   })
 
   it('GET /vouchers/my?status=AVAILABLE&limit=1: badge "N mã sẵn sàng" lấy từ meta.counts.AVAILABLE', async () => {
-    let query = ''
+    const queries: string[] = []
     sessionStorage.setItem('accessToken', 'tok789')
     let auth: string | null = null
     server.use(
       http.get(URL, () => ok()),
       http.get(VOUCHERS, ({ request }) => {
-        query = new globalThis.URL(request.url).search
+        queries.push(new globalThis.URL(request.url).search)
         auth = request.headers.get('Authorization')
         return voucherCounts(3)
       }),
@@ -415,7 +431,7 @@ describe('CustomerDashboard (GET /me/dashboard, §9.4)', () => {
     renderDashboard()
     const wallet = await screen.findByRole('button', { name: /Ví của tôi/ })
     await vi.waitFor(() => expect(wallet).toHaveTextContent('3 mã sẵn sàng'))
-    expect(query).toBe('?status=AVAILABLE&limit=1')
+    expect(queries).toContain('?status=AVAILABLE&limit=1')
     expect(auth).toBe('Bearer tok789')
   })
 
@@ -470,22 +486,6 @@ describe('CustomerDashboard (GET /me/dashboard, §9.4)', () => {
     await screen.findByRole('alert')
     await new Promise((r) => setTimeout(r, 30))
     expect(spy).not.toHaveBeenCalled()
-  })
-
-  it('nút "Hiện QR" mở modal, Đóng và Escape đều đóng', async () => {
-    server.use(http.get(URL, () => ok()))
-    const { user } = renderDashboard()
-    await user.click(await screen.findByRole('button', { name: /Hiện QR/ }))
-    const dialog = screen.getByRole('dialog', { name: 'Mã thẻ hội viên điện tử' })
-    expect(within(dialog).getByText('KH000001')).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: 'Đóng' }))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Mở menu tài khoản' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Mã QR thẻ thành viên' }))
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    await user.keyboard('{Escape}')
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('Đăng xuất: xoá token và gọi onLogout', async () => {

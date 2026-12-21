@@ -203,6 +203,81 @@
   }
 }
 
+/* ===== Hoạt cảnh bida trên header khách (CustomerLayout → HeaderBilliards), vòng 6 giây =====
+   Đơn vị px trong transform của SVG = đơn vị viewBox (0 0 420 44).
+   Bi và lớp "lăn" của bi dùng CÙNG mốc % + đường cong tốc độ → chấm trên bi trượt đúng theo quãng đường bi đi. */
+.hdr-cue,
+.hdr-white,
+.hdr-white-roll,
+.hdr-eight,
+.hdr-eight-roll,
+.hdr-flash {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation-duration: 6s;
+  animation-iteration-count: infinite;
+  animation-timing-function: linear;
+  will-change: transform, opacity;
+}
+.hdr-cue { animation-name: hdr-cue; }
+.hdr-white { animation-name: hdr-white; }
+.hdr-white-roll { animation-name: hdr-white-roll; }
+.hdr-eight { animation-name: hdr-eight; }
+.hdr-eight-roll { animation-name: hdr-eight-roll; }
+.hdr-flash { animation-name: hdr-flash; opacity: 0; }
+/* Bi 8 thu nhỏ khi rơi lỗ: tâm thu nhỏ = tâm bi (fill-box của nhóm tính cả các chấm số 8 bị cắt nên lệch) */
+.hdr-eight {
+  transform-box: view-box;
+  transform-origin: 250px 22px;
+}
+
+/* Cơ: hiện ra → kéo lùi chậm → giữ một nhịp → đánh nhanh → theo đà → rút về, mờ đi */
+@keyframes hdr-cue {
+  0% { opacity: 0; transform: translateX(-12px); animation-timing-function: ease-out; }
+  6% { opacity: 1; transform: translateX(-3px); animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
+  14% { transform: translateX(-20px); }
+  16.5% { transform: translateX(-20px); animation-timing-function: cubic-bezier(0.6, 0, 1, 1); }
+  18% { transform: translateX(3px); animation-timing-function: ease-out; }
+  21% { opacity: 1; transform: translateX(5px); animation-timing-function: ease-in-out; }
+  34%, 100% { opacity: 0; transform: translateX(-14px); }
+}
+
+/* Bi trắng: lăn nhanh rồi chậm dần tới bi 8 (40%), sau va chạm trôi thêm chút rồi dừng; cuối vòng mờ đi */
+@keyframes hdr-white {
+  0% { opacity: 0; transform: translateX(0); animation-timing-function: ease-out; }
+  5%, 18% { opacity: 1; transform: translateX(0); animation-timing-function: cubic-bezier(0.1, 0.7, 0.4, 1); }
+  40% { transform: translateX(162px); animation-timing-function: cubic-bezier(0.2, 0.75, 0.4, 1); }
+  58%, 86% { opacity: 1; transform: translateX(184px); animation-timing-function: ease-in-out; }
+  96%, 100% { opacity: 0; transform: translateX(184px); }
+}
+@keyframes hdr-white-roll {
+  0%, 18% { transform: translateX(0); animation-timing-function: cubic-bezier(0.1, 0.7, 0.4, 1); }
+  40% { transform: translateX(162px); animation-timing-function: cubic-bezier(0.2, 0.75, 0.4, 1); }
+  58%, 100% { transform: translateX(184px); }
+}
+
+/* Bi 8: nhận lực ở 40%, lăn chậm dần về phía lỗ, tới miệng lỗ thì thu nhỏ + mờ (rơi xuống); hiện lại cuối vòng */
+@keyframes hdr-eight {
+  0%, 40% { opacity: 1; transform: translateX(0) scale(1); animation-timing-function: cubic-bezier(0.15, 0.65, 0.4, 1); }
+  65% { opacity: 1; transform: translateX(144px) scale(1); animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.6); }
+  71% { opacity: 0; transform: translateX(150px) scale(0.25); }
+  72%, 92% { opacity: 0; transform: translateX(0) scale(1); animation-timing-function: ease-out; }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes hdr-eight-roll {
+  0%, 40% { transform: translateX(0); animation-timing-function: cubic-bezier(0.15, 0.65, 0.4, 1); }
+  65% { transform: translateX(144px); animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.6); }
+  71% { transform: translateX(150px); }
+  72%, 100% { transform: translateX(0); }
+}
+
+/* Vòng sáng ở miệng lỗ khi bi 8 rơi */
+@keyframes hdr-flash {
+  0%, 69% { opacity: 0; transform: scale(0.4); animation-timing-function: ease-out; }
+  73% { opacity: 0.85; transform: scale(0.85); animation-timing-function: ease-out; }
+  88%, 100% { opacity: 0; transform: scale(1.8); }
+}
+
 /* ===== Chuyển màn kiểu app (View Transitions API, gọi trong App.tsx setView) =====
    Màn cũ mờ + lùi nhẹ sang trái, màn mới trượt từ phải vào (giống app iOS / Android).
    Header mang view-transition-name: app-header nên đứng yên, chỉ nội dung chuyển. */

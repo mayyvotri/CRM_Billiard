@@ -289,7 +289,10 @@ describe('RewardManager (M29)', () => {
     expect(r1).toHaveTextContent('01 Giờ chơi Pocket tiêu chuẩn')
     expect(r1).toHaveTextContent('-450 điểm')
     expect(r1).toHaveTextContent('Hôm nay,')
-    expect(r1).toHaveTextContent(/Còn [45] giờ \(Hết hạn hôm nay\)/)
+    // Hạn nhận = bây giờ + 5 giờ: chạy test sau 19:00 (giờ VN) thì hạn rơi sang ngày mai
+    const vnDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' })
+    const sameDay = vnDay(new Date()) === vnDay(new Date(soon))
+    expect(r1).toHaveTextContent(new RegExp(`Còn [45] giờ \\(Hết hạn ${sameDay ? 'hôm nay' : 'ngày mai'}\\)`))
     expect(r1).toHaveTextContent('Chờ nhận tại quầy')
     const r2 = await rowOf('Trần Tuấn Hưng')
     expect(r2).toHaveTextContent('Đã trao cho khách')
