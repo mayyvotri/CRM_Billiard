@@ -260,9 +260,11 @@ function CameraScanner({ disabled, onResult }: { disabled: boolean; onResult: (t
   return (
     <div className="flex flex-col gap-space-sm">
       <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl bg-black/60">
-        <video ref={videoRef} data-testid="scan-video" muted playsInline className={`h-full w-full object-cover ${state === 'on' ? '' : 'invisible'}`} />
+        {/* KHÔNG ẩn video bằng visibility/display: qr-scanner sẽ ghi đè thành opacity 0 (tránh Safari dừng phát) → hình camera đen mãi.
+            Chưa bật camera thì phủ lớp nền lên trên. */}
+        <video ref={videoRef} data-testid="scan-video" muted playsInline className="h-full w-full object-cover" />
         {state !== 'on' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-space-sm p-space-md text-center text-body-sm text-white/80">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-space-sm bg-[#0b0b0f] p-space-md text-center text-body-sm text-white/80">
             <Icon name="qr_code_scanner" size={48} className="text-white/60" />
             {state === 'starting' ? 'Đang bật camera…' : 'Hướng camera vào mã QR trên điện thoại khách'}
           </div>
