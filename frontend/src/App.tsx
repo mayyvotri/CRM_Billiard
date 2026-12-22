@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useTransi
 import { restoreSession } from './api/auth'
 import type { AuthUser } from './api/auth'
 import { clearTokens, getSavedSession, isAccessTokenFresh, LAST_VIEW_KEY, updateSavedUser } from './api/client'
+import { disconnectRealtime } from './realtime/socket'
 import type { AdminPage } from './features/admin/AdminLayout'
 import type { DetailTab } from './features/admin/CustomerDetail'
 import { AdminNavContext } from './features/admin/adminUiUtils'
@@ -137,6 +138,7 @@ export default function App() {
   // Đăng xuất / hết phiên: xoá token để tải lại trang không tự đăng nhập lại
   const goLogin = () => {
     clearTokens()
+    disconnectRealtime()
     setView({ name: 'login' })
   }
   const goHome = (user: AuthUser) => setView(homeView(user))
@@ -167,6 +169,7 @@ export default function App() {
       if (user) setView(restoredView(user))
       else {
         clearTokens()
+        disconnectRealtime()
         setView({ name: 'login' })
       }
     })

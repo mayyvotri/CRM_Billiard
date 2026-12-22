@@ -4,10 +4,11 @@ import type { Campaign, CampaignListMeta, CampaignTab, ClaimResult } from '../..
 import { ApiError, clearTokens } from '../../api/client'
 import { getMyDashboard } from '../../api/me'
 import type { MyCustomer } from '../../api/me'
-import { issueVoucherOtp, listMyVouchers, VOUCHER_STATUS_LABEL } from '../../api/vouchers'
-import type { CustomerVoucherStatus, MyVoucher, MyVoucherListMeta, VoucherOtp } from '../../api/vouchers'
+import { getMyVoucher, issueVoucherOtp, listMyVouchers, VOUCHER_STATUS_LABEL } from '../../api/vouchers'
+import type { CustomerVoucherStatus, MyVoucher, MyVoucherDetail, MyVoucherListMeta, VoucherOtp } from '../../api/vouchers'
 import { QRCodeSVG } from 'qrcode.react'
 import { Icon } from '../../components/Icon'
+import { useRealtimeConnected, useSocketEvent } from '../../realtime/useSocketEvent'
 import CustomerLayout from './CustomerLayout'
 import type { CustomerPage } from './CustomerLayout'
 import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, TZ, fmtDate, fmtPoints, tierLabel } from './format'
@@ -117,6 +118,33 @@ type Props = {
 export default function VoucherHunt({ onLogout, onNavigate, initialView = 'hunt' }: Props) {
   const [view, setView] = useState<'hunt' | 'mine'>(initialView)
   const [using, setUsing] = useState<MyVoucher | null>(null)
+  // "Gần thời gian thực": thu ngân vừa xác nhận voucher → popup thành công + voucher biến khỏi danh sách
+  const [usedPopup, setUsedPopup] = useState<MyVoucherDetail | null>(null)
+  const [mineRefresh, setMineRefresh] = useState(0)
+  const popupShown = useRef(new Set<string>())
+  const onVoucherChanged = (d: MyVoucherDetail) => {
+    if (d.status !== 'REDEEMED') {
+      // Hết hạn / bị khoá trong lúc đang mở → hiện trạng thái mới (không còn QR / OTP)
+      setUsing((u) => (u && u.id === d.id ? d : u))
+      setMineRefresh((k) => k + 1)
+      return
+    }
+    setUsing((u) => (u && u.id === d.id ? null : u))
+    setMineRefresh((k) => k + 1)
+    if (popupShown.current.has(d.id)) return
+    popupShown.current.add(d.id)
+    setUsedPopup(d)
+  }
+  // Realtime: thu ngân bấm "Xác nhận đã dùng" → máy chủ đẩy ngay sự kiện này (không phải đợi hỏi lặp)
+  useSocketEvent<MyVoucherDetail>('voucher:redeemed', onVoucherChanged)
+  const live = useRealtimeConnected()
+  // Voucher biến khỏi tab "Còn dùng được" khi đang xem danh sách → hỏi lại xem có phải vừa được dùng không
+  const onVoucherVanished = (id: string) => {
+    if (popupShown.current.has(id)) return // đã báo qua realtime
+    getMyVoucher(id)
+      .then((d) => d.status === 'REDEEMED' && onVoucherChanged(d))
+      .catch(() => {})
+  }
   const [customer, setCustomer] = useState<
     { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: MyCustomer }
   >({ status: 'loading' })
@@ -303,7 +331,7 @@ export default function VoucherHunt({ onLogout, onNavigate, initialView = 'hunt'
           )}
 
           {view === 'mine' ? (
-            <MyVouchers onHunt={() => setView('hunt')} onOpen={setUsing} />
+            <MyVouchers onHunt={() => setView('hunt')} onOpen={setUsing} refreshKey={mineRefresh} onVanished={onVoucherVanished} live={live} />
           ) : (
             <>
               {heroResult?.data && (
@@ -390,7 +418,8 @@ export default function VoucherHunt({ onLogout, onNavigate, initialView = 'hunt'
       )}
 
       {rulesOf && <RulesModal campaign={rulesOf} onClose={() => setRulesOf(null)} />}
-      {using && <VoucherUseModal v={using} onClose={() => setUsing(null)} />}
+      {using && <VoucherUseModal v={using} onClose={() => setUsing(null)} onChanged={onVoucherChanged} live={live} />}
+      {usedPopup && <VoucherUsedPopup v={usedPopup} onClose={() => setUsedPopup(null)} />}
     </CustomerLayout>
   )
 }
@@ -429,7 +458,23 @@ const expiryText = (v: MyVoucher) =>
       ? `Hết hạn ${fmtDate(v.expiresAt)}`
       : `HSD ${fmtDate(v.expiresAt)}${v.daysLeft !== null ? ` · còn ${v.daysLeft} ngày` : ''}`
 
-function MyVouchers({ onHunt, onOpen }: { onHunt: () => void; onOpen: (v: MyVoucher) => void }) {
+// Dự phòng khi mất kết nối realtime: hỏi lặp lúc đang hiện QR / OTP và lúc đang xem tab "Còn dùng được"
+export const USE_POLL_MS = 2500
+export const LIST_POLL_MS = 5000
+
+function MyVouchers({
+  onHunt,
+  onOpen,
+  refreshKey = 0,
+  onVanished = () => {},
+  live = false,
+}: {
+  onHunt: () => void
+  onOpen: (v: MyVoucher) => void
+  refreshKey?: number
+  onVanished?: (id: string) => void
+  live?: boolean
+}) {
   const [tab, setTab] = useState<CustomerVoucherStatus>('AVAILABLE')
   const [limit, setLimit] = useState(MY_VOUCHER_PAGE)
   const [reload, setReload] = useState(0)
@@ -447,6 +492,41 @@ function MyVouchers({ onHunt, onOpen }: { onHunt: () => void; onOpen: (v: MyVouc
   const loading = result?.key !== key
   const items = result?.items ?? []
   const counts = result?.meta?.counts
+
+  // Làm mới "âm thầm" (không hiện khung tải): định kỳ ở tab "Còn dùng được" + khi màn cha báo có thay đổi.
+  // Voucher còn dùng được mà biến mất → báo màn cha (có thể vừa được thu ngân xác nhận).
+  const silentRef = useRef<() => void>(() => {})
+  useEffect(() => {
+    silentRef.current = () => {
+      if (loading || result?.error) return
+      const before = items.map((v) => v.id)
+      listMyVouchers({ status: tab, limit })
+        .then(({ items: next, meta }) => {
+          setResult((p) => (p && p.key === key ? { key, items: next, meta, error: false } : p))
+          if (tab !== 'AVAILABLE') return
+          const now = new Set(next.map((v) => v.id))
+          before.filter((id) => !now.has(id)).forEach(onVanished)
+        })
+        .catch(() => {})
+    }
+  })
+  useEffect(() => {
+    if (refreshKey) silentRef.current()
+  }, [refreshKey])
+  useEffect(() => {
+    if (tab !== 'AVAILABLE') return
+    const tick = () => {
+      if (!document.hidden) silentRef.current()
+    }
+    // Có realtime: chỉ tải lại khi vừa nối (bù sự kiện lỡ mất) + khi mở lại app; mất realtime: hỏi lặp
+    if (live) tick()
+    const timer = live ? undefined : window.setInterval(tick, LIST_POLL_MS)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [tab, live])
 
   return (
     <section aria-labelledby="my-vouchers-title" className="flex flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
@@ -619,9 +699,50 @@ function VoucherOtpBox({ id }: { id: string }) {
 }
 
 // Màn dùng voucher: QR (mã voucher) + OTP 6 số + mã chữ để thu ngân quét / nhập. Mã đã dùng / hết hạn → không còn QR / OTP.
-function VoucherUseModal({ v, onClose }: { v: MyVoucher; onClose: () => void }) {
+function VoucherUseModal({
+  v,
+  onClose,
+  onChanged,
+  live = false,
+}: {
+  v: MyVoucher
+  onClose: () => void
+  onChanged: (d: MyVoucherDetail) => void
+  live?: boolean
+}) {
   const t = v.voucher
   const usable = v.status === 'AVAILABLE'
+  // Đang hiện QR / OTP: realtime báo ngay khi thu ngân xác nhận (VoucherHunt nghe 'voucher:redeemed').
+  // Mất realtime → hỏi lặp trạng thái; vừa nối lại / mở lại app → hỏi 1 lần (bù sự kiện lỡ mất)
+  const onChangedRef = useRef(onChanged)
+  useEffect(() => {
+    onChangedRef.current = onChanged
+  })
+  // Chỉ hỏi bù khi realtime vừa NỐI LẠI trong lúc đang mở (lúc mở hộp dữ liệu vừa tải xong, không cần hỏi)
+  const wasLive = useRef(live)
+  useEffect(() => {
+    if (!usable) return
+    let stopped = false
+    const ctrl = new AbortController()
+    const check = () => {
+      if (stopped || document.hidden) return
+      getMyVoucher(v.id, ctrl.signal)
+        .then((d) => {
+          if (!stopped && d.status !== 'AVAILABLE') onChangedRef.current(d)
+        })
+        .catch(() => {})
+    }
+    if (live && !wasLive.current) check()
+    wasLive.current = live
+    const timer = live ? undefined : window.setInterval(check, USE_POLL_MS)
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      stopped = true
+      ctrl.abort()
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [usable, v.id, live])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
@@ -1253,6 +1374,51 @@ function RulesModal({ campaign: c, onClose }: { campaign: Campaign; onClose: () 
             Đã hiểu
           </button>
         </div>
+      </div>
+    </div>
+  )
+}
+
+// Popup "Dùng voucher thành công": hiện ngay khi thu ngân quét QR / nhập OTP và bấm xác nhận
+function VoucherUsedPopup({ v, onClose }: { v: MyVoucherDetail; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  const name = v.voucher?.name ?? 'Voucher'
+  return (
+    <div className="animate-backdrop-in fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-space-md backdrop-blur-sm" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="voucher-used-title"
+        onClick={(e) => e.stopPropagation()}
+        className="animate-dialog-in flex w-full max-w-sm flex-col items-center gap-space-sm rounded-2xl bg-surface-container-lowest p-space-lg text-center shadow-2xl"
+      >
+        <span className="flex h-16 w-16 animate-pulse items-center justify-center rounded-full bg-primary-container/25 text-primary">
+          <Icon name="check_circle" size={44} filled />
+        </span>
+        <h3 id="voucher-used-title" className="text-headline-sm text-on-surface">
+          Dùng voucher thành công!
+        </h3>
+        <p className="text-body-sm text-on-surface-variant">
+          Thu ngân đã xác nhận voucher <strong className="text-on-surface">{name}</strong>.
+        </p>
+        {v.usedDiscountAmount ? (
+          <p className="rounded-xl bg-surface-container-low px-space-md py-2 text-body-regular text-on-surface">
+            Bạn được giảm <strong className="text-primary">{fmtPoints(v.usedDiscountAmount)}đ</strong>
+          </p>
+        ) : null}
+        <p className="font-mono text-caption text-on-surface-variant line-through">{v.voucherCode}</p>
+        <p className="text-caption text-on-surface-variant">Mã đã hết hiệu lực và được chuyển sang tab "Đã dùng".</p>
+        <button
+          type="button"
+          onClick={onClose}
+          className="mt-space-xs w-full cursor-pointer rounded-lg bg-primary-container py-2.5 text-body-sm-medium text-on-primary hover:bg-primary"
+        >
+          Tuyệt vời
+        </button>
       </div>
     </div>
   )

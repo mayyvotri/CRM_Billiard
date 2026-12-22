@@ -23,6 +23,7 @@ import {
 const router = Router();
 
 router.get('/my', authenticate, validate({ query: myVouchersQuerySchema }), asyncHandler(voucherController.listMyVouchers));
+router.get('/my/:id', authenticate, validate({ params: myVoucherIdParamsSchema }), asyncHandler(voucherController.getMyVoucher));
 // Khách lấy OTP 6 số cho voucher của mình (đưa thu ngân thay cho quét QR)
 router.post('/my/:id/otp', authenticate, validate({ params: myVoucherIdParamsSchema }), asyncHandler(voucherController.issueOtp));
 

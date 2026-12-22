@@ -247,4 +247,18 @@ describe('OTP voucher: POST /vouchers/my/:id/otp + GET /vouchers/by-otp/:otp', (
     assert.equal((await byOtp('123456', auth(new Types.ObjectId()))).status, 403);
     assert.equal((await byOtp('123456')).status, 404);
   });
+
+  it('GET /vouchers/my/:id: voucher của chính mình (trạng thái hiệu lực); 404 của khách khác; 403 không phải khách; 401', async () => {
+    const { c, doc } = await seedOne();
+    const res = await request(app).get(`/api/v1/vouchers/my/${doc._id}`).set('Authorization', auth(c._id));
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.id, doc._id.toString());
+    assert.equal(res.body.data.status, 'AVAILABLE');
+    assert.equal(res.body.data.usedDiscountAmount, null);
+    const other = await makeCustomer();
+    assert.equal((await request(app).get(`/api/v1/vouchers/my/${doc._id}`).set('Authorization', auth(other._id))).status, 404);
+    assert.equal((await request(app).get(`/api/v1/vouchers/my/${doc._id}`).set('Authorization', STAFF)).status, 403);
+    assert.equal((await request(app).get(`/api/v1/vouchers/my/${doc._id}`)).status, 401);
+    assert.equal((await request(app).get('/api/v1/vouchers/my/abc').set('Authorization', auth(c._id))).status, 400);
+  });
 });

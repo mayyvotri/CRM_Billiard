@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../../test/setup'
+import { setRealtimeForTest } from '../../realtime/socket'
 import NotificationBell, { POLL_MS } from './NotificationBell'
 import { emitNotificationsChanged } from './format'
 
@@ -298,5 +299,39 @@ describe('NotificationBell (M14 chuông + dropdown)', () => {
     expect(row).not.toHaveClass('read')
     await user.click(row)
     expect(row).toHaveClass('read')
+  })
+
+  it('realtime: máy chủ đẩy "notification:new" → tải lại ngay, chuông hiện số mới; có realtime thì không hỏi lặp 30 giây', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const handlers = new Map<string, Set<(d: unknown) => void>>()
+    const fake = {
+      connected: true,
+      on: (e: string, fn: (d: never) => void) => handlers.set(e, (handlers.get(e) ?? new Set()).add(fn as (d: unknown) => void)),
+      off: (e: string, fn: (d: never) => void) => handlers.get(e)?.delete(fn as (d: unknown) => void),
+    }
+    setRealtimeForTest(fake)
+    try {
+      let counts = { all: 1, unread: 0, starred: 0 }
+      const calls: number[] = []
+      server.use(
+        http.get(LIST_URL, () => {
+          calls.push(Date.now())
+          return HttpResponse.json(listBody(counts.unread ? [system, voucher] : [voucher], counts))
+        }),
+      )
+      renderBell()
+      await screen.findByRole('button', { name: 'Thông báo' })
+      await waitFor(() => expect(handlers.get('notification:new')?.size).toBe(1))
+      const before = calls.length
+      await act(async () => {
+        vi.advanceTimersByTime(POLL_MS * 2)
+      })
+      expect(calls).toHaveLength(before)
+      counts = { all: 2, unread: 1, starred: 0 }
+      act(() => handlers.get('notification:new')?.forEach((fn) => fn({ ...system })))
+      expect(await screen.findByRole('button', { name: 'Thông báo, 1 chưa đọc' })).toBeInTheDocument()
+    } finally {
+      setRealtimeForTest(null)
+    }
   })
 })

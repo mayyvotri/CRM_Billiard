@@ -5,7 +5,11 @@ import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 // Backend: Vite chuyển /api/* sang (PORT=5001 trong backend/.env), giữ nguyên đường dẫn
-const apiProxy = { '/api': { target: 'http://localhost:5001', changeOrigin: true } }
+// Realtime (Socket.IO) cũng đi qua proxy ở dev (ws: true để chuyển tiếp WebSocket)
+const apiProxy = {
+  '/api': { target: 'http://localhost:5001', changeOrigin: true },
+  '/socket.io': { target: 'http://localhost:5001', changeOrigin: true, ws: true },
+}
 
 // https://vite.dev/config/
 export default defineConfig({

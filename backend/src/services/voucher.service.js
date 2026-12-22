@@ -6,6 +6,8 @@ import { AuditLog } from '../models/AuditLog.js';
 import { AppError } from '../utils/AppError.js';
 import { maskPhone } from '../utils/phone.js';
 import { customerSearchFilter } from './customer.service.js';
+import { notificationTemplates, notifySafe } from './notification.service.js';
+import { emitToUser } from '../sockets/emitter.js';
 import { getActiveCustomerOf } from './me.service.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -253,6 +255,18 @@ export async function issueVoucherOtp(actor, id, now = new Date()) {
 }
 
 /**
+ * 1 voucher của chính khách (customerId lấy từ JWT, chặn IDOR). Màn "Dùng voucher" gọi lặp mỗi vài giây khi đang mở QR / OTP
+ * để biết ngay lúc thu ngân xác nhận (status REDEEMED + usedDiscountAmount) → hiện popup thành công.
+ * Lỗi: NOT_FOUND khi không có hoặc của khách khác.
+ */
+export async function getMyVoucher(actor, id, now = new Date()) {
+  const customer = await getActiveCustomerOf(actor);
+  const cv = await CustomerVoucher.findOne({ _id: id, customerId: customer._id }).populate('voucherId');
+  if (!cv) throw new AppError('NOT_FOUND', 'Không tìm thấy voucher');
+  return { ...toMyVoucherDTO(cv, now), usedDiscountAmount: cv.usedDiscountAmount ?? null };
+}
+
+/**
  * Thu ngân tra voucher theo OTP 6 số khách đọc (quyền customer.read), trong quán đang làm việc.
  * OTP sai / hết hạn → NOT_FOUND. Trả cùng dạng với tra theo mã (kèm voucherCode để gắn vào hoá đơn).
  */
@@ -305,7 +319,17 @@ export async function redeemAtCounter(id, { orderAmount }, { actor, requestId },
 
   const updated = await CustomerVoucher.findOneAndUpdate(
     { _id: cv._id, status: 'AVAILABLE', expiresAt: { $gt: now } },
-    { $set: { status: 'REDEEMED', usedAt: now, verifiedBy: actor.id, otpHash: null, otpExpiresAt: null } },
+    {
+      $set: {
+        status: 'REDEEMED',
+        usedAt: now,
+        verifiedBy: actor.id,
+        usedOrderAmount: orderAmount ?? null,
+        usedDiscountAmount: discountAmount,
+        otpHash: null,
+        otpExpiresAt: null,
+      },
+    },
     { returnDocument: 'after' },
   ).populate('voucherId');
   if (!updated) throw new AppError('INVALID_STATE', 'Voucher vừa được xác nhận ở máy khác', [{ field: 'id', reason: 'CONCURRENT_UPDATE' }]);
@@ -320,6 +344,14 @@ export async function redeemAtCounter(id, { orderAmount }, { actor, requestId },
     after: { status: 'REDEEMED', voucherCode: cv.voucherCode, orderAmount: orderAmount ?? null, discountAmount },
     requestId,
   });
+  // Báo cho khách: realtime (màn "Dùng voucher" hiện popup ngay, voucher biến khỏi danh sách) + chuông thông báo.
+  // Mất kết nối realtime thì màn của khách vẫn tự thấy qua GET /vouchers/my/:id (hỏi lặp dự phòng).
+  const owner = await Customer.findById(cv.customerId, { userId: 1 }).lean();
+  emitToUser(owner?.userId, 'voucher:redeemed', { ...toMyVoucherDTO(updated, now), usedDiscountAmount: discountAmount });
+  await notifySafe(
+    owner?.userId,
+    { ...notificationTemplates.voucherUsed({ voucherName: tpl?.name ?? 'Voucher', voucherCode: cv.voucherCode, discountAmount }), referenceId: cv._id },
+  );
   const [voucher] = await toLookupDTOs([updated], actor, now);
   return { voucher, orderAmount: orderAmount ?? null, discountAmount };
 }

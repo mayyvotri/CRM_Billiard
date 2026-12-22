@@ -10,7 +10,7 @@ const app = express();
 
 // CORS: chỉ cho frontend trong CLIENT_URL gọi API từ trình duyệt.
 // Nhiều địa chỉ thì ngăn cách bằng dấu phẩy: CLIENT_URL=http://localhost:5173,https://diemhen.vercel.app
-const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
+export const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
   .split(',')
   .map((url) => url.trim())
   .filter(Boolean);

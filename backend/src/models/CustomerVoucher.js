@@ -35,6 +35,9 @@ const customerVoucherSchema = new mongoose.Schema(
     issuedAt: { type: Date, required: true },
     expiresAt: { type: Date, required: true },
     usedAt: { type: Date, default: null },
+    // Dùng tại quầy (quét QR / OTP): số tiền hoá đơn thu ngân nhập + tiền giảm (null = không nhập số tiền)
+    usedOrderAmount: { type: Number, default: null },
+    usedDiscountAmount: { type: Number, default: null },
     usedInvoiceId: ref('Invoice'),
     verifiedBy: ref('User'),
     reservedInvoiceId: ref('Invoice'),

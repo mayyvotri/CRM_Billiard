@@ -91,7 +91,8 @@ Folders under `src/` follow spec §8.1 and the request pipeline in §8.3:
 Route → auth middleware → role/permission middleware → validation (`validators/`, Zod/Joi) → controller → service → model.
 - Routes only declare endpoints; controllers only map request/response; **services own business logic and transactions**; models own schemas + indexes.
 - `integrations/` = POS webhook and Excel/CSV adapters. Manual and integrated invoices must go through the same Invoice Service and Loyalty Service.
-- `jobs/` = expiry, retry, and scheduled tasks; `sockets/` = optional realtime.
+- `jobs/` = expiry, retry, and scheduled tasks.
+- `sockets/` = realtime (Socket.IO on the same port, since 21/12/2026). The handshake sends the access token (`auth.token`), checked by `resolveAccessToken` (same as REST); the server puts each socket in rooms `user:<id>` and `store:<id>:staff`. Services push only after the DB write via `emitToUser` / `emitToStoreStaff` (`sockets/emitter.js`, a no-op when Socket.IO isn't started, e.g. REST tests). Clients only listen; writes stay on REST. Events: `notification:new` (from `notifySafe`), `voucher:redeemed`. Frontend: `src/realtime/` (`useSocketEvent`, `useRealtimeConnected`; screens poll only while disconnected). Production connects straight to Render (`VITE_SOCKET_URL`, Vercel can't proxy WebSocket), so Render `CLIENT_URL` must include the Vercel origin.
 
 ## Multi-store (decided 14/12/2026)
 

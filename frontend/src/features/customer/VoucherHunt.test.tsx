@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { server } from '../../test/setup'
+import { setRealtimeForTest } from '../../realtime/socket'
 import VoucherHunt from './VoucherHunt'
 
 const DASHBOARD_URL = '/api/v1/me/dashboard'
@@ -490,5 +491,70 @@ describe('VoucherHunt – tab "Voucher của tôi" (GET /vouchers/my) + mã QR c
     const toast = (await screen.findByText('Săn voucher thành công!')).closest('[role="status"]') as HTMLElement
     await user.click(within(toast).getByRole('button', { name: /Xem trong Voucher của tôi/ }))
     expect(screen.getByRole('tab', { name: /Voucher của tôi/, selected: true })).toBeInTheDocument()
+  })
+
+  it('đang mở QR / OTP, thu ngân xác nhận → popup "Dùng voucher thành công" + voucher biến khỏi tab Còn dùng được', async () => {
+    let redeemed = false
+    const data = { AVAILABLE: [mv()], REDEEMED: [used] }
+    const { user } = setupMine(data)
+    server.use(
+      http.get('/api/v1/vouchers/my/:id', () =>
+        HttpResponse.json({
+          success: true,
+          data: redeemed
+            ? { ...mv(), status: 'REDEEMED', usedAt: new Date().toISOString(), usedDiscountAmount: 20000 }
+            : { ...mv(), usedDiscountAmount: null },
+        }),
+      ),
+    )
+    await user.click(await screen.findByRole('button', { name: 'Dùng voucher Giảm 10% hoá đơn khu Carom' }))
+    expect(screen.getByRole('dialog', { name: 'Dùng voucher' })).toBeInTheDocument()
+    // Thu ngân bấm "Xác nhận đã dùng"
+    redeemed = true
+    data.AVAILABLE = []
+    const popup = await screen.findByRole('dialog', { name: 'Dùng voucher thành công!' }, { timeout: 4000 })
+    expect(popup).toHaveTextContent('Thu ngân đã xác nhận voucher Giảm 10% hoá đơn khu Carom')
+    expect(popup).toHaveTextContent('Bạn được giảm 20.000đ')
+    expect(popup).toHaveTextContent('CRM10-AB12CD')
+    expect(screen.queryByRole('dialog', { name: 'Dùng voucher' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Dùng voucher Giảm 10% hoá đơn khu Carom' })).not.toBeInTheDocument())
+    await user.click(within(popup).getByRole('button', { name: 'Tuyệt vời' }))
+    expect(screen.queryByRole('dialog', { name: 'Dùng voucher thành công!' })).not.toBeInTheDocument()
+  }, 10000)
+
+  it('realtime: đang mở QR, máy chủ đẩy "voucher:redeemed" → popup ngay (không hỏi lặp), voucher biến khỏi danh sách', async () => {
+    // Kết nối realtime giả
+    const handlers = new Map<string, Set<(d: unknown) => void>>()
+    const fake = {
+      connected: true,
+      on: (e: string, fn: (d: never) => void) => handlers.set(e, (handlers.get(e) ?? new Set()).add(fn as (d: unknown) => void)),
+      off: (e: string, fn: (d: never) => void) => handlers.get(e)?.delete(fn as (d: unknown) => void),
+    }
+    const push = (e: string, d: unknown) => handlers.get(e)?.forEach((fn) => fn(d))
+    setRealtimeForTest(fake)
+    try {
+      let detailCalls = 0
+      const data = { AVAILABLE: [mv()], REDEEMED: [used] }
+      const { user } = setupMine(data)
+      server.use(
+        http.get('/api/v1/vouchers/my/:id', () => {
+          detailCalls += 1
+          return HttpResponse.json({ success: true, data: { ...mv(), usedDiscountAmount: null } })
+        }),
+      )
+      await user.click(await screen.findByRole('button', { name: 'Dùng voucher Giảm 10% hoá đơn khu Carom' }))
+      expect(screen.getByRole('dialog', { name: 'Dùng voucher' })).toBeInTheDocument()
+      await waitFor(() => expect(handlers.get('voucher:redeemed')?.size).toBe(1))
+      data.AVAILABLE = []
+      act(() => push('voucher:redeemed', { ...mv(), status: 'REDEEMED', usedAt: new Date().toISOString(), usedDiscountAmount: 15000 }))
+      const popup = screen.getByRole('dialog', { name: 'Dùng voucher thành công!' })
+      expect(popup).toHaveTextContent('Bạn được giảm 15.000đ')
+      expect(screen.queryByRole('dialog', { name: 'Dùng voucher' })).not.toBeInTheDocument()
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Dùng voucher Giảm 10% hoá đơn khu Carom' })).not.toBeInTheDocument())
+      // Có realtime thì không hỏi lặp
+      expect(detailCalls).toBe(0)
+    } finally {
+      setRealtimeForTest(null)
+    }
   })
 })

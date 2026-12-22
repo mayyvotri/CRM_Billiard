@@ -5,6 +5,7 @@ import { Setting } from '../models/Setting.js';
 import { AppError } from '../utils/AppError.js';
 import { storeSettingKey } from '../utils/tenant.js';
 import { OTP_THRESHOLD } from './point-approval.service.js';
+import { emitToUser } from '../sockets/emitter.js';
 
 // Thông báo trong ứng dụng (UC-52 tạo tự động, UC-53 xem / đánh dấu đã đọc, màn M14).
 // Mọi truy vấn đều lọc theo userId của người đăng nhập → không xem/sửa được thông báo của người khác
@@ -43,7 +44,10 @@ export function toNotificationDTO(n, approval = null) {
 export async function notifySafe(userId, { type, title, message = '', referenceType = null, referenceId = null, referenceCode = null }) {
   if (!userId) return null;
   try {
-    return await Notification.create({ userId, type, title, message, referenceType, referenceId, referenceCode });
+    const n = await Notification.create({ userId, type, title, message, referenceType, referenceId, referenceCode });
+    // Realtime: chuông thông báo cập nhật ngay (không phải đợi lần hỏi lặp)
+    emitToUser(userId, 'notification:new', toNotificationDTO(n));
+    return n;
   } catch (err) {
     console.error('[notification] Không tạo được thông báo:', err?.message ?? err);
     return null;
@@ -77,6 +81,16 @@ export const notificationTemplates = {
     message:
       `Bạn đã nhận voucher "${voucherName}"${pointsUsed > 0 ? ` (trừ ${fmtNumber(pointsUsed)} điểm)` : ''}. ` +
       `Mã ${voucherCode}, hạn dùng đến ngày ${fmtVnDate(expiresAt)}.`,
+    referenceType: 'CUSTOMER_VOUCHER',
+    referenceCode: voucherCode,
+  }),
+  // Thu ngân xác nhận khách đã dùng voucher tại quầy (quét QR / OTP)
+  voucherUsed: ({ voucherName, voucherCode, discountAmount }) => ({
+    type: 'VOUCHER',
+    title: 'Dùng voucher thành công',
+    message:
+      `Bạn đã dùng voucher "${voucherName}" (mã ${voucherCode})` +
+      `${discountAmount ? `, được giảm ${fmtNumber(discountAmount)}đ` : ''}. Mã đã hết hiệu lực.`,
     referenceType: 'CUSTOMER_VOUCHER',
     referenceCode: voucherCode,
   }),

@@ -29,48 +29,51 @@ export async function authenticate(req, res, next) {
     return next(new AppError('UNAUTHENTICATED', 'Bạn chưa đăng nhập'));
   }
 
+  let user;
+  try {
+    user = await resolveAccessToken(token);
+  } catch (err) {
+    return next(err);
+  }
+  req.user = user;
+  return runWithStore(user.storeId, () => next());
+}
+
+/**
+ * Kiểm tra access token + trạng thái tài khoản / quán, trả `req.user`. Dùng chung cho REST (authenticate)
+ * và kết nối realtime (sockets/index.js). Ném AppError UNAUTHENTICATED / FORBIDDEN như mô tả ở trên.
+ */
+export async function resolveAccessToken(token) {
   let payload;
   try {
     payload = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
   } catch {
-    return next(new AppError('UNAUTHENTICATED', 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn'));
+    throw new AppError('UNAUTHENTICATED', 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn');
   }
 
   let storeId = null;
-  try {
-    if (INTERNAL_ROLES.includes(payload.role)) {
-      const user = await User.findById(payload.sub).select('status storeId').lean();
-      if (user && BLOCKED_STATUSES.includes(user.status)) {
-        return next(
-          new AppError('UNAUTHENTICATED', 'Tài khoản đã bị khóa, vui lòng liên hệ quản lý', [{ reason: 'ACCOUNT_DISABLED' }]),
-        );
-      }
-      if (STORE_ROLES.includes(payload.role) && user) {
-        if (user.storeId) {
-          const store = await Store.findById(user.storeId).select('status').lean();
-          if (!store || store.status !== 'ACTIVE') {
-            return next(
-              new AppError('UNAUTHENTICATED', 'Quán đang bị khóa, vui lòng liên hệ quản trị hệ thống', [{ reason: 'STORE_LOCKED' }]),
-            );
-          }
-          storeId = String(user.storeId);
-        } else if ((await Store.estimatedDocumentCount()) > 0) {
-          // Đã chạy chế độ nhiều quán mà tài khoản nội bộ chưa gắn quán -> không cho thấy dữ liệu của mọi quán
-          return next(
-            new AppError('FORBIDDEN', 'Tài khoản chưa được gán vào quán nào, vui lòng liên hệ quản trị hệ thống', [
-              { reason: 'NO_STORE' },
-            ]),
-          );
-        }
-      }
-    } else {
-      storeId = payload.storeId ?? null;
+  if (INTERNAL_ROLES.includes(payload.role)) {
+    const user = await User.findById(payload.sub).select('status storeId').lean();
+    if (user && BLOCKED_STATUSES.includes(user.status)) {
+      throw new AppError('UNAUTHENTICATED', 'Tài khoản đã bị khóa, vui lòng liên hệ quản lý', [{ reason: 'ACCOUNT_DISABLED' }]);
     }
-  } catch (err) {
-    return next(err);
+    if (STORE_ROLES.includes(payload.role) && user) {
+      if (user.storeId) {
+        const store = await Store.findById(user.storeId).select('status').lean();
+        if (!store || store.status !== 'ACTIVE') {
+          throw new AppError('UNAUTHENTICATED', 'Quán đang bị khóa, vui lòng liên hệ quản trị hệ thống', [{ reason: 'STORE_LOCKED' }]);
+        }
+        storeId = String(user.storeId);
+      } else if ((await Store.estimatedDocumentCount()) > 0) {
+        // Đã chạy chế độ nhiều quán mà tài khoản nội bộ chưa gắn quán -> không cho thấy dữ liệu của mọi quán
+        throw new AppError('FORBIDDEN', 'Tài khoản chưa được gán vào quán nào, vui lòng liên hệ quản trị hệ thống', [{ reason: 'NO_STORE' }]);
+      }
+    }
+  } else {
+    storeId = payload.storeId ?? null;
   }
 
-  req.user = {
+  return {
     id: payload.sub,
     role: payload.role,
     // Có với role CUSTOMER: dùng để chặn IDOR (khách chỉ xem dữ liệu của chính mình)
@@ -79,5 +82,4 @@ export async function authenticate(req, res, next) {
     storeId,
     permissions: resolvePermissions(payload.role, payload.permissions, payload.revoked),
   };
-  return runWithStore(storeId, () => next());
 }

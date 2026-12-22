@@ -213,6 +213,48 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /vouchers/my/{id}:
+    get:
+      tags: [Vouchers]
+      operationId: getMyVoucher
+      summary: 1 voucher của chính khách (theo dõi lúc thu ngân xác nhận)
+      description: |
+        Chỉ CUSTOMER (customerId lấy từ JWT; voucher của khách khác → 404). Màn "Dùng voucher" (đang hiện QR / OTP) gọi lặp
+        mỗi ~2,5 giây; khi `status` đổi sang `REDEEMED` thì hiện popup "Dùng voucher thành công" và bỏ voucher khỏi danh sách.
+        Trả `MyVoucher` kèm `usedDiscountAmount` (tiền giảm thu ngân ghi nhận lúc xác nhận; null nếu không nhập số tiền).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+      responses:
+        '200':
+          description: Voucher
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data:
+                    allOf:
+                      - $ref: '#/components/schemas/MyVoucher'
+                      - type: object
+                        properties:
+                          usedDiscountAmount: { type: [integer, 'null'] }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /vouchers/my/{id}/otp:
     post:
       tags: [Vouchers]
@@ -326,7 +368,10 @@ paths:
         (header `Idempotent-Replay: true`).
         Chỉ voucher **còn dùng được** (`AVAILABLE`, chưa quá hạn). Đổi `AVAILABLE → REDEEMED` bằng update có điều kiện
         (nhiều máy cùng bấm: chỉ 1 máy thành công), ghi `usedAt`, `verifiedBy` (tính vào KPI "Voucher & Quà đã giao" của nhân viên),
-        xoá OTP đang có, ghi audit `VOUCHER_REDEEM_AT_COUNTER`.
+        xoá OTP đang có, ghi audit `VOUCHER_REDEEM_AT_COUNTER`, lưu `usedOrderAmount` / `usedDiscountAmount`
+        và gửi thông báo "Dùng voucher thành công" cho khách.
+        Realtime (Socket.IO, phòng `user:<userId>` của khách): sự kiện `voucher:redeemed` (MyVoucher + `usedDiscountAmount`)
+        và `notification:new` (Notification). Mất kết nối realtime thì màn của khách tự hỏi `GET /vouchers/my/{id}`.
         `orderAmount` (VND): số tiền hoá đơn khách trả. **Bắt buộc** khi mẫu voucher có `minInvoiceAmount > 0` và phải ≥ mức đó.
         Có `orderAmount` → backend tính `discountAmount` (PERCENT làm tròn xuống, áp trần `maxDiscountAmount`; không vượt quá hoá đơn);
         không gửi → `discountAmount: null`.

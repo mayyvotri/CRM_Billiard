@@ -1,17 +1,22 @@
-import app from './app.js';
+import http from 'node:http';
+import app, { allowedOrigins } from './app.js';
 import { connectDB } from './config/database.js';
 import { startReconciliationScheduler } from './jobs/reconciliation.job.js';
 import { startRedemptionExpiryJob } from './jobs/redemption-expiry.job.js';
 import { startReportScheduleJob } from './jobs/report-schedule.job.js';
 import { startTierDowngradeJob } from './jobs/tier-downgrade.job.js';
 import { startAlertJob } from './jobs/alert.job.js';
+import { initRealtime } from './sockets/index.js';
 
 const PORT = process.env.PORT || 5001;
 
 // Kết nối database trước, thành công mới mở cổng nhận request
 connectDB()
   .then(() => {
-    app.listen(PORT, () => {
+    // Express + Socket.IO (realtime) dùng chung 1 cổng
+    const server = http.createServer(app);
+    initRealtime(server, { allowedOrigins });
+    server.listen(PORT, () => {
       console.log(`Server chạy tại http://localhost:${PORT}`);
     });
     // Job đối soát sổ cái điểm theo lịch (M22)

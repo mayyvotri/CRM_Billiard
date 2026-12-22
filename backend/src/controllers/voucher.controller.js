@@ -8,6 +8,11 @@ export async function listMyVouchers(req, res) {
   return sendSuccess(res, items, { meta });
 }
 
+// GET /api/v1/vouchers/my/:id – 1 voucher của chính khách (màn "Dùng voucher" hỏi lặp để biết khi thu ngân xác nhận)
+export async function getMyVoucher(req, res) {
+  return sendSuccess(res, await voucherService.getMyVoucher(req.user, req.validated.params.id));
+}
+
 // POST /api/v1/vouchers/my/:id/otp – khách lấy mã OTP 6 số cho voucher của mình
 export async function issueOtp(req, res) {
   return sendSuccess(res, await voucherService.issueVoucherOtp(req.user, req.validated.params.id), { status: 201 });

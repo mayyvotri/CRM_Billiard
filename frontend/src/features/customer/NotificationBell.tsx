@@ -16,6 +16,7 @@ import {
   notificationTarget,
 } from './format'
 import './NotificationBell.css'
+import { useRealtimeConnected, useSocketEvent } from '../../realtime/useSocketEvent'
 
 // Chuông + dropdown xem nhanh thông báo (Stitch "Trung Tâm Thông Báo & Dropdown Chuông", 64c5e49b…, UC-53).
 // Tự tải lại mỗi 30 giây (chưa có realtime). Bỏ các phần chỉ dành cho Boss (nút Duyệt/Từ chối, cấu hình kênh nhận tin).
@@ -109,16 +110,21 @@ export default function NotificationBell({ onNavigate = () => {}, hideViewAll = 
     return () => ctrl.abort()
   }, [key, tab])
 
-  // Tự cập nhật mỗi 30 giây + khi nơi khác (Trung tâm thông báo) đánh dấu đọc / gắn sao
+  // Realtime: có thông báo mới là máy chủ đẩy ngay → tải lại danh sách + số chưa đọc
+  useSocketEvent('notification:new', () => setReload((r) => r + 1))
+  const live = useRealtimeConnected()
+  // Mất realtime → tự cập nhật mỗi 30 giây (dự phòng); vừa nối realtime → tải lại 1 lần (bù thông báo lỡ mất).
+  // Luôn tải lại khi nơi khác (Trung tâm thông báo) đánh dấu đọc / gắn sao
   useEffect(() => {
     const refresh = () => setReload((r) => r + 1)
-    const timer = window.setInterval(refresh, POLL_MS)
+    if (live) refresh()
+    const timer = live ? undefined : window.setInterval(refresh, POLL_MS)
     window.addEventListener(NOTIFICATIONS_CHANGED, refresh)
     return () => {
       window.clearInterval(timer)
       window.removeEventListener(NOTIFICATIONS_CHANGED, refresh)
     }
-  }, [])
+  }, [live])
 
   useEffect(() => () => timersRef.current.forEach((t) => window.clearTimeout(t)), [])
 

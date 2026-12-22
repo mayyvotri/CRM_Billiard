@@ -54,6 +54,14 @@ export async function listMyVouchers(query: ListMyVouchersQuery = {}, signal?: A
   return { items: body.data, meta: body.meta as MyVoucherListMeta }
 }
 
+// GET /vouchers/my/{id} (getMyVoucher), chỉ CUSTOMER: màn "Dùng voucher" hỏi lặp để biết ngay khi thu ngân xác nhận.
+// usedDiscountAmount: tiền giảm thu ngân ghi nhận (null nếu không nhập số tiền). Lỗi: 404 (không có / của khách khác)
+export type MyVoucherDetail = MyVoucher & { usedDiscountAmount: number | null }
+export async function getMyVoucher(id: string, signal?: AbortSignal) {
+  const { body } = await apiRequest<MyVoucherDetail>(`/vouchers/my/${id}`, { signal })
+  return body.data
+}
+
 // POST /vouchers/my/{id}/otp (issueVoucherOtp): OTP 6 số sống 10 phút, lấy lại → OTP cũ mất hiệu lực
 // Lỗi: 404 NOT_FOUND, 409 INVALID_STATE (reason VOUCHER_NOT_USABLE), 401, 403, 423
 export type VoucherOtp = { otp: string; expiresAt: string; ttlSeconds: number }

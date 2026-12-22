@@ -9,6 +9,7 @@ import { Customer } from '../src/models/Customer.js';
 import { Voucher } from '../src/models/Voucher.js';
 import { CustomerVoucher } from '../src/models/CustomerVoucher.js';
 import { AuditLog } from '../src/models/AuditLog.js';
+import { Notification } from '../src/models/Notification.js';
 
 // POST /vouchers/:id/redeem – thu ngân xác nhận khách đã dùng voucher tại quầy (sau khi quét QR / nhập OTP)
 const DAY = 24 * 60 * 60 * 1000;
@@ -23,9 +24,9 @@ const redeem = (id, body = {}, { token = STAFF, key = newKey() } = {}) => {
 };
 
 let seq = 0;
-async function seed({ minInvoiceAmount = 0, discountType = 'FIXED', discountValue = 20000, maxDiscountAmount = null } = {}) {
+async function seed({ minInvoiceAmount = 0, discountType = 'FIXED', discountValue = 20000, maxDiscountAmount = null, userId = null } = {}) {
   seq += 1;
-  const c = await Customer.create({ customerCode: `KH${String(seq).padStart(6, '0')}`, fullName: 'Nguyễn Văn Minh', phone: `09${String(seq).padStart(8, '0')}` });
+  const c = await Customer.create({ customerCode: `KH${String(seq).padStart(6, '0')}`, fullName: 'Nguyễn Văn Minh', phone: `09${String(seq).padStart(8, '0')}`, userId });
   const v = await Voucher.create({ name: 'Giảm 20.000đ', discountType, discountValue, maxDiscountAmount, minInvoiceAmount, validDurationDays: 30 });
   const make = (extra = {}) =>
     CustomerVoucher.create({
@@ -66,6 +67,31 @@ describe('POST /vouchers/:id/redeem (xác nhận dùng voucher tại quầy)', (
     const again = await redeem(cv._id, { orderAmount: 180000 });
     assert.equal(again.status, 409);
     assert.equal(again.body.error.code, 'VOUCHER_ALREADY_USED');
+  });
+
+  it('lưu số tiền HĐ + tiền giảm; khách nhận thông báo "Dùng voucher thành công"; GET /vouchers/my/:id thấy REDEEMED', async () => {
+    const userId = new Types.ObjectId();
+    const { c, make } = await seed({ userId });
+    const cv = await make();
+    const res = await redeem(cv._id, { orderAmount: 200000 });
+    assert.equal(res.status, 200);
+    const db = await CustomerVoucher.findById(cv._id);
+    assert.equal(db.usedOrderAmount, 200000);
+    assert.equal(db.usedDiscountAmount, 20000);
+    const n = await Notification.findOne({ userId });
+    assert.equal(n.title, 'Dùng voucher thành công');
+    assert.equal(n.type, 'VOUCHER');
+    assert.equal(n.referenceType, 'CUSTOMER_VOUCHER');
+    assert.equal(n.referenceId.toString(), cv._id.toString());
+    assert.match(n.message, new RegExp(`mã ${cv.voucherCode}\\), được giảm 20\\.000đ`));
+    // Màn "Dùng voucher" của khách hỏi lặp → thấy đã dùng + tiền giảm
+    const mine = await request(app)
+      .get(`/api/v1/vouchers/my/${cv._id}`)
+      .set('Authorization', `Bearer ${signToken({ role: 'CUSTOMER', customerId: c._id, userId })}`);
+    assert.equal(mine.status, 200);
+    assert.equal(mine.body.data.status, 'REDEEMED');
+    assert.equal(mine.body.data.usedDiscountAmount, 20000);
+    assert.ok(mine.body.data.usedAt);
   });
 
   it('không có HĐ tối thiểu: không cần số tiền (discountAmount null); giảm % có trần, không vượt quá HĐ', async () => {
