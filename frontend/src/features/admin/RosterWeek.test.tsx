@@ -1,0 +1,160 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { WeekBoard } from '../../api/roster'
+import { server } from '../../test/setup'
+import RosterWeek from './RosterWeek'
+
+// Màn Xếp lịch tuần (lịch tuần – Đợt 4): chỗ trống, xếp / bỏ người, chốt lịch
+const ok = (data: unknown, status = 200) => HttpResponse.json({ success: true, data }, { status })
+const BOSS = { fullName: 'Chủ quán', role: 'BOSS' }
+const staff = [
+  { id: 'u1', fullName: 'Lê Mai', employeeCode: null, position: null, isManager: false, device: null },
+  { id: 'u2', fullName: 'Võ Phát', employeeCode: null, position: null, isManager: false, device: null },
+  { id: 'u3', fullName: 'Đặng Huy', employeeCode: null, position: null, isManager: false, device: null },
+]
+const board = (over: Partial<WeekBoard> = {}): WeekBoard => ({
+  weekStart: '2026-12-28',
+  weekEnd: '2027-01-03',
+  signupStatus: 'CLOSED',
+  opensAt: '2026-12-25T17:00:00.000Z',
+  published: null,
+  summary: { slots: 5, filled: 2, missing: 3 },
+  days: [
+    {
+      date: '2026-12-28',
+      weekday: 1,
+      shifts: [
+        {
+          id: 's1', name: 'Ca tối', startAt: '2026-12-28T09:00:00.000Z', endAt: '2026-12-28T16:00:00.000Z', untilClose: false, started: false,
+          slots: [
+            { positionId: 'p1', positionName: 'Quầy', count: 1, left: 0, taken: [{ id: 'u1', fullName: 'Lê Mai', mine: false, source: 'SIGNUP' }] },
+            { positionId: 'p2', positionName: 'Chạy khu', count: 3, left: 3, taken: [] },
+          ],
+        },
+        {
+          id: 's2', name: 'Ca khuya', startAt: '2026-12-28T15:00:00.000Z', endAt: null, untilClose: true, started: false,
+          slots: [{ positionId: 'p1', positionName: 'Quầy', count: 1, left: 0, taken: [{ id: 'u2', fullName: 'Võ Phát', mine: false, source: 'MANAGER' }] }],
+        },
+      ],
+    },
+    ...['2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03'].map((date, i) => ({ date, weekday: i + 2, shifts: [] })),
+  ],
+  ...over,
+})
+let current: WeekBoard
+let weeks: (string | null)[]
+
+beforeEach(() => {
+  current = board()
+  weeks = []
+  server.use(
+    http.get('/api/v1/roster/week', ({ request }) => {
+      weeks.push(new URL(request.url).searchParams.get('weekStart'))
+      return ok(current)
+    }),
+    http.get('/api/v1/attendance/staff', () => ok(staff)),
+  )
+})
+const renderPage = (user: Record<string, unknown> = BOSS) => {
+  render(<RosterWeek user={user as never} onNavigate={vi.fn()} onLogout={vi.fn()} />)
+  return userEvent.setup()
+}
+
+describe('Xếp lịch tuần', () => {
+  it('hiện tuần sau, số chỗ trống, người tự đăng ký / quản lý xếp; chỗ thiếu có nút "Xếp người"', async () => {
+    renderPage()
+    expect(await screen.findByText('Còn 3 chỗ trống')).toBeInTheDocument()
+    expect(screen.getByText('28/12 – 03/01')).toBeInTheDocument()
+    expect(screen.getByText('Đã khoá đăng ký: xếp người vào chỗ còn trống')).toBeInTheDocument()
+    const mon = screen.getByRole('region', { name: 'Thứ 2 28/12' })
+    const quay = within(mon).getByRole('listitem', { name: 'Ca tối – Quầy' })
+    expect(quay).toHaveTextContent('Lê Mai· tự đăng ký')
+    expect(within(mon).getByRole('listitem', { name: 'Ca khuya – Quầy' })).toHaveTextContent('Võ Phát· quản lý xếp')
+    expect(within(mon).getByRole('listitem', { name: 'Ca tối – Chạy khu' })).toHaveTextContent('Chạy khu · 0/3 (thiếu 3)')
+    expect(weeks).toEqual([null]) // mặc định tuần sau do máy chủ chọn
+  })
+
+  it('xếp người: danh sách gợi ý làm mờ người trùng giờ, ẩn người đã trong ca; chọn → gửi đúng ca / người / vị trí', async () => {
+    let body: unknown
+    server.use(
+      http.post('/api/v1/roster/week/shifts/:id/staff', async ({ request, params }) => {
+        body = { shift: params.id, ...((await request.json()) as object) }
+        return ok(board({ summary: { slots: 5, filled: 3, missing: 2 } }), 201)
+      }),
+    )
+    const user = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Chạy khu – Ca tối thứ 2 28/12' }))
+    const dlg = screen.getByRole('dialog', { name: 'Xếp người vào ca' })
+    const list = await within(dlg).findByRole('list', { name: 'Chọn nhân viên' })
+    expect(within(list).queryByText('Lê Mai')).not.toBeInTheDocument() // đã trong ca tối
+    expect(within(list).getByText('Trùng giờ: Ca khuya thứ 2')).toBeInTheDocument()
+    expect(within(list).getByRole('button', { name: 'Chọn Võ Phát' })).toBeDisabled()
+    await user.click(within(list).getByRole('button', { name: 'Chọn Đặng Huy' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Đã xếp Đặng Huy vào Chạy khu – Ca tối thứ 2 28/12')
+    expect(body).toEqual({ shift: 's1', userId: 'u3', positionId: 'p2' })
+    expect(screen.getByText('Còn 2 chỗ trống')).toBeInTheDocument()
+  })
+
+  it('bỏ người phải xác nhận rồi mới gọi DELETE', async () => {
+    let deleted = ''
+    server.use(http.delete('/api/v1/roster/week/shifts/:id/staff/:uid', ({ params }) => ((deleted = `${params.id}/${params.uid}`), ok(board()))))
+    const user = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Bỏ Lê Mai khỏi Ca tối thứ 2 28/12' }))
+    const dlg = screen.getByRole('dialog', { name: 'Bỏ người khỏi ca?' })
+    expect(dlg).toHaveTextContent('Người này sẽ nhận thông báo')
+    expect(deleted).toBe('')
+    await user.click(within(dlg).getByRole('button', { name: 'Bỏ khỏi ca' }))
+    await waitFor(() => expect(deleted).toBe('s1/u1'))
+  })
+
+  it('chốt lịch: cảnh báo còn chỗ trống, chốt xong báo số nhân viên đã nhận thông báo', async () => {
+    let sent: unknown
+    server.use(
+      http.post('/api/v1/roster/week/publish', async ({ request }) => {
+        sent = await request.json()
+        return ok({ ...board({ published: { at: '2026-12-27T03:00:00.000Z', by: 'Chủ quán', count: 1 } }), notified: 2 })
+      }),
+    )
+    const user = renderPage()
+    await user.click(await screen.findByRole('button', { name: /Chốt lịch tuần/ }))
+    const dlg = screen.getByRole('dialog', { name: 'Chốt lịch tuần?' })
+    expect(within(dlg).getByRole('note')).toHaveTextContent('Còn 3 chỗ trống')
+    await user.click(within(dlg).getByRole('button', { name: 'Chốt và báo cho nhân viên' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('đã báo cho 2 nhân viên')
+    expect(sent).toEqual({ weekStart: '2026-12-28' })
+    expect(screen.getByRole('button', { name: /Chốt lại và báo cập nhật/ })).toBeInTheDocument()
+  })
+
+  it('lỗi từ máy chủ (vd trùng giờ ca khác) → hiện lý do, tải lại lưới', async () => {
+    server.use(
+      http.post('/api/v1/roster/week/shifts/:id/staff', () =>
+        HttpResponse.json({ success: false, error: { code: 'INVALID_STATE', message: 'Đặng Huy đã có ca trùng giờ: Ca sáng thứ 2 28/12', details: [{ reason: 'SHIFT_OVERLAP' }] } }, { status: 409 }),
+      ),
+    )
+    const user = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Chạy khu – Ca tối thứ 2 28/12' }))
+    await user.click(await screen.findByRole('button', { name: 'Chọn Đặng Huy' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('đã có ca trùng giờ')
+    await waitFor(() => expect(weeks.length).toBe(2))
+  })
+
+  it('chuyển tuần → hỏi đúng tuần; tuần đang làm: ca đã bắt đầu không có nút đổi', async () => {
+    const user = renderPage()
+    await screen.findByText('Còn 3 chỗ trống')
+    current = board({ weekStart: '2026-12-21', weekEnd: '2026-12-27', signupStatus: 'STARTED' })
+    current.days[0].shifts[0] = { ...current.days[0].shifts[0], started: true }
+    await user.click(screen.getByRole('button', { name: 'Tuần trước' }))
+    await waitFor(() => expect(weeks).toEqual([null, '2026-12-21']))
+    expect(await screen.findByText('Tuần đang làm: chỉ đổi được ca chưa bắt đầu')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Bỏ Lê Mai/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Chốt lịch/ })).not.toBeInTheDocument()
+  })
+
+  it('quản lý (tài khoản nhân viên có shift.manage) mở được, menu có "Xếp lịch tuần"', async () => {
+    renderPage({ fullName: 'Quản lý', role: 'STAFF', canManageShifts: true, staffType: 'EMPLOYEE' })
+    expect(await screen.findByText('Còn 3 chỗ trống')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /Xếp lịch tuần/ }).length).toBeGreaterThan(0)
+  })
+})

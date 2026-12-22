@@ -433,6 +433,9 @@ describe('Dữ liệu mẫu', () => {
       assert.deepEqual(mine.map((s) => s.name), ['DEMO-Ca tối', 'DEMO-Ca khuya']);
       assert.equal(mine[1].untilClose, true);
       assert.equal(mine[1].assignments.length, mine[1].slots.find((x) => x.positionName === 'DEMO-Quầy').count);
+      const quan = await User.findOne({ email: 'quan@demo.diemhen.vn' }).lean();
+      const byManager = await mongoose.model('Shift').findOne({ 'assignments.userId': quan._id, 'assignments.source': 'MANAGER' }).lean();
+      assert.equal(byManager.name, 'DEMO-Ca tối');
       await runReset({ only: ['roster'] });
       assert.equal(await mongoose.model('Shift').countDocuments({ templateId: { $ne: null } }), 0);
       assert.deepEqual((await get()).body.data.templates.map((x) => x.name), ['Ca sáng', 'Ca tối', 'Ca khuya']);

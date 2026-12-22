@@ -138,7 +138,9 @@ function StatusNote({ data }: { data: SignupWeek }) {
       ? `Lịch tuần sau mở đăng ký vào ${weekdayOf(opens).toLowerCase()} ${dayMonth(opens)} (cả ngày). Tới hôm đó hãy vào đây chọn ca và vị trí.`
       : data.status === 'OPEN'
         ? 'Đang mở đăng ký tới hết hôm nay (thứ 7). Huỷ được tới hết hôm nay.'
-        : 'Đã khoá đăng ký. Quản lý sẽ xếp các chỗ còn trống, cần đổi lịch hãy báo quản lý.'
+        : data.published
+          ? 'Lịch tuần sau đã chốt. Lịch của bạn có trong mục Lịch làm việc; cần đổi hãy báo quản lý.'
+          : 'Đã khoá đăng ký. Quản lý sẽ xếp các chỗ còn trống, cần đổi lịch hãy báo quản lý.'
   return (
     <p role="note" className={`flex items-start gap-space-sm rounded-xl px-space-md py-2.5 text-body-sm ${data.status === 'OPEN' ? 'bg-emerald-500/15 text-on-surface' : 'bg-surface-container text-on-surface'}`}>
       <Icon name={data.status === 'OPEN' ? 'event_available' : data.status === 'CLOSED' ? 'lock' : 'schedule'} size={18} />

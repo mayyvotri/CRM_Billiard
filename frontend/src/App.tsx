@@ -21,6 +21,7 @@ const AttendanceQr = lazy(() => import('./features/staff/AttendanceQr'))
 const ShiftBoard = lazy(() => import('./features/admin/ShiftBoard'))
 const RosterSetup = lazy(() => import('./features/admin/RosterSetup'))
 const ShiftSignup = lazy(() => import('./features/staff/ShiftSignup'))
+const RosterWeek = lazy(() => import('./features/admin/RosterWeek'))
 const CatalogManager = lazy(() => import('./features/admin/CatalogManager'))
 const CustomerDetail = lazy(() => import('./features/admin/CustomerDetail'))
 const CampaignDetail = lazy(() => import('./features/admin/CampaignDetail'))
@@ -283,6 +284,8 @@ export default function App() {
       if (view.page === 'shiftBoard' && (user.role === 'BOSS' || user.canManageShifts)) return <ShiftBoard user={user} onLogout={goLogin} onNavigate={navigate} />
       // Thiết lập ca (lịch tuần): chủ quán + quản lý
       if (view.page === 'rosterSetup' && (user.role === 'BOSS' || user.canManageShifts)) return <RosterSetup user={user} onLogout={goLogin} onNavigate={navigate} />
+      // Xếp lịch tuần (chỗ trống, chốt lịch): chủ quán + quản lý
+      if (view.page === 'rosterWeek' && (user.role === 'BOSS' || user.canManageShifts)) return <RosterWeek user={user} onLogout={goLogin} onNavigate={navigate} />
       // M32 Tài khoản nhân viên: chủ quán (đủ quyền) + quản lý (staff.manage, chỉ nhân viên thường; guardStaffView đã kiểm tra)
       if (view.page === 'staff' && (user.role === 'BOSS' || user.canManageStaff)) return <StaffAccounts user={user} onLogout={goLogin} onNavigate={navigate} />
       // Bảng giá & Bàn chơi chỉ dành cho chủ quán: Staff còn nhớ màn này (F5) → về Dashboard ca

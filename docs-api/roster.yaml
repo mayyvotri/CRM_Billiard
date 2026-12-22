@@ -22,7 +22,12 @@ info:
       theo từng chỗ; không đăng ký 2 ca chồng giờ (ca tới hết khách coi như 8 tiếng). Huỷ được trong thứ 7.
     - Ca tới hết khách (`untilClose`): chấm công khớp ca, tính trễ theo giờ bắt đầu, công tính tới lúc tan ca, không có tăng ca.
     - Realtime: mỗi lần đăng ký / huỷ gửi `roster:changed` `{ weekStart }` cho nhân viên của quán.
-    Sắp tới: Đợt 4 chủ nhật quản lý xếp chỗ còn trống, chốt lịch.
+    **Đợt 4: quản lý xếp lịch tuần** (`/roster/week`, shift.manage – chủ quán, quản lý):
+    - Xem lưới 1 tuần (mặc định tuần sau; chỉ tuần sau mới tự tạo ca), số chỗ / đã có người / còn trống.
+    - Xếp nhân viên (tài khoản Nhân viên đang hoạt động) vào chỗ trống (`source: MANAGER`) hoặc bỏ người khỏi ca (kể cả người
+      tự đăng ký); làm được tới trước giờ bắt đầu ca (giữa tuần thay người nghỉ). Cùng luật: đúng vị trí, còn chỗ, không trùng,
+      không chồng giờ với bất kỳ ca nào của người đó. Mỗi lần đổi báo cho nhân viên đó (thông báo SYSTEM) + audit.
+    - Chốt lịch tuần: báo cho mọi người có ca trong tuần kèm lịch của họ; chốt lại → "đã cập nhật". Không khoá lịch.
 servers:
   - url: /api/v1
 tags:
@@ -62,6 +67,8 @@ paths:
                             - { positionId: 6740f1c2a9b3e5d4c2a10001, positionName: Quầy, count: 1, left: 0, taken: [{ id: 6740f1c2a9b3e5d4c2a40001, fullName: Lê Mai, mine: true }] }
                             - { positionId: 6740f1c2a9b3e5d4c2a10002, positionName: Chạy khu, count: 3, left: 3, taken: [] }
                   mine: { count: 1, minutes: 420, untilCloseCount: 0 }
+                  summary: { slots: 4, filled: 1, missing: 3 }
+                  published: false
         '401': { $ref: '#/components/responses/Error' }
         '403': { description: Tài khoản quầy / chủ quán, $ref: '#/components/responses/Error' }
     post:
@@ -93,6 +100,60 @@ paths:
         '200': { description: Lưới sau khi huỷ, content: { application/json: { schema: { $ref: '#/components/schemas/SignupResponse' } } } }
         '404': { description: Chưa đăng ký ca này, $ref: '#/components/responses/Error' }
         '409': { description: 'INVALID_STATE: SIGNUP_NOT_OPEN | SIGNUP_CLOSED', $ref: '#/components/responses/Error' }
+  /roster/week:
+    get:
+      tags: [Roster]
+      operationId: getRosterWeek
+      summary: Lưới xếp lịch 1 tuần (shift.manage)
+      parameters: [{ name: weekStart, in: query, required: false, schema: { type: string, example: '2026-12-28' }, description: 'Ngày thứ 2; mặc định tuần sau' }]
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { $ref: '#/components/schemas/WeekBoardResponse' } } }
+        '400': { description: 'NOT_MONDAY', $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /roster/week/shifts/{shiftId}/staff:
+    post:
+      tags: [Roster]
+      operationId: assignRosterStaff
+      summary: Xếp 1 nhân viên vào 1 chỗ trống của ca
+      parameters: [{ name: shiftId, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [userId, positionId], additionalProperties: false, properties: { userId: { type: string }, positionId: { type: string } } }
+      responses:
+        '201': { description: Lưới sau khi xếp, content: { application/json: { schema: { $ref: '#/components/schemas/WeekBoardResponse' } } } }
+        '400': { description: 'VALIDATION_ERROR: POSITION_NOT_IN_SHIFT | STAFF_NOT_FOUND (không phải tài khoản Nhân viên đang hoạt động của quán)', $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: SLOT_FULL | ALREADY_SIGNED | SHIFT_OVERLAP | SHIFT_STARTED', $ref: '#/components/responses/Error' }
+  /roster/week/shifts/{shiftId}/staff/{userId}:
+    delete:
+      tags: [Roster]
+      operationId: unassignRosterStaff
+      summary: Bỏ 1 người khỏi ca (kể cả người tự đăng ký)
+      parameters:
+        - { name: shiftId, in: path, required: true, schema: { type: string } }
+        - { name: userId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Lưới sau khi bỏ, content: { application/json: { schema: { $ref: '#/components/schemas/WeekBoardResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { description: SHIFT_STARTED, $ref: '#/components/responses/Error' }
+  /roster/week/publish:
+    post:
+      tags: [Roster]
+      operationId: publishRosterWeek
+      summary: Chốt lịch tuần, báo cho mọi người có ca
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [weekStart], additionalProperties: false, properties: { weekStart: { type: string } } } } }
+      responses:
+        '200':
+          description: Lưới + số người đã báo (`notified`)
+          content: { application/json: { schema: { $ref: '#/components/schemas/WeekBoardResponse' } } }
+        '400': { description: NOT_MONDAY, $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: EMPTY_WEEK | WEEK_PASSED', $ref: '#/components/responses/Error' }
   /roster/setup:
     get:
       tags: [Roster]
@@ -296,6 +357,24 @@ components:
                 count: { type: integer, description: Số ca đã đăng ký }
                 minutes: { type: integer, description: Tổng phút các ca có giờ kết thúc }
                 untilCloseCount: { type: integer, description: Số ca tới hết khách (chưa tính giờ) }
+    WeekBoardResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            weekStart: { type: string }
+            weekEnd: { type: string }
+            signupStatus: { type: string, enum: [NOT_OPEN, OPEN, CLOSED, STARTED] }
+            opensAt: { type: string, format: date-time }
+            published: { type: [object, 'null'], properties: { at: { type: string }, by: { type: [string, 'null'] }, count: { type: integer } } }
+            summary: { type: object, properties: { slots: { type: integer }, filled: { type: integer }, missing: { type: integer } } }
+            notified: { type: integer, description: Chỉ có khi chốt lịch }
+            days:
+              type: array
+              description: Như SignupResponse.days; mỗi ca thêm `started`, mỗi người trong `taken` thêm `source` (SIGNUP | MANAGER)
+              items: { type: object }
     RosterSetupResponse:
       type: object
       properties:

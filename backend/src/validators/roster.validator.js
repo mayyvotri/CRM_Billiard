@@ -15,6 +15,21 @@ export const signupSchema = z
   .strict();
 export const shiftIdParamsSchema = z.object({ shiftId: z.string().regex(objectIdRe, 'Mã ca không hợp lệ') });
 
+// Đợt 4: quản lý xếp lịch tuần
+const monday = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'weekStart có dạng YYYY-MM-DD (ngày thứ 2)');
+export const weekQuerySchema = z.object({ weekStart: monday.optional() });
+export const publishSchema = z.object({ weekStart: monday }).strict();
+export const assignSchema = z
+  .object({
+    userId: z.string({ error: 'Chọn nhân viên' }).regex(objectIdRe, 'Mã nhân viên không hợp lệ'),
+    positionId: z.string({ error: 'Thiếu vị trí' }).regex(objectIdRe, 'Mã vị trí không hợp lệ'),
+  })
+  .strict();
+export const shiftStaffParamsSchema = z.object({
+  shiftId: z.string().regex(objectIdRe, 'Mã ca không hợp lệ'),
+  userId: z.string().regex(objectIdRe, 'Mã nhân viên không hợp lệ'),
+});
+
 export const idParamsSchema = z.object({ id: z.string().regex(objectIdRe, 'Mã không hợp lệ') });
 
 export const positionSchema = z.object({ name: name('vị trí') }).strict();

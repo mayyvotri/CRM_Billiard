@@ -37,7 +37,7 @@ export const setStaffing = (id: string, staffing: StaffingRow[]) => send(`/roste
 
 // ---- Đợt 3: thứ 7 nhân viên đăng ký lịch tuần sau (tài khoản Nhân viên) ----
 export type SignupStatus = 'NOT_OPEN' | 'OPEN' | 'CLOSED'
-export type SignupSlot = { positionId: string; positionName: string; count: number; left: number; taken: { id: string; fullName: string | null; mine: boolean }[] }
+export type SignupSlot = { positionId: string; positionName: string; count: number; left: number; taken: { id: string; fullName: string | null; mine: boolean; source?: 'SIGNUP' | 'MANAGER' }[] }
 export type SignupShift = { id: string; name: string; startAt: string; endAt: string | null; untilClose: boolean; myPositionId: string | null; slots: SignupSlot[] }
 export type SignupWeek = {
   weekStart: string
@@ -47,6 +47,8 @@ export type SignupWeek = {
   status: SignupStatus
   days: { date: string; weekday: number; shifts: SignupShift[] }[]
   mine: { count: number; minutes: number; untilCloseCount: number }
+  summary?: { slots: number; filled: number; missing: number }
+  published?: boolean
 }
 export async function getSignup(signal?: AbortSignal) {
   return (await apiRequest<SignupWeek>('/roster/signup', { signal })).body.data
@@ -57,4 +59,31 @@ export async function signUpShift(shiftId: string, positionId: string) {
 }
 export async function cancelShiftSignup(shiftId: string) {
   return (await apiRequest<SignupWeek>(`/roster/signup/${shiftId}`, { method: 'DELETE' })).body.data
+}
+
+// ---- Đợt 4: quản lý xếp lịch tuần (shift.manage) ----
+export type WeekShift = Omit<SignupShift, 'myPositionId'> & { started: boolean }
+export type WeekBoard = {
+  weekStart: string
+  weekEnd: string
+  signupStatus: SignupStatus | 'STARTED'
+  opensAt: string
+  published: { at: string; by: string | null; count: number } | null
+  summary: { slots: number; filled: number; missing: number }
+  days: { date: string; weekday: number; shifts: WeekShift[] }[]
+  notified?: number
+}
+export async function getWeekBoard(weekStart?: string, signal?: AbortSignal) {
+  return (await apiRequest<WeekBoard>(`/roster/week${weekStart ? `?weekStart=${weekStart}` : ''}`, { signal })).body.data
+}
+// 409 SLOT_FULL / ALREADY_SIGNED / SHIFT_OVERLAP / SHIFT_STARTED; 400 STAFF_NOT_FOUND
+export async function assignRosterStaff(shiftId: string, userId: string, positionId: string) {
+  return (await apiRequest<WeekBoard>(`/roster/week/shifts/${shiftId}/staff`, { method: 'POST', body: { userId, positionId } })).body.data
+}
+export async function unassignRosterStaff(shiftId: string, userId: string) {
+  return (await apiRequest<WeekBoard>(`/roster/week/shifts/${shiftId}/staff/${userId}`, { method: 'DELETE' })).body.data
+}
+// 409 EMPTY_WEEK / WEEK_PASSED
+export async function publishRosterWeek(weekStart: string) {
+  return (await apiRequest<WeekBoard>('/roster/week/publish', { method: 'POST', body: { weekStart } })).body.data
 }

@@ -28,5 +28,5 @@ export const isStaffManager = (user: StaffLike) => workspaceOfUser(user) === 'em
 export const staffCanOpen = (user: StaffLike, page: AdminPage) =>
   SHARED_PAGES.includes(page) ||
   PAGES[workspaceOfUser(user)].includes(page) ||
-  ((page === 'shiftBoard' || page === 'attendanceQr' || page === 'rosterSetup') && isShiftManager(user)) ||
+  ((page === 'shiftBoard' || page === 'attendanceQr' || page === 'rosterSetup' || page === 'rosterWeek') && isShiftManager(user)) ||
   (page === 'staff' && isStaffManager(user))

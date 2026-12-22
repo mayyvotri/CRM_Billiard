@@ -80,7 +80,7 @@ describe('Lịch tuần: thứ 7 nhân viên đăng ký lịch tuần sau', () =
     const mine = shiftOf(after, WEEK, 'Ca tối');
     assert.equal(mine.myPositionId, pos.quay);
     assert.equal(slotOf(mine, pos.quay).left, 0);
-    assert.deepEqual(slotOf(mine, pos.quay).taken, [{ id: String(staff._id), fullName: 'Lê Mai', mine: true }]);
+    assert.deepEqual(slotOf(mine, pos.quay).taken, [{ id: String(staff._id), fullName: 'Lê Mai', mine: true, source: 'SIGNUP' }]);
     assert.equal(after.mine.count, 1);
     assert.equal(after.mine.minutes, 420);
     const doc = await Shift.findById(toi.id).lean();
