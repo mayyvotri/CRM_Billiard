@@ -59,6 +59,7 @@ const EMPLOYEE_GROUPS: NavGroup[] = [
       { label: 'Dashboard nhân viên', icon: 'space_dashboard', page: 'employeeDashboard' },
       { label: 'Chấm công', icon: 'fingerprint', page: 'myAttendance' },
       { label: 'Lịch làm việc', icon: 'calendar_month', page: 'mySchedule' },
+      { label: 'Đăng ký lịch', icon: 'event_available', page: 'shiftSignup' },
       { label: 'Nhiệm vụ', icon: 'task_alt', soon: PREPARING },
     ],
   },

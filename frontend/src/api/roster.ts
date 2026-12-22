@@ -34,3 +34,27 @@ export const updateTemplate = (id: string, input: Partial<TemplateInput>) => sen
 export const archiveTemplate = (id: string) => send(`/roster/templates/${id}`, 'DELETE')
 // 400 DUPLICATE_ROW / POSITION_NOT_FOUND
 export const setStaffing = (id: string, staffing: StaffingRow[]) => send(`/roster/templates/${id}/staffing`, 'PUT', { staffing })
+
+// ---- Đợt 3: thứ 7 nhân viên đăng ký lịch tuần sau (tài khoản Nhân viên) ----
+export type SignupStatus = 'NOT_OPEN' | 'OPEN' | 'CLOSED'
+export type SignupSlot = { positionId: string; positionName: string; count: number; left: number; taken: { id: string; fullName: string | null; mine: boolean }[] }
+export type SignupShift = { id: string; name: string; startAt: string; endAt: string | null; untilClose: boolean; myPositionId: string | null; slots: SignupSlot[] }
+export type SignupWeek = {
+  weekStart: string
+  weekEnd: string
+  opensAt: string
+  closesAt: string
+  status: SignupStatus
+  days: { date: string; weekday: number; shifts: SignupShift[] }[]
+  mine: { count: number; minutes: number; untilCloseCount: number }
+}
+export async function getSignup(signal?: AbortSignal) {
+  return (await apiRequest<SignupWeek>('/roster/signup', { signal })).body.data
+}
+// 409 SIGNUP_NOT_OPEN / SIGNUP_CLOSED / ALREADY_SIGNED / SLOT_FULL / SHIFT_OVERLAP
+export async function signUpShift(shiftId: string, positionId: string) {
+  return (await apiRequest<SignupWeek>('/roster/signup', { method: 'POST', body: { shiftId, positionId } })).body.data
+}
+export async function cancelShiftSignup(shiftId: string) {
+  return (await apiRequest<SignupWeek>(`/roster/signup/${shiftId}`, { method: 'DELETE' })).body.data
+}

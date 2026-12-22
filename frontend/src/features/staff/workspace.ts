@@ -11,7 +11,7 @@ export type Workspace = 'counter' | 'employee'
 
 const PAGES: Record<Workspace, AdminPage[]> = {
   counter: ['staffDashboard', 'counterScan', 'customers', 'rewards', 'points'],
-  employee: ['employeeDashboard', 'myAttendance', 'mySchedule'],
+  employee: ['employeeDashboard', 'myAttendance', 'mySchedule', 'shiftSignup'],
 }
 const HOME: Record<Workspace, AdminPage> = { counter: 'staffDashboard', employee: 'employeeDashboard' }
 const SHARED_PAGES: AdminPage[] = ['notifications', 'profile']

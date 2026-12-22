@@ -11,6 +11,7 @@ import { fmtTime, greeting, vnDateKey } from '../customer/format'
 import { CorrectionDialog } from './AttendanceRequests'
 import ClockDialog from './ClockDialog'
 import ManagerToday from './ManagerToday'
+import { SignupReminder } from './ShiftSignup'
 import StaffLayout from './StaffLayout'
 import { isShiftManager } from './workspace'
 import { addDays, addMonths, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, weekdayOf } from './workFormat'
@@ -71,6 +72,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
 
       {page === 'employeeDashboard' && (
         <>
+          <SignupReminder onLogout={onLogout} onOpen={() => onNavigate('shiftSignup')} />
           {manager && (
             <>
               <ManagerToday meId={user.id} onLogout={onLogout} onOpenBoard={() => onNavigate('shiftBoard')} />

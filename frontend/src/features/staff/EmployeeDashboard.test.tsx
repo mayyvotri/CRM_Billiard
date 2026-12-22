@@ -148,6 +148,21 @@ describe('Dashboard Nhân viên', () => {
   })
 })
 
+describe('Thẻ nhắc đăng ký lịch (thứ 7)', () => {
+  it('đang mở đăng ký → hiện thẻ nhắc, bấm "Đăng ký ngay" mở màn Đăng ký lịch', async () => {
+    server.use(
+      http.get('/api/v1/roster/signup', () =>
+        ok({ weekStart: '2026-12-28', weekEnd: '2027-01-03', opensAt: '2026-12-25T17:00:00.000Z', closesAt: '2026-12-26T17:00:00.000Z', status: 'OPEN', days: [], mine: { count: 2, minutes: 900, untilCloseCount: 0 } }),
+      ),
+    )
+    const { onNavigate } = renderPage()
+    const card = await screen.findByRole('region', { name: 'Đăng ký lịch tuần sau' })
+    expect(card).toHaveTextContent('Bạn đã đăng ký 2 ca')
+    await userEvent.setup().click(within(card).getByRole('button', { name: 'Đăng ký ngay' }))
+    expect(onNavigate).toHaveBeenCalledWith('shiftSignup')
+  })
+})
+
 describe('Màn mã QR chấm công', () => {
   it('hiện mã và tự đổi khi hết 30 giây', async () => {
     let n = 0

@@ -4,10 +4,24 @@ import { authorize } from '../middlewares/authorize.js';
 import { asyncHandler } from '../middlewares/errorHandler.js';
 import { validate } from '../middlewares/validate.js';
 import * as c from '../controllers/roster.controller.js';
-import { createTemplateSchema, idParamsSchema, positionSchema, staffingSchema, updateTemplateSchema } from '../validators/roster.validator.js';
+import {
+  createTemplateSchema,
+  idParamsSchema,
+  positionSchema,
+  shiftIdParamsSchema,
+  signupSchema,
+  staffingSchema,
+  updateTemplateSchema,
+} from '../validators/roster.validator.js';
 
-// Nhóm /roster: lịch tuần (23/12/2026). Đợt 2: thiết lập ca mẫu, vị trí, định biên (chủ quán + quản lý: shift.manage).
+// Nhóm /roster: lịch tuần (23/12/2026).
+// - Đợt 3: nhân viên (tài khoản loại Nhân viên, service kiểm tra) đăng ký lịch tuần sau vào thứ 7.
+// - Đợt 2: thiết lập ca mẫu, vị trí, định biên (chủ quán + quản lý: shift.manage).
 const router = Router();
+router.get('/signup', authenticate, asyncHandler(c.signup));
+router.post('/signup', authenticate, validate({ body: signupSchema }), asyncHandler(c.signUp));
+router.delete('/signup/:shiftId', authenticate, validate({ params: shiftIdParamsSchema }), asyncHandler(c.cancelSignUp));
+
 router.use(authenticate, authorize('shift.manage'));
 const byId = { params: idParamsSchema };
 

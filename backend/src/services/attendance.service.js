@@ -291,14 +291,16 @@ export function payOf(a, end) {
   return { worked, extra: Math.max(0, total - worked) };
 }
 
+/** Ca chưa kết thúc: còn trước giờ kết thúc, hoặc ca tới hết khách (untilClose) bắt đầu chưa quá MAX_OPEN_HOURS giờ. */
+const notEnded = (now) => ({ $or: [{ plannedEndAt: { $gt: now } }, { untilClose: true, plannedStartAt: { $gt: new Date(now - MAX_OPEN_HOURS * HOUR) } }] });
+
 /** Ca Boss đã xếp khớp với giờ vào ca: từ 2 giờ trước giờ bắt đầu tới giờ kết thúc; nhiều ca thì lấy ca gần giờ bắt đầu nhất. */
 async function findPlannedShift(userId, now) {
   const near = { $gte: new Date(now - 24 * HOUR), $lte: new Date(now.getTime() + EARLY_CHECKIN_HOURS * HOUR) };
   const shifts = await Shift.find({
     staffIds: userId,
     scheduledBy: { $ne: null },
-    plannedEndAt: { $gt: now },
-    $or: [{ plannedStartAt: near }, { plannedStartAt: null, startAt: near }],
+    $and: [notEnded(now), { $or: [{ plannedStartAt: near }, { plannedStartAt: null, startAt: near }] }],
   }).lean();
   return shifts.sort((a, b) => Math.abs(plannedStart(a) - now) - Math.abs(plannedStart(b) - now))[0] ?? null;
 }
@@ -388,7 +390,7 @@ export async function getMyToday(actor, now = new Date()) {
   const [open, records, upcoming] = await Promise.all([
     Attendance.findOne({ userId, status: 'OPEN' }).lean(),
     Attendance.find({ userId, workDate: today }).sort({ checkInAt: 1 }).lean(),
-    Shift.find({ staffIds: userId, scheduledBy: { $ne: null }, plannedEndAt: { $gt: now }, status: { $ne: 'CLOSED' } }).sort({ startAt: 1 }).limit(10).lean(),
+    Shift.find({ staffIds: userId, scheduledBy: { $ne: null }, status: { $ne: 'CLOSED' }, ...notEnded(now) }).sort({ startAt: 1 }).limit(10).lean(),
   ]);
   const current = open && !isStale(open, now) ? open : null;
   // Ca kế tiếp: bỏ ca đang làm / đã chấm xong

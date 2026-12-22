@@ -6,6 +6,15 @@ const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
 const name = (what) => z.string({ error: `Vui lòng nhập tên ${what}` }).trim().min(1, `Vui lòng nhập tên ${what}`).max(40, `Tên ${what} tối đa 40 ký tự`);
 const time = (what) => z.string({ error: `Giờ ${what} có dạng HH:mm` }).regex(timeRe, `Giờ ${what} có dạng HH:mm, vd 08:00`);
 
+// Đợt 3: đăng ký 1 chỗ (ca + vị trí) của tuần sau
+export const signupSchema = z
+  .object({
+    shiftId: z.string({ error: 'Thiếu ca' }).regex(objectIdRe, 'Mã ca không hợp lệ'),
+    positionId: z.string({ error: 'Thiếu vị trí' }).regex(objectIdRe, 'Mã vị trí không hợp lệ'),
+  })
+  .strict();
+export const shiftIdParamsSchema = z.object({ shiftId: z.string().regex(objectIdRe, 'Mã ca không hợp lệ') });
+
 export const idParamsSchema = z.object({ id: z.string().regex(objectIdRe, 'Mã không hợp lệ') });
 
 export const positionSchema = z.object({ name: name('vị trí') }).strict();

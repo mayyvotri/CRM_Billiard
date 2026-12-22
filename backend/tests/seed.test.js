@@ -426,7 +426,15 @@ describe('Dữ liệu mẫu', () => {
       assert.equal(toi(1), 3);
       assert.equal(toi(7), 5);
       assert.deepEqual([...new Set(t['DEMO-Ca khuya'].staffing.map((s) => s.weekday))], [5, 6, 7]);
+      // Lịch tuần sau: Huy đã đăng ký Ca tối thứ 2 (Quầy) + Ca khuya thứ 6 (Quầy, hết chỗ); Quân Ca sáng thứ 3
+      await runSeeds({ only: ['users', 'roster'] });
+      const huy = await User.findOne({ email: 'huy@demo.diemhen.vn' }).lean();
+      const mine = await mongoose.model('Shift').find({ staffIds: huy._id, templateId: { $ne: null } }).sort({ startAt: 1 }).lean();
+      assert.deepEqual(mine.map((s) => s.name), ['DEMO-Ca tối', 'DEMO-Ca khuya']);
+      assert.equal(mine[1].untilClose, true);
+      assert.equal(mine[1].assignments.length, mine[1].slots.find((x) => x.positionName === 'DEMO-Quầy').count);
       await runReset({ only: ['roster'] });
+      assert.equal(await mongoose.model('Shift').countDocuments({ templateId: { $ne: null } }), 0);
       assert.deepEqual((await get()).body.data.templates.map((x) => x.name), ['Ca sáng', 'Ca tối', 'Ca khuya']);
     });
 

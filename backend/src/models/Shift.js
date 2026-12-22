@@ -25,6 +25,28 @@ const closingSummarySchema = new mongoose.Schema(
   { _id: false },
 );
 
+// Lịch tuần (23/12/2026): ca tạo từ ca mẫu (templateId) cho 1 tuần (weekStart = thứ 2, YYYY-MM-DD giờ VN).
+// slots = số chỗ từng vị trí (chép tên vị trí lúc tạo); assignments = ai làm vị trí nào
+// (SIGNUP: nhân viên tự đăng ký thứ 7 · MANAGER: quản lý xếp). staffIds luôn = danh sách userId trong assignments
+// (chấm công, lịch của tôi, bảng công vẫn đọc staffIds như ca xếp tay).
+const slotSchema = new mongoose.Schema(
+  {
+    positionId: { type: mongoose.Schema.Types.ObjectId, ref: 'WorkPosition', required: true },
+    positionName: { type: String, required: true },
+    count: { type: Number, required: true, min: 1, validate: Number.isInteger },
+  },
+  { _id: false },
+);
+const assignmentSchema = new mongoose.Schema(
+  {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    positionId: { type: mongoose.Schema.Types.ObjectId, ref: 'WorkPosition', required: true },
+    source: { type: String, enum: ['SIGNUP', 'MANAGER'], default: 'SIGNUP' },
+    at: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
 const shiftSchema = new mongoose.Schema(
   {
     // Mã ca CA-YYYYMMDD-NN (bộ đếm theo ngày VN); ca cũ có thể chưa có mã
@@ -34,6 +56,7 @@ const shiftSchema = new mongoose.Schema(
     startAt: { type: Date, required: true }, // dự kiến khi SCHEDULED, thực tế khi đã mở
     plannedStartAt: { type: Date, default: null }, // giờ bắt đầu Boss xếp: giữ nguyên khi mở ca (startAt đổi thành giờ thực tế)
     plannedEndAt: { type: Date, default: null },
+    untilClose: { type: Boolean, default: false }, // ca tới hết khách: không có giờ kết thúc, tính công tới lúc tan ca
     endAt: { type: Date, default: null }, // giờ kết ca thực tế
     staffIds: { type: [mongoose.Schema.Types.ObjectId], ref: 'User', default: [] },
     openedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
@@ -41,6 +64,10 @@ const shiftSchema = new mongoose.Schema(
     scheduledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     status: { type: String, enum: SHIFT_STATUS, default: 'OPEN' },
     closingSummary: { type: closingSummarySchema, default: null },
+    templateId: { type: mongoose.Schema.Types.ObjectId, ref: 'ShiftTemplate', default: null },
+    weekStart: { type: String, default: null },
+    slots: { type: [slotSchema], default: undefined },
+    assignments: { type: [assignmentSchema], default: undefined },
   },
   { timestamps: true, collection: 'shifts' },
 );
@@ -48,6 +75,9 @@ const shiftSchema = new mongoose.Schema(
 shiftSchema.index({ startAt: -1 });
 shiftSchema.index({ status: 1, staffIds: 1, startAt: -1 });
 shiftSchema.index({ code: 1 }, { unique: true, partialFilterExpression: { code: { $type: 'string' } } });
+// Mỗi ca mẫu chỉ có 1 ca mỗi ngày (tạo lịch tuần chạy song song không bị trùng)
+shiftSchema.index({ storeId: 1, templateId: 1, shiftDate: 1 }, { unique: true, partialFilterExpression: { templateId: { $type: 'objectId' } } });
+shiftSchema.index({ storeId: 1, weekStart: 1, startAt: 1 });
 
 // Nhiều quán: gắn storeId + tự lọc theo quán đang làm việc
 shiftSchema.plugin(tenantPlugin);

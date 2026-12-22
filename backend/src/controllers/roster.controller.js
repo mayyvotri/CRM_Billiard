@@ -5,6 +5,17 @@ import { sendSuccess } from '../utils/response.js';
 const ctx = (req) => ({ actor: req.user, requestId: req.id });
 const id = (req) => req.validated.params.id;
 
+// Đợt 3: nhân viên đăng ký lịch tuần sau (thứ 7)
+export async function signup(req, res) {
+  res.set('Cache-Control', 'no-store');
+  return sendSuccess(res, await rosterService.getSignup(req.user));
+}
+export async function signUp(req, res) {
+  return sendSuccess(res, await rosterService.signUp(req.user, req.validated.body), { status: 201 });
+}
+export async function cancelSignUp(req, res) {
+  return sendSuccess(res, await rosterService.cancelSignUp(req.user, req.validated.params.shiftId));
+}
 export async function setup(req, res) {
   return sendSuccess(res, await rosterService.getSetup(req.user));
 }

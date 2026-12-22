@@ -22,6 +22,13 @@ const defaultHandlers = [
   http.get('/api/v1/me/profile', () =>
     HttpResponse.json({ success: false, error: { code: 'NOT_FOUND', message: 'Không có' } }, { status: 404 }),
   ),
+  // Dashboard nhân viên hỏi lịch tuần sau đang mở đăng ký chưa: mặc định chưa mở (ẩn thẻ nhắc)
+  http.get('/api/v1/roster/signup', () =>
+    HttpResponse.json({
+      success: true,
+      data: { weekStart: '2026-12-28', weekEnd: '2027-01-03', opensAt: '2026-12-25T17:00:00.000Z', closesAt: '2026-12-26T17:00:00.000Z', status: 'NOT_OPEN', days: [], mine: { count: 0, minutes: 0, untilCloseCount: 0 } },
+    }),
+  ),
   // Hạng của tôi (trang chủ khách): mặc định 404 → ẩn thẻ hạng
   http.get('/api/v1/me/tier', () =>
     HttpResponse.json({ success: false, error: { code: 'NOT_FOUND', message: 'Chưa là hội viên' } }, { status: 404 }),
