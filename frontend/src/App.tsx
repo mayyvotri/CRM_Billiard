@@ -256,7 +256,8 @@ export default function App() {
       // Dashboard toàn quán chỉ dành cho Boss; M36 dành cho Staff (Boss mở M36 → về M30, TC-M36-23)
       if ((view.page === 'dashboard' || view.page === 'staffDashboard') && user.role === 'BOSS')
         return <BossDashboard user={user} onLogout={goLogin} onNavigate={navigate} />
-      if (view.page === 'staffDashboard')
+      // Bảng giá & Bàn chơi chỉ dành cho chủ quán: Staff còn nhớ màn này (F5) → về Dashboard ca
+      if (view.page === 'staffDashboard' || (view.page === 'catalog' && user.role === 'STAFF'))
         return (
           <StaffDashboard
             user={user}
@@ -289,7 +290,7 @@ export default function App() {
       // M14: Trung tâm thông báo bản quản trị (Boss đầy đủ, Staff rút gọn)
       if (view.page === 'notifications')
         return <AdminNotificationCenter user={user} onLogout={goLogin} onNavigate={navigate} onOpenCustomer={(customerId) => setView({ name: 'customerDetail', user, customerId })} />
-      // M18: danh mục dịch vụ & bàn (Boss sửa, Staff chỉ xem)
+      // M18: danh mục dịch vụ & bàn (chỉ Boss)
       if (view.page === 'catalog') return <CatalogManager user={user} onLogout={goLogin} onNavigate={navigate} />
       // M29: Boss quản lý danh mục; Staff trao quà (reward.verify)
       if (view.page === 'rewards') return <RewardManager user={user} onLogout={goLogin} onNavigate={navigate} />

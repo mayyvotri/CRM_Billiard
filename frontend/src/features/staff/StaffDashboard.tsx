@@ -274,7 +274,7 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
 
           <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-12">
             <HourlyChart data={data} name={firstName(displayName)} />
-            <TableStatus summary={data.tables} onOpen={() => onNavigate('catalog')} />
+            <TableStatus summary={data.tables} />
           </div>
 
           <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-12">
@@ -570,7 +570,7 @@ const AREA_ROWS = [
   { key: 'CARAM', label: 'Bàn Carom (3 Băng)', dot: 'bg-amber-500', bar: 'bg-amber-500' },
 ] as const
 
-function TableStatus({ summary, onOpen }: { summary: TableSummary; onOpen: () => void }) {
+function TableStatus({ summary }: { summary: TableSummary }) {
   return (
     <section aria-label="Tình trạng bàn chơi" className="flex flex-col justify-between rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm xl:col-span-4">
       <div className="flex items-center justify-between">
@@ -608,14 +608,6 @@ function TableStatus({ summary, onOpen }: { summary: TableSummary; onOpen: () =>
           })}
         </div>
       )}
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex w-full cursor-pointer items-center justify-center gap-1 rounded-xl bg-surface-container py-2.5 text-body-sm font-semibold text-on-surface transition-colors hover:bg-surface-variant"
-      >
-        Xem sơ đồ bàn chi tiết
-        <Icon name="arrow_forward" size={18} />
-      </button>
     </section>
   )
 }

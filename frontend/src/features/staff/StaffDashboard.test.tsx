@@ -350,16 +350,15 @@ describe('StaffDashboard (M36, UC-B09)', () => {
     expect(searches).toEqual(['0912345456', '0999999999'])
   })
 
-  it('TC-M36-10: tình trạng bàn chơi theo khu (số trống / tổng), nút mở sơ đồ bàn', async () => {
+  it('TC-M36-10: tình trạng bàn chơi theo khu (số trống / tổng), không có lối sang bảng giá', async () => {
     mockDashboard()
-    const { user, onNavigate } = renderDashboard()
+    renderDashboard()
     const box = await screen.findByRole('region', { name: 'Tình trạng bàn chơi' })
     expect(box).toHaveTextContent('9/20 Trống')
     expect(within(box).getByLabelText('Bàn Pocket (Lỗ): 6/12 trống')).toHaveTextContent('Đang chơi 5 • Giữ chỗ 1')
     expect(within(box).getByLabelText('Bàn Carom (3 Băng): 3/8 trống')).toHaveTextContent('Bảo trì 1')
     expect(box).not.toHaveTextContent('Sắp ra mắt')
-    await user.click(within(box).getByRole('button', { name: /Xem sơ đồ bàn chi tiết/ }))
-    expect(onNavigate).toHaveBeenCalledWith('catalog')
+    expect(within(box).queryByRole('button')).not.toBeInTheDocument()
   })
 
   it('TC-M36-14: bàn giữ chỗ sắp tới giờ (kèm cọc, SĐT che); "Mở bàn" báo Sắp ra mắt', async () => {
@@ -505,7 +504,6 @@ describe('StaffDashboard (M36, UC-B09)', () => {
       ['Danh sách hội viên', 'customers'],
       ['Trao quà & Lượt đổi', 'rewards'],
       ['Giao dịch điểm', 'points'],
-      ['Bảng giá & Bàn chơi', 'catalog'],
       ['Trung tâm thông báo', 'notifications'],
       ['Hồ sơ cá nhân', 'profile'],
     ]
@@ -515,6 +513,7 @@ describe('StaffDashboard (M36, UC-B09)', () => {
     }
     expect(within(menu).queryByRole('button', { name: /Tạo Hóa Đơn/i })).not.toBeInTheDocument()
     expect(within(menu).queryByRole('button', { name: 'Ca làm việc' })).not.toBeInTheDocument()
+    expect(within(menu).queryByRole('button', { name: /Bảng giá/ })).not.toBeInTheDocument()
     expect(within(menu).getByRole('button', { name: 'Tích & Đổi điểm' })).toHaveAttribute('aria-disabled', 'true')
     // Bàn & Đặt chỗ: hộp thoại "Chuẩn bị ra mắt"
     await user.click(within(menu).getByRole('button', { name: 'Bàn & Đặt chỗ' }))

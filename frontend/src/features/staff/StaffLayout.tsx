@@ -9,11 +9,12 @@ import LiquidBackground from '../customer/LiquidBackground'
 import NotificationBell from '../customer/NotificationBell'
 import type { AdminPage } from '../admin/AdminLayout'
 
-// Khung màn nhân viên quầy. 21/12/2026: MỌI màn của nhân viên (hội viên, quà, giao dịch điểm, bảng giá, thông báo, hồ sơ…)
+// Khung màn nhân viên quầy. 21/12/2026: MỌI màn của nhân viên (hội viên, quà, giao dịch điểm, thông báo, hồ sơ…)
 // dùng khung này (AdminLayout tự chuyển sang StaffLayout khi role STAFF) → 1 menu trái duy nhất.
 // Giao diện đồng bộ với phía khách hàng: nền tối "cust-theme" + LiquidBackground, menu dọc co giãn CustomerRail
 // (thu gọn chỉ icon, rê chuột thì hiện tên; vạch ngăn giữa các nhóm), header kính mờ.
 // Mục chưa có màn (Tích & Đổi điểm) → "Sắp ra mắt". 21/12/2026: bỏ "Ca làm việc"; thêm màn "Quét QR / OTP".
+// 22/12/2026: bỏ "Bảng giá & Bàn chơi" (chỉ chủ quán xem / sửa danh mục).
 // 21/12/2026: bỏ "Tạo Hóa Đơn POS"; "Bàn & Đặt chỗ" bấm vào hiện hộp thoại "Chuẩn bị ra mắt".
 
 // soon: mục chưa có màn nhưng bấm vào hiện hộp thoại báo (thay vì không làm gì)
@@ -41,7 +42,6 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Khác',
     items: [
-      { label: 'Bảng giá & Bàn chơi', icon: 'sell', page: 'catalog' },
       { label: 'Trung tâm thông báo', icon: 'notifications', page: 'notifications' },
       { label: 'Hồ sơ cá nhân', icon: 'account_circle', page: 'profile' },
     ],
