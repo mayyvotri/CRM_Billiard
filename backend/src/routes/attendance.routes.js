@@ -19,7 +19,8 @@ import {
 // Nhóm /attendance: chấm công.
 // - Máy của quán hiện mã QR (attendance.kiosk: chủ quán, hoặc tài khoản loại "Máy chấm công").
 // - Nhân viên (loại "Nhân viên") chấm, xem công, gửi sửa công của chính mình (service kiểm tra).
-// - Chủ quán xem bảng công, duyệt sửa công / tăng ca (shift.manage), đổi máy chấm công (user.manage).
+// - Chủ quán + quản lý (shift.manage) xem bảng công, duyệt sửa công / tăng ca, đổi máy chấm công cho nhân viên
+//   (không tự duyệt đơn / tự đổi máy của mình: service kiểm tra).
 // /qr và /scan: production gọi THẲNG Render để biết địa chỉ mạng thật (utils/clientIp.js).
 const router = Router();
 
@@ -32,7 +33,8 @@ router.post('/requests', authenticate, validate({ body: correctionSchema }), asy
 router.get('/requests', authenticate, authorize('shift.manage'), validate({ query: listRequestsQuerySchema }), asyncHandler(c.listRequests));
 router.post('/requests/:id/approve', authenticate, authorize('shift.manage'), validate({ params: requestIdParamsSchema, body: approveSchema }), asyncHandler(c.approve));
 router.post('/requests/:id/reject', authenticate, authorize('shift.manage'), validate({ params: requestIdParamsSchema, body: rejectSchema }), asyncHandler(c.reject));
-router.delete('/devices/:userId', authenticate, authorize('user.manage'), validate({ params: deviceUserParamsSchema }), asyncHandler(c.resetDevice));
+router.get('/staff', authenticate, authorize('shift.manage'), asyncHandler(c.clockStaff));
+router.delete('/devices/:userId', authenticate, authorize('shift.manage'), validate({ params: deviceUserParamsSchema }), asyncHandler(c.resetDevice));
 router.get('/', authenticate, authorize('shift.manage'), validate({ query: dayBoardQuerySchema }), asyncHandler(c.dayBoard));
 
 export default router;

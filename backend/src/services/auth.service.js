@@ -12,7 +12,7 @@ import { Setting } from '../models/Setting.js';
 import { Store } from '../models/Store.js';
 import { runWithStore } from '../utils/tenant.js';
 import { AppError } from '../utils/AppError.js';
-import { staffTypeOf, ROLES } from '../utils/permissions.js';
+import { resolvePermissions, staffTypeOf, ROLES } from '../utils/permissions.js';
 import { sendLoginTwoFactorMail, sendPasswordResetCodeMail, sendVerificationCodeMail } from '../utils/mailer.js';
 import { isGoogleConfigured, verifyGoogleIdToken } from '../utils/googleAuth.js';
 import { nextCustomerCode } from './customer.service.js';
@@ -72,6 +72,8 @@ export function toAuthUserDTO(user, customer, store = null) {
     avatarUrl: user.avatarUrl ?? null,
     // Nhân viên: COUNTER (tài khoản quầy → Dashboard Quầy) / EMPLOYEE (→ Dashboard Nhân viên); vai trò khác: null
     staffType: staffTypeOf(user),
+    // Quản lý chấm công / xếp ca (quyền shift.manage: chủ quán, nhân viên mẫu QUẢN LÝ) → frontend hiện menu Lịch & Chấm công
+    canManageShifts: resolvePermissions(user.role, user.permissions, user.revokedPermissions, staffTypeOf(user)).has('shift.manage'),
     customerId: customer ? customer._id.toString() : null,
     customerCode: customer ? customer.customerCode : null,
     store: store ? { id: store._id.toString(), code: store.code, name: store.name, logoUrl: store.logoUrl ?? null } : null,

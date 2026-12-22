@@ -102,7 +102,8 @@ function describe(r: AttendanceRequest) {
   return { title: `Tăng ca ${fmtOvertime(r.minutes)}`, when, detail: `Vào ${a ? fmtTime(a.checkInAt) : '–'} · Ra ${a?.checkOutAt ? fmtTime(a.checkOutAt) : '–'} · Đã tính ${a ? fmtDuration(a.workedMinutes) : '–'} trong ca` }
 }
 
-export function AttendanceReview({ onLogout }: { onLogout: () => void }) {
+// meId: người đang xem (quản lý) → đơn của chính mình không có nút duyệt (máy chủ cũng chặn)
+export function AttendanceReview({ meId, onLogout }: { meId?: string; onLogout: () => void }) {
   const { data, error, reload } = useLoad('pending', (s) => getAttendanceRequests('PENDING', s), onLogout)
   useSocketEvent('attendance:changed', reload)
   const [notice, setNotice] = useState<string | null>(null)
@@ -117,7 +118,7 @@ export function AttendanceReview({ onLogout }: { onLogout: () => void }) {
           </span>
         )}
       </div>
-      <p className="text-caption text-on-surface-variant">Giờ công chỉ tính trong khung ca (tới giờ kết thúc + 15 phút). Tăng ca và sửa công chỉ được tính khi bạn duyệt.</p>
+      <p className="text-caption text-on-surface-variant">Giờ công chỉ tính trong khung ca (tới giờ kết thúc + 15 phút). Tăng ca và sửa công chỉ được tính khi chủ quán hoặc quản lý duyệt.</p>
       <Banner msg={error} />
       {notice && (
         <p role="status" className="rounded-xl bg-emerald-500/15 px-space-md py-2 text-body-sm text-on-surface">
@@ -131,6 +132,7 @@ export function AttendanceReview({ onLogout }: { onLogout: () => void }) {
           <ReviewRow
             key={r.id}
             r={r}
+            mine={!!meId && r.staff?.id === meId}
             onLogout={onLogout}
             onDone={(text) => {
               setNotice(text)
@@ -143,7 +145,7 @@ export function AttendanceReview({ onLogout }: { onLogout: () => void }) {
   )
 }
 
-function ReviewRow({ r, onDone, onLogout }: { r: AttendanceRequest; onDone: (text: string) => void; onLogout: () => void }) {
+function ReviewRow({ r, mine, onDone, onLogout }: { r: AttendanceRequest; mine: boolean; onDone: (text: string) => void; onLogout: () => void }) {
   const [busy, setBusy] = useState(false)
   const [rejecting, setRejecting] = useState(false)
   const [note, setNote] = useState('')
@@ -185,7 +187,8 @@ function ReviewRow({ r, onDone, onLogout }: { r: AttendanceRequest; onDone: (tex
           <p className="text-caption text-on-surface-variant">{d.detail}</p>
           {r.reason && <p className="text-caption text-on-surface">Lý do: {r.reason}</p>}
         </div>
-        {!rejecting && (
+        {mine && <p className="text-caption text-on-surface-variant">Đơn của bạn: cần chủ quán hoặc quản lý khác duyệt</p>}
+        {!rejecting && !mine && (
           <div className="flex gap-space-xs">
             <button type="button" disabled={busy} onClick={() => void approve()} className={`${btn} bg-primary text-on-primary`}>
               <Icon name="check" size={16} /> Duyệt

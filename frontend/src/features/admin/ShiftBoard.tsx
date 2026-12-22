@@ -1,11 +1,10 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { FLAG_LABEL, getDayBoard } from '../../api/attendance'
-import type { DayRowStatus } from '../../api/attendance'
+import { FLAG_LABEL, getClockStaff, getDayBoard, resetAttendanceDevice } from '../../api/attendance'
+import type { ClockStaff, DayRowStatus } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
 import { cancelShift, listShifts, scheduleShift } from '../../api/shifts'
 import type { Shift } from '../../api/shifts'
-import { listUsers } from '../../api/users'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
@@ -17,10 +16,11 @@ import type { AdminPage } from './AdminLayout'
 import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
 import { genericError, inputCls } from './adminUiUtils'
 
-// Màn "Lịch & Chấm công" của chủ quán: xếp ca theo tuần + bảng công theo ngày.
+// Màn "Lịch & Chấm công": xếp ca theo tuần + bảng công theo ngày + duyệt công + máy chấm công.
+// Chủ quán và quản lý (nhân viên có quyền shift.manage) cùng dùng; quản lý không có nút mở mã QR.
 
 type Props = {
-  user: { fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null }
+  user: { id?: string; fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null; canManageShifts?: boolean }
   onLogout: () => void
   onNavigate: (page: AdminPage) => void
 }
@@ -37,7 +37,9 @@ const primaryBtn = 'flex cursor-pointer items-center justify-center gap-space-xs
 const stepBtn = 'flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high'
 
 export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
-  const [tab, setTab] = useState<'schedule' | 'attendance'>('schedule')
+  const [tab, setTab] = useState<'schedule' | 'attendance' | 'devices'>('schedule')
+  // Chủ quán hoặc quản lý (nhân viên có quyền shift.manage). Quản lý không hiện mã QR (chống chấm hộ từ xa)
+  const isBoss = user.role === 'BOSS'
   return (
     <AdminLayout page="shiftBoard" user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
@@ -46,15 +48,18 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
             <h1 className="text-headline-lg tracking-tight text-on-surface">Lịch &amp; Chấm công</h1>
             <p className="mt-1 text-body-sm text-on-surface-variant">Xếp ca cho nhân viên và theo dõi giờ vào ca, tan ca.</p>
           </div>
-          <button type="button" onClick={() => onNavigate('attendanceQr')} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-4 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
-            <Icon name="qr_code_2" size={18} /> Mở mã QR chấm công
-          </button>
+          {isBoss && (
+            <button type="button" onClick={() => onNavigate('attendanceQr')} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-4 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
+              <Icon name="qr_code_2" size={18} /> Mở mã QR chấm công
+            </button>
+          )}
         </div>
         <div role="tablist" aria-label="Lịch và chấm công" className="flex gap-space-sm border-b border-surface-container">
           {(
             [
               ['schedule', 'Xếp ca'],
               ['attendance', 'Bảng công'],
+              ['devices', 'Máy chấm công'],
             ] as const
           ).map(([value, label]) => (
             <button
@@ -69,14 +74,14 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
             </button>
           ))}
         </div>
-        {tab === 'schedule' ? (
-          <Schedule onLogout={onLogout} />
-        ) : (
+        {tab === 'schedule' && <Schedule onLogout={onLogout} />}
+        {tab === 'attendance' && (
           <>
-            <AttendanceReview onLogout={onLogout} />
+            <AttendanceReview meId={user.id} onLogout={onLogout} />
             <DayAttendance onLogout={onLogout} />
           </>
         )}
+        {tab === 'devices' && <Devices meId={user.id} onLogout={onLogout} />}
       </div>
     </AdminLayout>
   )
@@ -202,7 +207,8 @@ function ShiftForm({ day, onClose, onDone, onLogout }: DialogProps & { day: stri
   const [f, setF] = useState({ name: 'Ca sáng', day, start: '08:00', end: '16:00' })
   const [picked, setPicked] = useState<string[]>([])
   const [invalid, setInvalid] = useState<{ name?: string; time?: string; staff?: string }>({})
-  const staff = useLoad('staff', async () => (await listUsers({ limit: 100, status: 'ACTIVE' })).items.filter((u) => u.role === 'STAFF'), onLogout)
+  // Chỉ tài khoản loại Nhân viên (tài khoản quầy / Máy chấm công không chấm công)
+  const staff = useLoad('staff', getClockStaff, onLogout)
   const { busy, error, run } = useSubmit(onLogout)
   const overnight = f.end < f.start
 
@@ -396,3 +402,84 @@ function DayAttendance({ onLogout }: { onLogout: () => void }) {
     </section>
   )
 }
+
+// ---------------- Máy chấm công ----------------
+
+// Mỗi nhân viên chỉ chấm công trên 1 máy. Đổi điện thoại / xoá dữ liệu trình duyệt → "Đổi máy" để lần chấm sau gắn máy mới.
+// Không tự đổi máy của mình (máy chủ chặn): quản lý nhờ chủ quán.
+function Devices({ meId, onLogout }: { meId?: string; onLogout: () => void }) {
+  const { data, error, reload } = useLoad('clockStaff', getClockStaff, onLogout)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null)
+
+  async function reset(u: ClockStaff) {
+    setBusy(u.id)
+    setMsg(null)
+    try {
+      await resetAttendanceDevice(u.id)
+      setMsg({ text: `Đã bỏ máy cũ của ${u.fullName ?? 'nhân viên'}. Lần chấm công tiếp theo sẽ gắn máy mới.` })
+      reload()
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'UNAUTHENTICATED') {
+        clearTokens()
+        onLogout()
+        return
+      }
+      setMsg({ text: genericError(err), bad: true })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <section aria-label="Máy chấm công" className="space-y-space-md">
+      <p className="text-body-sm text-on-surface-variant">Mỗi nhân viên chỉ chấm công được trên máy đã gắn. Khi nhân viên đổi điện thoại, bấm "Đổi máy" để lần chấm công sau gắn máy mới.</p>
+      <Banner msg={error} />
+      {msg && (
+        <p role={msg.bad ? 'alert' : 'status'} className={`rounded-xl px-space-md py-2 text-body-sm ${msg.bad ? 'bg-error-container/60 text-on-error-container' : 'bg-emerald-500/15 text-on-surface'}`}>
+          {msg.text}
+        </p>
+      )}
+      {!data && !error && (
+        <p role="status" className="text-body-sm text-on-surface-variant">
+          Đang tải…
+        </p>
+      )}
+      {data && data.length === 0 && <p className="rounded-2xl bg-surface-container-lowest p-space-lg text-center text-body-sm text-on-surface-variant">Quán chưa có tài khoản nhân viên nào.</p>}
+      {data && data.length > 0 && (
+        <ul className="divide-y divide-surface-container rounded-2xl bg-surface-container-lowest shadow-sm">
+          {data.map((u) => (
+            <li key={u.id} aria-label={u.fullName ?? 'Nhân viên'} className="flex flex-wrap items-center justify-between gap-space-sm px-space-md py-space-sm">
+              <div>
+                <p className="text-body-sm font-semibold text-on-surface">
+                  {u.fullName ?? 'Nhân viên'}
+                  {u.isManager && <span className="ml-2 rounded-full bg-primary-container/20 px-2 py-0.5 text-caption text-primary">Quản lý</span>}
+                </p>
+                <p className="text-caption text-on-surface-variant">
+                  {u.device ? `${u.device.label ?? 'Thiết bị'}${u.device.boundAt ? ` · gắn từ ${fmtDayMonth(u.device.boundAt)}` : ''}` : 'Chưa gắn máy'}
+                </p>
+              </div>
+              {u.id === meId ? (
+                <span className="text-caption text-on-surface-variant">Máy của bạn: nhờ chủ quán đổi</span>
+              ) : (
+                u.device && (
+                  <button
+                    type="button"
+                    disabled={busy === u.id}
+                    onClick={() => void reset(u)}
+                    aria-label={`Đổi máy chấm công của ${u.fullName ?? 'nhân viên'}`}
+                    className="cursor-pointer rounded-lg bg-surface-container px-3 py-1.5 text-body-sm font-semibold text-primary hover:bg-surface-container-high disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {busy === u.id ? 'Đang đổi…' : 'Đổi máy'}
+                  </button>
+                )
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+const fmtDayMonth = (iso: string) => dayMonth(vnDateKey(iso))

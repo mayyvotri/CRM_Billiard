@@ -16,9 +16,12 @@ const PAGES: Record<Workspace, AdminPage[]> = {
 const HOME: Record<Workspace, AdminPage> = { counter: 'staffDashboard', employee: 'employeeDashboard', kiosk: 'attendanceQr' }
 const SHARED_PAGES: AdminPage[] = ['notifications', 'profile']
 
-type StaffLike = { staffType?: 'COUNTER' | 'EMPLOYEE' | 'KIOSK' | null }
+type StaffLike = { staffType?: 'COUNTER' | 'EMPLOYEE' | 'KIOSK' | null; canManageShifts?: boolean }
 
 export const workspaceOfUser = (user: StaffLike): Workspace => (user.staffType === 'COUNTER' ? 'counter' : user.staffType === 'KIOSK' ? 'kiosk' : 'employee')
 export const staffHomePage = (user: StaffLike): AdminPage => HOME[workspaceOfUser(user)]
+/** Quản lý (tài khoản Nhân viên có quyền shift.manage): thêm màn Lịch & Chấm công (xếp ca, bảng công, duyệt công) */
+export const isShiftManager = (user: StaffLike) => workspaceOfUser(user) === 'employee' && !!user.canManageShifts
 /** Nhân viên được mở màn này không (màn của loại tài khoản khác → không) */
-export const staffCanOpen = (user: StaffLike, page: AdminPage) => SHARED_PAGES.includes(page) || PAGES[workspaceOfUser(user)].includes(page)
+export const staffCanOpen = (user: StaffLike, page: AdminPage) =>
+  SHARED_PAGES.includes(page) || PAGES[workspaceOfUser(user)].includes(page) || (page === 'shiftBoard' && isShiftManager(user))

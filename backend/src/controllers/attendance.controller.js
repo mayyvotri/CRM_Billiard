@@ -38,6 +38,9 @@ export async function approve(req, res) {
 export async function reject(req, res) {
   return sendSuccess(res, await attendanceService.rejectRequest(req.validated.params.id, req.validated.body, ctx(req)));
 }
+export async function clockStaff(req, res) {
+  return sendSuccess(res, await attendanceService.listClockStaff());
+}
 export async function resetDevice(req, res) {
   return sendSuccess(res, await attendanceService.resetDevice(req.validated.params.userId, ctx(req)));
 }

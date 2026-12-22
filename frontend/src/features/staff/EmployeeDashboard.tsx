@@ -19,7 +19,7 @@ import { addDays, addMonths, dayMonth, fmtDuration, fmtOvertime, fmtRange, monda
 type Page = 'employeeDashboard' | 'myAttendance' | 'mySchedule'
 type Props = {
   page: Page
-  user: { id: string; fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null }
+  user: { id: string; fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null; canManageShifts?: boolean }
   onLogout: () => void
   onNavigate: (page: AdminPage) => void
 }

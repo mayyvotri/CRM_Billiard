@@ -10,6 +10,7 @@ import { Notification } from '../src/models/Notification.js';
 import { Shift } from '../src/models/Shift.js';
 import { User } from '../src/models/User.js';
 import { currentQr, getQr, payOf, scan } from '../src/services/attendance.service.js';
+import { toAuthUserDTO } from '../src/services/auth.service.js';
 import { networkOf } from '../src/utils/clientIp.js';
 
 // Chống chấm công gian lận (22/12/2026): cùng mạng với máy của quán, gắn 1 máy, giờ công trong khung ca,
@@ -218,6 +219,56 @@ describe('Chấm công: chống gian lận', () => {
       assert.equal(b.body.data.summary.review, 1);
       assert.deepEqual(b.body.data.rows[0].flags, ['OVERTIME_PENDING']);
       assert.equal(b.body.data.rows[0].overtimeMinutes, 45);
+    });
+  });
+
+  describe('quản lý (nhân viên có quyền shift.manage) quản lý chấm công', () => {
+    let manager;
+    const MGR = () => auth(manager, ['shift.manage']);
+    beforeEach(async () => {
+      manager = await User.create({ fullName: 'Nguyễn Quân', email: 'quan@t.vn', role: 'STAFF', staffType: 'EMPLOYEE', permissions: ['shift.manage'], status: 'ACTIVE' });
+    });
+
+    it('đăng nhập trả canManageShifts; danh sách nhân viên chấm công chỉ gồm loại Nhân viên, kèm máy đã gắn', async () => {
+      assert.equal(toAuthUserDTO(manager).canManageShifts, true);
+      assert.equal(toAuthUserDTO(staff).canManageShifts, false);
+      assert.equal(toAuthUserDTO(boss).canManageShifts, true);
+      await User.create({ fullName: 'Quầy', email: 'quay@t.vn', role: 'STAFF', staffType: 'COUNTER', status: 'ACTIVE' });
+      await kiosk(START);
+      await clock(staff, 'IN', START);
+      const res = await request(app).get('/api/v1/attendance/staff').set('Authorization', MGR());
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.body.data.map((u) => [u.fullName, u.isManager, u.device?.label ?? null]), [['Lê Mai', false, 'Thiết bị khác · Trình duyệt'], ['Nguyễn Quân', true, null]]);
+      assert.equal((await request(app).get('/api/v1/attendance/staff').set('Authorization', auth(staff))).status, 403);
+    });
+
+    it('nhận thông báo đơn mới, duyệt đơn của nhân viên; đơn của chính mình thì không tự duyệt được', async () => {
+      await plan(START, END);
+      await kiosk(START);
+      await clock(staff, 'IN', START);
+      await kiosk(new Date(END.getTime() + HOUR));
+      await clock(staff, 'OUT', new Date(END.getTime() + HOUR));
+      assert.equal((await Notification.findOne({ userId: manager._id })).title, 'Yêu cầu tăng ca chờ duyệt');
+      const req = await AttendanceRequest.findOne();
+      const ok = await request(app).post(`/api/v1/attendance/requests/${req._id}/approve`).set('Authorization', MGR()).send({});
+      assert.equal(ok.status, 200);
+      assert.ok(await AuditLog.exists({ action: 'ATTENDANCE_OVERTIME_APPROVE', actorId: manager._id }));
+
+      const own = await AttendanceRequest.create({ userId: manager._id, attendanceId: req.attendanceId, type: 'OVERTIME', minutes: 30 });
+      const self = await request(app).post(`/api/v1/attendance/requests/${own._id}/approve`).set('Authorization', MGR()).send({});
+      assert.equal(self.status, 403);
+      assert.match(self.body.error.message, /chủ quán hoặc quản lý khác/);
+    });
+
+    it('đổi máy chấm công cho nhân viên được; tự đổi máy của mình / đổi cho chủ quán thì không', async () => {
+      await User.updateOne({ _id: manager._id }, { $set: { attendanceDevice: { hash: 'x', label: 'iPhone', boundAt: new Date() } } });
+      await User.updateOne({ _id: staff._id }, { $set: { attendanceDevice: { hash: 'y', label: 'Android', boundAt: new Date() } } });
+      const del = (id) => request(app).delete(`/api/v1/attendance/devices/${id}`).set('Authorization', MGR());
+      assert.equal((await del(staff._id)).status, 200);
+      assert.equal((await User.findById(staff._id)).attendanceDevice.hash, null);
+      assert.equal((await del(manager._id)).status, 403);
+      assert.equal((await User.findById(manager._id)).attendanceDevice.hash, 'x');
+      assert.equal((await del(boss._id)).status, 404);
     });
   });
 });

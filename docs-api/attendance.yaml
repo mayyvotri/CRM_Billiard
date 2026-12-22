@@ -14,8 +14,9 @@ info:
       Nhân viên / tài khoản quầy không hiện mã (kể cả được cấp quyền) để không tự hiện mã ở nhà rồi tự quét.
     - Role STAFF loại **Nhân viên** (`staffType = EMPLOYEE`): quét mã, xem công, gửi sửa công của chính mình.
       Tài khoản quầy / Máy chấm công / Boss / Customer → 403.
-    - `shift.manage`: xem bảng công cả quán, duyệt sửa công / tăng ca (không tự duyệt đơn của mình).
-    - `user.manage`: đổi máy chấm công của nhân viên.
+    - `shift.manage` (chủ quán, **quản lý** = tài khoản Nhân viên có mẫu quyền QUẢN LÝ): xếp ca, xem bảng công cả quán,
+      duyệt sửa công / tăng ca, đổi máy chấm công cho nhân viên, nhận thông báo đơn mới.
+      Không tự duyệt đơn của mình, không tự đổi máy của mình (403). Quản lý không hiện mã QR.
 
     **Chống chấm công gian lận (22/12/2026):**
     - **Cùng mạng**: mỗi lần lấy mã, máy hiện mã ghi lại mạng Internet của quán (IPv4 cả địa chỉ, IPv6 64 bit đầu).
@@ -281,7 +282,7 @@ paths:
     delete:
       tags: [Attendance]
       operationId: resetAttendanceDevice
-      summary: Đổi máy chấm công – bỏ máy đã gắn (quyền user.manage)
+      summary: Đổi máy chấm công – bỏ máy đã gắn (quyền shift.manage)
       description: Lần quét (nhân viên) / lấy mã (Máy chấm công) sau đó sẽ gắn máy mới. Ghi audit `ATTENDANCE_DEVICE_RESET`.
       security: [{ BearerAuth: [] }]
       parameters: [{ name: userId, in: path, required: true, schema: { type: string } }]
@@ -289,8 +290,37 @@ paths:
         '200':
           description: OK
           content: { application/json: { example: { success: true, data: { reset: true } } } }
+        '403': { description: Không có quyền hoặc tự đổi máy của mình, $ref: '#/components/responses/Error' }
+        '404': { description: Không phải nhân viên của quán (vd chủ quán), $ref: '#/components/responses/Error' }
+  /attendance/staff:
+    get:
+      tags: [Attendance]
+      operationId: listClockStaff
+      summary: Nhân viên chấm công của quán + máy đã gắn (quyền shift.manage)
+      description: Chỉ tài khoản loại Nhân viên đang hoạt động (không gồm tài khoản quầy / Máy chấm công), sắp theo tên. Dùng cho xếp ca và tab Máy chấm công.
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        fullName: { type: [string, 'null'] }
+                        employeeCode: { type: [string, 'null'] }
+                        position: { type: [string, 'null'] }
+                        isManager: { type: boolean, description: Có quyền shift.manage }
+                        device: { type: ['object', 'null'], properties: { label: { type: [string, 'null'] }, boundAt: { type: [string, 'null'], format: date-time } } }
+              example: { success: true, data: [{ id: 6740f1c2a9b3e5d4c2a10002, fullName: Đặng Quốc Huy, employeeCode: NV-0004, position: Phục vụ, isManager: false, device: { label: iPhone · Safari, boundAt: '2026-12-22T09:00:00.000Z' } }] }
         '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }

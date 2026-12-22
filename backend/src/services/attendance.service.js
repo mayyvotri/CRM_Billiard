@@ -8,6 +8,7 @@ import { StaffProfile } from '../models/StaffProfile.js';
 import { User } from '../models/User.js';
 import { emitToStoreStaff } from '../sockets/emitter.js';
 import { AppError } from '../utils/AppError.js';
+import { resolvePermissions, staffTypeOf } from '../utils/permissions.js';
 import { maskNetwork, networkOf } from '../utils/clientIp.js';
 import { notifySafe } from './notification.service.js';
 import { currentStoreId, storeFilter } from '../utils/tenant.js';
@@ -116,8 +117,12 @@ async function assertDevice(userId, ctx, now) {
   );
 }
 
-/** DELETE /attendance/devices/:userId (user.manage): bỏ máy đã gắn → lần chấm / hiện mã sau gắn máy mới. */
+/**
+ * DELETE /attendance/devices/:userId (shift.manage: chủ quán, quản lý): bỏ máy đã gắn → lần chấm / hiện mã sau gắn máy mới.
+ * Không tự đổi máy của mình (quản lý tự đổi thì gắn máy khác để chấm hộ được); chỉ đổi cho nhân viên (không cho chủ quán).
+ */
 export async function resetDevice(userId, { actor, requestId }) {
+  if (String(userId) === String(actor.id)) throw new AppError('FORBIDDEN', 'Không tự đổi máy chấm công của mình, hãy nhờ chủ quán');
   const u = await User.findOne({ _id: userId, role: 'STAFF', ...storeFilter() }, { attendanceDevice: 1 }).lean();
   if (!u) throw new AppError('NOT_FOUND', 'Không tìm thấy nhân viên');
   await User.updateOne({ _id: u._id }, { $set: { attendanceDevice: { hash: null, label: null, boundAt: null }, kioskNetworks: [] } });
@@ -262,7 +267,7 @@ async function checkOut(userId, now) {
   // Ngoài khung ca ≥ 15 phút → yêu cầu tăng ca chờ chủ quán duyệt (chưa cộng vào giờ công)
   if (overtime) {
     const req = await AttendanceRequest.create({ userId, attendanceId: closed._id, type: 'OVERTIME', minutes: overtime });
-    await notifyBosses(req, userId, `xin tính ${overtime} phút tăng ca (${closed.shiftName ?? 'ca'} ngày ${closed.workDate})`);
+    await notifyReviewers(req, userId, `xin tính ${overtime} phút tăng ca (${closed.shiftName ?? 'ca'} ngày ${closed.workDate})`);
   }
   return closed;
 }
@@ -409,12 +414,38 @@ const fmtVnTime = (d) => {
   return `${p(vn.getUTCHours())}:${p(vn.getUTCMinutes())} ${p(vn.getUTCDate())}/${p(vn.getUTCMonth() + 1)}`;
 };
 
-/** Báo chủ quán (mọi tài khoản BOSS của quán) có yêu cầu mới + cập nhật bảng công realtime. */
-async function notifyBosses(req, userId, what) {
-  const [bosses, staff] = await Promise.all([
-    User.find({ ...storeFilter(), role: 'BOSS', status: 'ACTIVE' }, { _id: 1 }).lean(),
-    User.findById(userId, { fullName: 1 }).lean(),
-  ]);
+/** Báo người duyệt công (chủ quán + quản lý) có yêu cầu mới + cập nhật bảng công realtime. */
+/** Người duyệt công của quán: chủ quán + nhân viên có quyền shift.manage (quản lý), trừ chính người gửi đơn. */
+async function reviewersOf(userId) {
+  const users = await User.find(
+    { ...storeFilter(), status: 'ACTIVE', $or: [{ role: 'BOSS' }, { role: 'STAFF', permissions: 'shift.manage' }] },
+    { role: 1, permissions: 1, revokedPermissions: 1, staffType: 1 },
+  ).lean();
+  return users.filter((u) => String(u._id) !== String(userId) && resolvePermissions(u.role, u.permissions, u.revokedPermissions, staffTypeOf(u)).has('shift.manage'));
+}
+
+/** GET /attendance/staff (shift.manage): nhân viên chấm công của quán (loại Nhân viên) + máy đã gắn – để xếp ca, đổi máy. */
+export async function listClockStaff() {
+  const users = await User.find(
+    { ...storeFilter(), role: 'STAFF', status: 'ACTIVE', staffType: { $nin: ['COUNTER', 'KIOSK'] } },
+    { fullName: 1, attendanceDevice: 1, permissions: 1, revokedPermissions: 1, staffType: 1, role: 1 },
+  )
+    .sort({ fullName: 1 })
+    .lean();
+  const profiles = await StaffProfile.find({ userId: { $in: users.map((u) => u._id) } }, { userId: 1, employeeCode: 1, position: 1 }).lean();
+  const profileOf = new Map(profiles.map((p) => [String(p.userId), p]));
+  return users.map((u) => ({
+    id: String(u._id),
+    fullName: u.fullName ?? null,
+    employeeCode: profileOf.get(String(u._id))?.employeeCode ?? null,
+    position: profileOf.get(String(u._id))?.position ?? null,
+    isManager: resolvePermissions(u.role, u.permissions, u.revokedPermissions, staffTypeOf(u)).has('shift.manage'),
+    device: u.attendanceDevice?.hash ? { label: u.attendanceDevice.label ?? null, boundAt: iso(u.attendanceDevice.boundAt) } : null,
+  }));
+}
+
+async function notifyReviewers(req, userId, what) {
+  const [bosses, staff] = await Promise.all([reviewersOf(userId), User.findById(userId, { fullName: 1 }).lean()]);
   for (const b of bosses) {
     await notifySafe(b._id, {
       type: 'APPROVAL',
@@ -480,7 +511,7 @@ export async function createCorrection(actor, { attendanceId, checkOutAt, reason
     if (err?.code === 11000) throw new AppError('INVALID_STATE', 'Lượt này đã có đơn sửa công đang chờ duyệt', [{ reason: 'REQUEST_PENDING' }]);
     throw err;
   }
-  await notifyBosses(req, actor.id, `xin sửa công ngày ${a.workDate}: vào ${fmtVnTime(a.checkInAt)}, về ${fmtVnTime(end)} – "${reason}"`);
+  await notifyReviewers(req, actor.id, `xin sửa công ngày ${a.workDate}: vào ${fmtVnTime(a.checkInAt)}, về ${fmtVnTime(end)} – "${reason}"`);
   return toRequestDTO(req, await Attendance.findById(a._id).lean());
 }
 
@@ -501,7 +532,7 @@ export async function listRequests({ status = 'PENDING' }) {
 async function loadPending(id, actor) {
   const req = await AttendanceRequest.findById(id);
   if (!req) throw new AppError('NOT_FOUND', 'Không tìm thấy yêu cầu');
-  if (String(req.userId) === String(actor.id)) throw new AppError('FORBIDDEN', 'Không tự duyệt yêu cầu của chính mình');
+  if (String(req.userId) === String(actor.id)) throw new AppError('FORBIDDEN', 'Không tự duyệt đơn của chính mình, cần chủ quán hoặc quản lý khác duyệt');
   if (req.status !== 'PENDING') throw new AppError('INVALID_STATE', 'Yêu cầu đã được xử lý', [{ reason: 'ALREADY_REVIEWED', status: req.status }]);
   return req;
 }

@@ -12,6 +12,10 @@ const ok = (data: unknown, meta?: unknown) => HttpResponse.json({ success: true,
 const today = vnDateKey(new Date())
 const shift = { id: 'c1', code: null, name: 'Ca tối', shiftDate: today, status: 'SCHEDULED', startAt: vnToIso(today, '16:00'), plannedStartAt: vnToIso(today, '16:00'), plannedEndAt: vnToIso(today, '23:00'), endAt: null, staff: [{ id: 's1', fullName: 'Lê Mai' }], closingSummary: null }
 let shifts: unknown[]
+const clockStaff = [
+  { id: 's1', fullName: 'Lê Mai', employeeCode: 'NV-0002', position: 'Phục vụ', isManager: false, device: { label: 'iPhone · Safari', boundAt: '2026-12-01T03:00:00.000Z' } },
+  { id: 'm1', fullName: 'Nguyễn Quân', employeeCode: 'NV-0001', position: 'Quản lý sảnh', isManager: true, device: { label: 'Android · Chrome', boundAt: '2026-12-02T03:00:00.000Z' } },
+]
 
 function renderPage() {
   const onNavigate = vi.fn()
@@ -23,7 +27,7 @@ beforeEach(() => {
   shifts = [shift]
   server.use(
     http.get('/api/v1/shifts', () => ok(shifts)),
-    http.get('/api/v1/users', () => ok([{ id: 's1', fullName: 'Lê Mai', role: 'STAFF', position: 'Thu ngân' }, { id: 'b1', fullName: 'Chủ quán', role: 'BOSS', position: null }], { page: 1, limit: 100, total: 2 })),
+    http.get('/api/v1/attendance/staff', () => ok(clockStaff)),
     http.get('/api/v1/notifications', () => ok([], { page: 1, limit: 5, total: 0, unread: 0 })),
     http.get('/api/v1/attendance/requests', () => ok([], { pending: 0 })),
   )
@@ -81,5 +85,23 @@ describe('Lịch & Chấm công (chủ quán)', () => {
     expect(screen.getByText('Võ Phát').closest('tr')).toHaveTextContent('Vắng')
     await user.click(screen.getByRole('button', { name: 'Mở mã QR chấm công' }))
     expect(onNavigate).toHaveBeenCalledWith('attendanceQr')
+  })
+
+  it('quản lý: không có nút mở mã QR; tab Máy chấm công đổi máy cho nhân viên, máy của mình thì không', async () => {
+    let deleted = ''
+    server.use(http.delete('/api/v1/attendance/devices/:id', ({ params }) => ((deleted = String(params.id)), ok({ reset: true }))))
+    const user = userEvent.setup()
+    render(<ShiftBoard user={{ id: 'm1', fullName: 'Nguyễn Quân', role: 'STAFF', canManageShifts: true }} onNavigate={vi.fn()} onLogout={vi.fn()} />)
+    expect(await screen.findByRole('tab', { name: 'Xếp ca' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Mở mã QR chấm công/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Máy chấm công' }))
+    const me = await screen.findByRole('listitem', { name: 'Nguyễn Quân' })
+    expect(me).toHaveTextContent('Máy của bạn: nhờ chủ quán đổi')
+    expect(within(me).queryByRole('button')).not.toBeInTheDocument()
+    const mai = screen.getByRole('listitem', { name: 'Lê Mai' })
+    expect(mai).toHaveTextContent('iPhone · Safari')
+    await user.click(within(mai).getByRole('button', { name: 'Đổi máy chấm công của Lê Mai' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Đã bỏ máy cũ của Lê Mai')
+    expect(deleted).toBe('s1')
   })
 })

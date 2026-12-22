@@ -275,6 +275,8 @@ export default function App() {
       if (user.role === 'STAFF' && (view.page === 'employeeDashboard' || view.page === 'myAttendance' || view.page === 'mySchedule'))
         return <EmployeeDashboard key={view.page} page={view.page} user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'attendanceQr') return <AttendanceQr user={user} onLogout={goLogin} onNavigate={navigate} />
+      // Lịch & Chấm công: chủ quán + quản lý (nhân viên có quyền shift.manage; guardStaffView đã kiểm tra)
+      if (view.page === 'shiftBoard' && (user.role === 'BOSS' || user.canManageShifts)) return <ShiftBoard user={user} onLogout={goLogin} onNavigate={navigate} />
       // Bảng giá & Bàn chơi chỉ dành cho chủ quán: Staff còn nhớ màn này (F5) → về Dashboard ca
       if (view.page === 'staffDashboard' || (view.page === 'catalog' && user.role === 'STAFF'))
         return (
@@ -290,7 +292,6 @@ export default function App() {
         const openCustomer = (customerId: string) => setView({ name: 'customerDetail', user, customerId })
         // Tích & Đổi điểm tại quầy
         if (view.page === 'pointDesk') return <PointDesk user={user} onLogout={goLogin} onNavigate={navigate} onOpenCustomer={openCustomer} />
-        if (view.page === 'shiftBoard') return <ShiftBoard user={user} onLogout={goLogin} onNavigate={navigate} />
         if (view.page === 'pointConfigs') return <PointConfigs user={user} onLogout={goLogin} onNavigate={navigate} />
         // Hạng thành viên: chủ quán đặt ngưỡng điểm, quyền lợi, số ngày tụt hạng
         if (view.page === 'tiers') return <TierSettings user={user} onLogout={goLogin} onNavigate={navigate} />

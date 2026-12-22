@@ -137,7 +137,19 @@ export async function approveAttendanceRequest(id: string, note?: string) {
 export async function rejectAttendanceRequest(id: string, note: string) {
   return (await apiRequest<AttendanceRequest>(`/attendance/requests/${id}/reject`, { method: 'POST', body: { note } })).body.data
 }
-// Đổi máy chấm công (user.manage)
+// Nhân viên chấm công của quán (loại Nhân viên) + máy đã gắn: xếp ca, đổi máy (shift.manage: chủ quán, quản lý)
+export type ClockStaff = {
+  id: string
+  fullName: string | null
+  employeeCode: string | null
+  position: string | null
+  isManager: boolean
+  device: { label: string | null; boundAt: string | null } | null
+}
+export async function getClockStaff(signal?: AbortSignal) {
+  return (await apiRequest<ClockStaff[]>('/attendance/staff', { signal })).body.data
+}
+// Đổi máy chấm công (shift.manage; không tự đổi máy của mình → 403)
 export async function resetAttendanceDevice(userId: string) {
   return (await apiRequest<{ reset: true }>(`/attendance/devices/${userId}`, { method: 'DELETE' })).body.data
 }

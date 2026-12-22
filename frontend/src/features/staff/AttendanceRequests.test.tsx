@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../../test/setup'
 import { AttendanceReview } from './AttendanceRequests'
 import EmployeeDashboard from './EmployeeDashboard'
-import { staffCanOpen, staffHomePage } from './workspace'
+import { isShiftManager, staffCanOpen, staffHomePage } from './workspace'
 import { scanAttendance } from '../../api/attendance'
 
 // Chống chấm công gian lận (22/12/2026): sửa công, duyệt công, Máy chấm công, mã máy gửi kèm khi quét.
@@ -133,5 +133,31 @@ describe('Máy chấm công (KIOSK)', () => {
     // Nhân viên / tài khoản quầy không mở được màn hiện mã
     expect(staffCanOpen({ staffType: 'EMPLOYEE' }, 'attendanceQr')).toBe(false)
     expect(staffCanOpen({ staffType: 'COUNTER' }, 'attendanceQr')).toBe(false)
+  })
+})
+
+describe('Quản lý (nhân viên có quyền shift.manage)', () => {
+  it('mở được Lịch & Chấm công, menu có "Quản lý chấm công"; nhân viên thường thì không', async () => {
+    const mgr = { staffType: 'EMPLOYEE' as const, canManageShifts: true }
+    expect(isShiftManager(mgr)).toBe(true)
+    expect(staffCanOpen(mgr, 'shiftBoard')).toBe(true)
+    expect(staffCanOpen(mgr, 'attendanceQr')).toBe(false)
+    expect(staffCanOpen({ staffType: 'EMPLOYEE' }, 'shiftBoard')).toBe(false)
+    expect(staffCanOpen({ staffType: 'COUNTER', canManageShifts: true }, 'shiftBoard')).toBe(false)
+    render(<EmployeeDashboard page="employeeDashboard" user={{ ...USER, canManageShifts: true }} onNavigate={vi.fn()} onLogout={vi.fn()} />)
+    const menu = screen.getByRole('complementary', { name: 'Menu nhân viên' })
+    expect(within(menu).getByRole('button', { name: 'Quản lý chấm công' })).toBeInTheDocument()
+  })
+
+  it('đơn của chính mình: không có nút duyệt, ghi cần người khác duyệt', async () => {
+    server.use(
+      http.get('/api/v1/attendance/requests', () =>
+        ok([{ id: 'r9', type: 'OVERTIME', status: 'PENDING', requestedCheckOutAt: null, minutes: 30, reason: null, staff: { id: 'm1', fullName: 'Nguyễn Quân' }, attendance: rec({ status: 'CLOSED' }) }], { pending: 1 }),
+      ),
+    )
+    render(<AttendanceReview meId="m1" onLogout={vi.fn()} />)
+    const mine = await screen.findByRole('listitem', { name: 'Đơn của Nguyễn Quân' })
+    expect(mine).toHaveTextContent('cần chủ quán hoặc quản lý khác duyệt')
+    expect(within(mine).queryByRole('button', { name: /Duyệt/ })).not.toBeInTheDocument()
   })
 })
