@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../../test/setup'
 import AttendanceQr from './AttendanceQr'
 import EmployeeDashboard from './EmployeeDashboard'
-import { savedWorkspace, saveWorkspace, staffHomePage } from './workspace'
+import { staffCanOpen, staffHomePage } from './workspace'
 
 const cam = vi.hoisted(() => ({ onDecode: null as null | ((r: { data: string }) => void) }))
 vi.mock('qr-scanner', () => ({
@@ -26,7 +26,7 @@ const ok = (data: unknown) => HttpResponse.json({ success: true, data })
 const err = (status: number, code: string, message: string) => HttpResponse.json({ success: false, error: { code, message } }, { status })
 const record = (o: Record<string, unknown> = {}) => ({
   id: 'a1', workDate: '2026-12-21', shiftId: 'c1', shiftName: 'Ca tối', plannedStartAt: '2026-12-21T09:00:00.000Z', plannedEndAt: '2026-12-21T16:00:00.000Z',
-  checkInAt: '2026-12-21T09:12:00.000Z', checkOutAt: '2026-12-21T16:00:00.000Z', lateMinutes: 12, earlyMinutes: 0, workedMinutes: 408, status: 'CLOSED', ...o,
+  checkInAt: '2026-12-21T09:12:00.000Z', checkOutAt: '2026-12-21T16:00:00.000Z', lateMinutes: 12, earlyMinutes: 0, workedMinutes: 408, overtimeMinutes: 0, flags: [], status: 'CLOSED', ...o,
 })
 const month = (items = [record(), record({ id: 'a2', workDate: '2026-12-20', status: 'MISSING_OUT', checkOutAt: null, lateMinutes: 0, workedMinutes: 0 })]) => ({
   month: '2026-12', summary: { workDays: 1, workedMinutes: 408, lateCount: 1, lateMinutes: 12, earlyCount: 0, missingCount: 1 }, items,
@@ -40,11 +40,13 @@ const week = {
 }
 
 let current: unknown = null
+let myRequests: unknown[] = []
 function mock() {
   server.use(
     http.get('/api/v1/attendance/me/today', () => ok({ serverTime: new Date().toISOString(), current, records: [], nextShift: null })),
     http.get('/api/v1/attendance/me', () => ok(month())),
     http.get('/api/v1/shifts/my-week', () => ok(week)),
+    http.get('/api/v1/attendance/requests/me', () => ok(myRequests)),
     http.get('/api/v1/notifications', () => HttpResponse.json({ success: true, data: [], meta: { page: 1, limit: 5, total: 0, unread: 0 } })),
   )
 }
@@ -57,23 +59,36 @@ function renderPage(page: 'employeeDashboard' | 'myAttendance' | 'mySchedule' = 
 
 beforeEach(() => {
   current = null
+  myRequests = []
   localStorage.clear()
   mock()
 })
 
 describe('Dashboard Nhân viên', () => {
-  it('menu riêng, tách khỏi Quầy: có chấm công / lịch, không có mục bán hàng; ghi nhớ bên đang dùng', async () => {
-    const { user, onNavigate } = renderPage()
+  it('menu riêng, tách khỏi Quầy: có chấm công / lịch, không có mục bán hàng, không có nút sang Quầy / Mã QR chấm công', async () => {
+    renderPage()
     const menu = screen.getByRole('complementary', { name: 'Menu nhân viên' })
     for (const n of ['Dashboard nhân viên', 'Chấm công', 'Lịch làm việc', 'Lương', 'Nhiệm vụ']) expect(within(menu).getByRole('button', { name: n })).toBeInTheDocument()
     expect(within(menu).queryByRole('button', { name: 'Danh sách hội viên' })).not.toBeInTheDocument()
     expect(screen.queryByRole('searchbox', { name: 'Tìm nhanh' })).not.toBeInTheDocument()
-    await user.click(within(menu).getByRole('button', { name: 'Sang Dashboard Quầy' }))
-    expect(onNavigate).toHaveBeenCalledWith('staffDashboard')
-    expect(savedWorkspace()).toBe('employee')
-    expect(staffHomePage()).toBe('employeeDashboard')
-    saveWorkspace('counter')
-    expect(staffHomePage()).toBe('staffDashboard')
+    expect(within(menu).queryByRole('button', { name: /Sang Dashboard/ })).not.toBeInTheDocument()
+    expect(within(menu).queryByRole('button', { name: 'Mã QR chấm công' })).not.toBeInTheDocument()
+  })
+
+  it('loại tài khoản quyết định dashboard: nhân viên (mặc định, cả phiên cũ chưa có staffType) ↔ tài khoản quầy, không mở được màn bên kia', () => {
+    expect(staffHomePage({ staffType: 'EMPLOYEE' })).toBe('employeeDashboard')
+    expect(staffHomePage({})).toBe('employeeDashboard')
+    expect(staffHomePage({ staffType: 'COUNTER' })).toBe('staffDashboard')
+    expect(staffCanOpen({ staffType: 'EMPLOYEE' }, 'counterScan')).toBe(false)
+    expect(staffCanOpen({ staffType: 'EMPLOYEE' }, 'staffDashboard')).toBe(false)
+    expect(staffCanOpen({ staffType: 'EMPLOYEE' }, 'myAttendance')).toBe(true)
+    expect(staffCanOpen({ staffType: 'COUNTER' }, 'employeeDashboard')).toBe(false)
+    expect(staffCanOpen({ staffType: 'COUNTER' }, 'attendanceQr')).toBe(false)
+    expect(staffCanOpen({ staffType: 'COUNTER' }, 'counterScan')).toBe(true)
+    for (const t of ['COUNTER', 'EMPLOYEE'] as const) {
+      expect(staffCanOpen({ staffType: t }, 'notifications')).toBe(true)
+      expect(staffCanOpen({ staffType: t }, 'profile')).toBe(true)
+    }
   })
 
   it('tổng quan: số công trong tháng, lịch tuần theo giờ đã xếp + người cùng ca, chấm công gần đây', async () => {
@@ -141,10 +156,10 @@ describe('Màn mã QR chấm công', () => {
     expect(await screen.findByTestId('attendance-qr')).toHaveAttribute('data-token', 'T1')
     await waitFor(() => expect(screen.getByTestId('attendance-qr')).toHaveAttribute('data-token', 'T2'))
   })
-  it('tài khoản chưa được cấp quyền → hướng dẫn chủ quán bật quyền', async () => {
+  it('tài khoản không phải chủ quán / Máy chấm công → báo chỉ 2 loại này hiện được mã', async () => {
     server.use(http.get('/api/v1/attendance/qr', () => err(403, 'FORBIDDEN', 'x')))
     render(<AttendanceQr user={USER} onNavigate={vi.fn()} onLogout={vi.fn()} />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('Chủ quán bật quyền')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Máy chấm công')
     expect(screen.queryByTestId('attendance-qr')).not.toBeInTheDocument()
   })
 })

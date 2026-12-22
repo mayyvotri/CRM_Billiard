@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { getMyMonth, getMyToday } from '../../api/attendance'
+import { FLAG_LABEL, getMyMonth, getMyRequests, getMyToday } from '../../api/attendance'
 import type { Attendance, MyMonth, MyToday } from '../../api/attendance'
 import { getMyWeek } from '../../api/shifts'
 import { Icon } from '../../components/Icon'
@@ -8,9 +8,10 @@ import { useLoad } from '../../hooks/useLoad'
 import type { AdminPage } from '../admin/AdminLayout'
 import { Banner } from '../admin/adminUi'
 import { fmtTime, greeting, vnDateKey } from '../customer/format'
+import { CorrectionDialog } from './AttendanceRequests'
 import ClockDialog from './ClockDialog'
 import StaffLayout from './StaffLayout'
-import { addDays, addMonths, dayMonth, fmtDuration, fmtRange, mondayOf, weekdayOf } from './workFormat'
+import { addDays, addMonths, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, weekdayOf } from './workFormat'
 
 // Dashboard Nhân viên (22/12/2026), tách riêng khỏi Dashboard Quầy: chấm công + lịch làm việc của chính mình.
 // 3 màn dùng chung file: employeeDashboard (tổng quan), myAttendance (lịch sử theo tháng), mySchedule (lịch theo tuần).
@@ -31,12 +32,19 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
   const [month, setMonth] = useState(() => vnDateKey(new Date()).slice(0, 7))
   const today = useLoad('today', getMyToday, onLogout)
   const history = useLoad(month, (s) => getMyMonth(month, s), onLogout)
+  // Đơn sửa công đang chờ → lượt đó hiện "Chờ duyệt sửa công" thay vì nút "Sửa công"
+  const requests = useLoad('myRequests', getMyRequests, onLogout)
+  const pendingFix = new Set((requests.data ?? []).filter((r) => r.type === 'CORRECTION' && r.status === 'PENDING').map((r) => r.attendance?.id))
+  const [fixing, setFixing] = useState<Attendance | null>(null)
+  const records = { pendingFix, onFix: setFixing }
 
   const done = (a: Attendance) => {
     setNotice(
       a.status === 'OPEN'
         ? `Đã vào ca lúc ${fmtTime(a.checkInAt)}${a.lateMinutes ? `, trễ ${a.lateMinutes} phút` : ''}.`
-        : `Đã tan ca lúc ${fmtTime(a.checkOutAt ?? '')}, làm được ${fmtDuration(a.workedMinutes)}.`,
+        : `Đã tan ca lúc ${fmtTime(a.checkOutAt ?? '')}, tính công ${fmtDuration(a.workedMinutes)}.${
+            a.overtimeMinutes ? ` Phần ngoài giờ ca ${fmtOvertime(a.overtimeMinutes)} đang chờ chủ quán duyệt tăng ca.` : ''
+          }`,
     )
     setClock(null)
     today.reload()
@@ -63,7 +71,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
             <WeekSchedule userId={user.id} onLogout={onLogout} />
             <section aria-label="Chấm công gần đây" className={cardCls}>
               <CardHead title="Chấm công gần đây" action="Xem tất cả" onAction={() => onNavigate('myAttendance')} />
-              <Records items={history.data?.items.slice(0, 5) ?? null} failed={!!history.error} />
+              <Records items={history.data?.items.slice(0, 5) ?? null} failed={!!history.error} {...records} />
             </section>
           </div>
         </>
@@ -74,13 +82,25 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
           <MonthKpis data={history.data} />
           <section aria-label="Lịch sử chấm công" className={cardCls}>
             <CardHead title="Lịch sử chấm công" />
-            <Records items={history.data?.items ?? null} failed={!!history.error} />
+            <Records items={history.data?.items ?? null} failed={!!history.error} {...records} />
           </section>
         </>
       )}
       {page === 'mySchedule' && <WeekSchedule userId={user.id} onLogout={onLogout} heading />}
 
       {clock && <ClockDialog action={clock} onClose={() => setClock(null)} onDone={done} onLogout={onLogout} />}
+      {fixing && (
+        <CorrectionDialog
+          record={fixing}
+          onClose={() => setFixing(null)}
+          onLogout={onLogout}
+          onSent={() => {
+            setFixing(null)
+            setNotice('Đã gửi đơn sửa công. Chủ quán duyệt xong bạn sẽ nhận được thông báo.')
+            requests.reload()
+          }}
+        />
+      )}
     </StaffLayout>
   )
 }
@@ -178,7 +198,8 @@ const Tag = ({ tone, children }: { tone: 'ok' | 'warn' | 'bad'; children: ReactN
   </span>
 )
 
-function Records({ items, failed }: { items: Attendance[] | null; failed: boolean }) {
+type RecordsProps = { items: Attendance[] | null; failed: boolean; pendingFix: Set<string | undefined>; onFix: (a: Attendance) => void }
+function Records({ items, failed, pendingFix, onFix }: RecordsProps) {
   if (!items) return <p className="text-body-sm text-on-surface-variant">{failed ? 'Chưa tải được dữ liệu.' : 'Đang tải…'}</p>
   if (!items.length) return <p className="rounded-xl bg-surface-container-low p-space-md text-center text-body-sm text-on-surface-variant">Chưa có lượt chấm công nào trong tháng.</p>
   return (
@@ -197,9 +218,22 @@ function Records({ items, failed }: { items: Attendance[] | null; failed: boolea
           <div className="flex flex-wrap gap-1">
             {a.status === 'OPEN' && <Tag tone="ok">Đang làm</Tag>}
             {a.status === 'MISSING_OUT' && <Tag tone="bad">Quên tan ca</Tag>}
+            {(a.flags ?? []).map((f) => (
+              <Tag key={f} tone={f === 'OVERTIME_REJECTED' ? 'bad' : f === 'OVERTIME_APPROVED' || f === 'CORRECTED' ? 'ok' : 'warn'}>
+                {f === 'OVERTIME_PENDING' ? `Tăng ca ${fmtOvertime(a.overtimeMinutes)} chờ duyệt` : FLAG_LABEL[f]}
+              </Tag>
+            ))}
+            {a.status === 'MISSING_OUT' &&
+              (pendingFix.has(a.id) ? (
+                <Tag tone="warn">Chờ duyệt sửa công</Tag>
+              ) : (
+                <button type="button" onClick={() => onFix(a)} className="cursor-pointer rounded-full bg-primary px-2.5 py-0.5 text-caption font-semibold text-on-primary hover:opacity-90">
+                  Sửa công
+                </button>
+              ))}
             {a.lateMinutes > 0 && <Tag tone="warn">Trễ {a.lateMinutes} phút</Tag>}
             {a.earlyMinutes > 0 && <Tag tone="warn">Về sớm {a.earlyMinutes} phút</Tag>}
-            {a.status === 'CLOSED' && !a.lateMinutes && !a.earlyMinutes && a.shiftId && <Tag tone="ok">Đúng giờ</Tag>}
+            {a.status === 'CLOSED' && !a.lateMinutes && !a.earlyMinutes && a.shiftId && !a.flags?.length && <Tag tone="ok">Đúng giờ</Tag>}
           </div>
         </li>
       ))}

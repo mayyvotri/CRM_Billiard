@@ -2,11 +2,11 @@
 // - Gửi access token lúc kết nối (máy chủ kiểm tra như REST, tự xếp phòng theo tài khoản).
 // - Mỗi lần nối lại đều lấy token mới nhất. Bị máy chủ từ chối (vd token hết hạn) → thử lại sau 15 giây.
 // - Đăng xuất: disconnectRealtime().
-// - Production: Vercel không chuyển tiếp WebSocket → nối thẳng backend Render (VITE_SOCKET_URL).
-//   Dev: không đặt VITE_SOCKET_URL → cùng địa chỉ trang, Vite proxy /socket.io sang backend.
+// - Production: Vercel không chuyển tiếp WebSocket → nối thẳng backend Render (VITE_BACKEND_URL).
+//   Dev: không đặt VITE_BACKEND_URL → cùng địa chỉ trang, Vite proxy /socket.io sang backend.
 // Chỉ NGHE sự kiện; ghi dữ liệu luôn qua REST API.
 import { io, type Socket } from 'socket.io-client'
-import { getAccessToken } from '../api/client'
+import { BACKEND_URL, getAccessToken } from '../api/client'
 
 export interface RealtimeSocket {
   on(event: string, listener: (data: never) => void): unknown
@@ -14,7 +14,7 @@ export interface RealtimeSocket {
   readonly connected: boolean
 }
 
-const SOCKET_URL = (import.meta.env.VITE_SOCKET_URL as string | undefined) || ''
+const SOCKET_URL = BACKEND_URL
 const RETRY_MS = 15_000
 
 let socket: Socket | null = null

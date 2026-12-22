@@ -33,6 +33,8 @@ const staffBody = (over = {}) => {
     phone: `0912${String(100000 + seq).slice(-6)}`,
     email: `nv${seq}@diemhen.vn`,
     template: 'STAFF',
+    // Ma trận quyền nói về việc quầy → mặc định tài khoản quầy (EMPLOYEE không dùng quyền quầy, xem users.staff-type.test.js)
+    staffType: 'COUNTER',
     tempPassword: 'Tam@12345',
     requirePasswordChange: false,
     sendCredentials: false,

@@ -26,7 +26,7 @@ let seq = 0;
 async function setupUsers() {
   boss = await User.create({ fullName: 'Trần Hoàng Long', email: 'boss@gmail.com', role: 'BOSS', status: 'ACTIVE' });
   boss2 = await User.create({ fullName: 'Boss Hai', email: 'boss2@gmail.com', role: 'BOSS', status: 'ACTIVE' });
-  staff = await User.create({ fullName: 'Lê Thị Mai', email: 'mai@gmail.com', role: 'STAFF', status: 'ACTIVE', permissions: ['point.adjust'] });
+  staff = await User.create({ fullName: 'Lê Thị Mai', email: 'mai@gmail.com', role: 'STAFF', staffType: 'COUNTER', status: 'ACTIVE', permissions: ['point.adjust'] });
   BOSS = `Bearer ${signToken({ role: 'BOSS', userId: boss._id })}`;
   BOSS2 = `Bearer ${signToken({ role: 'BOSS', userId: boss2._id })}`;
   STAFF_TOKEN = `Bearer ${signToken({ role: 'STAFF', userId: staff._id, permissions: ['point.adjust'] })}`;
@@ -181,7 +181,7 @@ describe('M23 – Duyệt điều chỉnh điểm', () => {
     await staffRequest(c, 50);
     await staffRequest(c, -150);
     await staffRequest(c, 800);
-    const staff2 = await User.create({ fullName: 'Võ Nhật Linh', email: 'linh@gmail.com', role: 'STAFF', status: 'ACTIVE' });
+    const staff2 = await User.create({ fullName: 'Võ Nhật Linh', email: 'linh@gmail.com', role: 'STAFF', staffType: 'COUNTER', status: 'ACTIVE' });
     await PointAdjustmentRequest.create({ customerId: c._id, points: 30, reasonType: 'OTHER', reason: 'Bù giờ đợi bàn', requestedBy: staff2._id });
     const pts = async (q) => (await request(app).get(`${BASE}${q}`).set('Authorization', BOSS)).body.data.map((r) => r.points).sort((x, y) => x - y);
     assert.deepEqual(await pts('?direction=MINUS'), [-150]);

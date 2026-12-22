@@ -8,6 +8,9 @@ export type AuthUser = {
   phone: string | null
   role: 'ADMIN' | 'BOSS' | 'STAFF' | 'CUSTOMER' // ADMIN: quản trị hệ thống (quản lý quán + chủ quán)
   avatarUrl?: string | null // ảnh đại diện (Cloudinary)
+  // Nhân viên: COUNTER = tài khoản quầy (Dashboard Quầy), EMPLOYEE = nhân viên (Dashboard Nhân viên); vai trò khác: null.
+  // Phiên cũ lưu trước 22/12/2026 không có trường này → coi là EMPLOYEE (giống backend)
+  staffType?: 'COUNTER' | 'EMPLOYEE' | 'KIOSK' | null
   customerId: string | null // chỉ có với CUSTOMER
   customerCode: string | null
   // Quán đang làm việc (chủ quán / nhân viên) hoặc quán đang chọn (khách); ADMIN: null

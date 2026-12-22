@@ -23,7 +23,7 @@ vi.mock('qr-scanner', () => ({
   },
 }))
 
-const STAFF = { fullName: 'Nhân viên quầy', role: 'STAFF' }
+const STAFF = { fullName: 'Nhân viên quầy', role: 'STAFF', staffType: 'COUNTER' as const }
 const ok = (data: unknown) => HttpResponse.json({ success: true, data })
 const err = (status: number, code: string, message: string) => HttpResponse.json({ success: false, error: { code, message } }, { status })
 

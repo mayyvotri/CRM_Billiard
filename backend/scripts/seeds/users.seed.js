@@ -35,12 +35,12 @@ export function demoStaff(now) {
       session: { ip: '14.161.22.45', ua: DEVICE.tablet, ago: 12 * MINUTE }, createdDaysAgo: 300,
     },
     {
-      code: 'NV-9002', template: 'STAFF', role: 'STAFF', fullName: 'Lê Thị Mai (mẫu)', email: `mai${DEMO_EMAIL_DOMAIN}`,
+      code: 'NV-9002', template: 'STAFF', role: 'STAFF', staffType: 'COUNTER', fullName: 'Lê Thị Mai (mẫu)', email: `mai${DEMO_EMAIL_DOMAIN}`,
       phone: '0390090002', position: 'Thu ngân ca tối', state: 'ONLINE',
       session: { ip: '14.161.22.40', ua: DEVICE.posWin, ago: 35 * MINUTE }, createdDaysAgo: 120,
     },
     {
-      code: 'NV-9003', template: 'STAFF', role: 'STAFF', fullName: 'Võ Văn Phát (mẫu)', email: `phat${DEMO_EMAIL_DOMAIN}`,
+      code: 'NV-9003', template: 'STAFF', role: 'STAFF', staffType: 'COUNTER', fullName: 'Võ Văn Phát (mẫu)', email: `phat${DEMO_EMAIL_DOMAIN}`,
       phone: '0390090003', position: 'Thu ngân ca sáng', state: 'LOCKED',
       lockReason: 'Nghỉ việc / Chấm dứt hợp đồng lao động', lockedAgo: 3 * DAY,
       session: { ip: '14.161.22.41', ua: DEVICE.posWin, ago: 3 * DAY + HOUR, revoked: true }, createdDaysAgo: 200,
@@ -52,15 +52,20 @@ export function demoStaff(now) {
     },
     {
       // Mới tạo, đang dùng mật khẩu tạm (hết hạn sau 24h) → đăng nhập bị bắt đổi mật khẩu
-      code: 'NV-9005', template: 'STAFF', role: 'STAFF', fullName: 'Phạm Nhật Minh (mẫu)', email: `minh${DEMO_EMAIL_DOMAIN}`,
+      code: 'NV-9005', template: 'STAFF', role: 'STAFF', staffType: 'COUNTER', fullName: 'Phạm Nhật Minh (mẫu)', email: `minh${DEMO_EMAIL_DOMAIN}`,
       phone: '0390090005', position: 'Thu ngân thử việc', state: 'OFFLINE', tempPassword: true, createdDaysAgo: 0.2,
     },
     {
       // Ma trận quyền tùy chỉnh: bị thu hồi "Hủy hóa đơn", được cấp thêm "Xem nhật ký giao dịch điểm"
-      code: 'NV-9006', template: 'STAFF', role: 'STAFF', fullName: 'Trương Ngọc Lan (mẫu)', email: `lan${DEMO_EMAIL_DOMAIN}`,
+      code: 'NV-9006', template: 'STAFF', role: 'STAFF', staffType: 'COUNTER', fullName: 'Trương Ngọc Lan (mẫu)', email: `lan${DEMO_EMAIL_DOMAIN}`,
       phone: '0390090006', position: 'Thu ngân ca chiều', state: 'OFFLINE',
       permissions: ['point.view'], revokedPermissions: ['invoice.cancel'],
       session: { ip: '14.161.22.43', ua: DEVICE.posMac, ago: 2 * DAY, revoked: true }, createdDaysAgo: 45,
+    },
+    {
+      // Máy chấm công: máy tính bảng đặt ở quầy, chỉ hiện mã QR chấm công
+      code: 'NV-9008', template: 'STAFF', role: 'STAFF', staffType: 'KIOSK', fullName: 'Máy chấm công quầy (mẫu)', email: `kiosk${DEMO_EMAIL_DOMAIN}`,
+      phone: '0390090008', position: 'Máy tính bảng ở quầy', state: 'OFFLINE', createdDaysAgo: 30,
     },
     {
       code: 'NV-9007', template: 'BOSS', role: 'BOSS', fullName: 'Hoàng Đức Thịnh (mẫu)', email: `thinh${DEMO_EMAIL_DOMAIN}`,
@@ -74,7 +79,7 @@ const demoEmails = (now) => demoStaff(now).map((s) => s.email);
 
 export default {
   name: 'users',
-  description: 'M32: 7 tài khoản nhân viên mẫu (trong ca / online / offline / đã khóa / mật khẩu tạm / quyền tùy chỉnh / Boss phụ)',
+  description: 'M32: 8 tài khoản nhân viên mẫu (trong ca / online / offline / đã khóa / mật khẩu tạm / quyền tùy chỉnh / Boss phụ; 4 tài khoản quầy + 2 nhân viên + 1 máy chấm công)',
   dependsOn: [],
 
   async seed({ now }) {
@@ -93,6 +98,8 @@ export default {
             phone: s.phone,
             passwordHash: s.tempPassword ? tempHash : passwordHash,
             role: s.role,
+            // Thu ngân = tài khoản quầy; quản lý sàn / phục vụ = nhân viên (Dashboard Nhân viên); máy tính bảng = máy chấm công
+            staffType: s.role === 'STAFF' ? (s.staffType ?? 'EMPLOYEE') : null,
             permissions: s.permissions ?? [],
             revokedPermissions: s.revokedPermissions ?? [],
             status: locked ? 'LOCKED' : 'ACTIVE',

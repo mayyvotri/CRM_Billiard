@@ -1,29 +1,24 @@
 import type { AdminPage } from '../admin/AdminLayout'
 
-// Nhân viên có 2 dashboard riêng, mỗi bên 1 menu (22/12/2026):
-// - counter  "Quầy": bán hàng, hội viên, quét voucher…
-// - employee "Nhân viên": chấm công, lịch làm việc, (lương, nhiệm vụ – làm sau)
-// Thông báo và Hồ sơ dùng chung → giữ nguyên bên đang dùng. Nhớ theo thiết bị: máy quầy mở lại vẫn vào Quầy,
-// điện thoại nhân viên mở lại vẫn vào Nhân viên.
-export type Workspace = 'counter' | 'employee'
+// Tài khoản nhân viên có 3 loại (chủ quán chọn ở màn Tài khoản nhân viên, 22/12/2026), mỗi loại 1 dashboard + 1 menu,
+// KHÔNG chuyển qua lại được:
+// - counter  "Tài khoản quầy" (staffType COUNTER): Dashboard Quầy, quét voucher / OTP, hội viên, trao quà, giao dịch điểm
+// - employee "Nhân viên" (staffType EMPLOYEE, mặc định): Dashboard Nhân viên, chấm công, lịch làm việc
+// - kiosk    "Máy chấm công" (staffType KIOSK): chỉ màn Mã QR chấm công (máy tính bảng đặt ở quán)
+// Thông báo và Hồ sơ cá nhân: cả ba. Máy chủ cũng chặn theo loại tài khoản (403).
+export type Workspace = 'counter' | 'employee' | 'kiosk'
 
-const KEY = 'diemhen.staffWorkspace'
-const EMPLOYEE_PAGES: AdminPage[] = ['employeeDashboard', 'myAttendance', 'mySchedule']
+const PAGES: Record<Workspace, AdminPage[]> = {
+  counter: ['staffDashboard', 'counterScan', 'customers', 'rewards', 'points'],
+  employee: ['employeeDashboard', 'myAttendance', 'mySchedule'],
+  kiosk: ['attendanceQr'],
+}
+const HOME: Record<Workspace, AdminPage> = { counter: 'staffDashboard', employee: 'employeeDashboard', kiosk: 'attendanceQr' }
 const SHARED_PAGES: AdminPage[] = ['notifications', 'profile']
 
-export function savedWorkspace(): Workspace {
-  try {
-    return localStorage.getItem(KEY) === 'employee' ? 'employee' : 'counter'
-  } catch {
-    return 'counter'
-  }
-}
-export function saveWorkspace(w: Workspace) {
-  try {
-    localStorage.setItem(KEY, w)
-  } catch {
-    // trình duyệt chặn lưu trữ → chỉ mất tính năng nhớ
-  }
-}
-export const workspaceOf = (page: AdminPage): Workspace => (EMPLOYEE_PAGES.includes(page) ? 'employee' : SHARED_PAGES.includes(page) ? savedWorkspace() : 'counter')
-export const staffHomePage = (): AdminPage => (savedWorkspace() === 'employee' ? 'employeeDashboard' : 'staffDashboard')
+type StaffLike = { staffType?: 'COUNTER' | 'EMPLOYEE' | 'KIOSK' | null }
+
+export const workspaceOfUser = (user: StaffLike): Workspace => (user.staffType === 'COUNTER' ? 'counter' : user.staffType === 'KIOSK' ? 'kiosk' : 'employee')
+export const staffHomePage = (user: StaffLike): AdminPage => HOME[workspaceOfUser(user)]
+/** Nhân viên được mở màn này không (màn của loại tài khoản khác → không) */
+export const staffCanOpen = (user: StaffLike, page: AdminPage) => SHARED_PAGES.includes(page) || PAGES[workspaceOfUser(user)].includes(page)

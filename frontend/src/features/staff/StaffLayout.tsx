@@ -8,7 +8,7 @@ import type { RailItem } from '../customer/CustomerRail'
 import LiquidBackground from '../customer/LiquidBackground'
 import NotificationBell from '../customer/NotificationBell'
 import type { AdminPage } from '../admin/AdminLayout'
-import { saveWorkspace, workspaceOf } from './workspace'
+import { workspaceOfUser } from './workspace'
 import type { Workspace } from './workspace'
 
 // Khung màn nhân viên quầy. 21/12/2026: MỌI màn của nhân viên (hội viên, quà, giao dịch điểm, thông báo, hồ sơ…)
@@ -17,6 +17,8 @@ import type { Workspace } from './workspace'
 // (thu gọn chỉ icon, rê chuột thì hiện tên; vạch ngăn giữa các nhóm), header kính mờ.
 // Mục chưa có màn (Tích & Đổi điểm) → "Sắp ra mắt". 21/12/2026: bỏ "Ca làm việc"; thêm màn "Quét QR / OTP".
 // 22/12/2026: tách 2 dashboard – Quầy và Nhân viên (chấm công, lịch làm việc…), mỗi bên 1 menu (workspace.ts).
+// 22/12/2026: bên nào do LOẠI TÀI KHOẢN quyết định (tài khoản quầy / nhân viên), không còn nút chuyển bên;
+// tài khoản quầy không có "Mã QR chấm công".
 // 22/12/2026: bỏ "Bảng giá & Bàn chơi" (chỉ chủ quán xem / sửa danh mục).
 // 21/12/2026: bỏ "Tạo Hóa Đơn POS"; "Bàn & Đặt chỗ" bấm vào hiện hộp thoại "Chuẩn bị ra mắt".
 
@@ -45,8 +47,6 @@ const COUNTER_GROUPS: NavGroup[] = [
   {
     title: 'Khác',
     items: [
-      { label: 'Mã QR chấm công', icon: 'qr_code_2', page: 'attendanceQr' },
-      { label: 'Sang Dashboard Nhân viên', icon: 'swap_horiz', page: 'employeeDashboard' },
       { label: 'Trung tâm thông báo', icon: 'notifications', page: 'notifications' },
       { label: 'Hồ sơ cá nhân', icon: 'account_circle', page: 'profile' },
     ],
@@ -66,13 +66,12 @@ const EMPLOYEE_GROUPS: NavGroup[] = [
     title: 'Lương & Đơn từ',
     items: [
       { label: 'Lương', icon: 'payments', soon: PREPARING },
-      { label: 'Xin nghỉ & Sửa công', icon: 'edit_calendar', soon: PREPARING },
+      { label: 'Xin nghỉ', icon: 'edit_calendar', soon: PREPARING },
     ],
   },
   {
     title: 'Khác',
     items: [
-      { label: 'Sang Dashboard Quầy', icon: 'swap_horiz', page: 'staffDashboard' },
       { label: 'Trung tâm thông báo', icon: 'notifications', page: 'notifications' },
       { label: 'Hồ sơ cá nhân', icon: 'account_circle', page: 'profile' },
     ],
@@ -86,12 +85,25 @@ const railOf = (groups: NavGroup[]): RailItem<AdminPage>[] =>
       .filter((it) => it.page !== 'profile')
       .map((it, i) => ({ label: it.label, icon: it.icon, page: it.page, popup: !!it.soon, group: i === 0 ? g.title : undefined })),
   )
+// Máy chấm công: chỉ hiện mã QR cho nhân viên quét
+const KIOSK_GROUPS: NavGroup[] = [
+  { title: 'Chấm công', items: [{ label: 'Mã QR chấm công', icon: 'qr_code_2', page: 'attendanceQr' }] },
+  { title: 'Tài khoản', items: [{ label: 'Hồ sơ cá nhân', icon: 'account_circle', page: 'profile' }] },
+]
+
 const WORKSPACES: Record<Workspace, { caption: string; groups: NavGroup[]; rail: RailItem<AdminPage>[] }> = {
   counter: { caption: 'Nhân viên quầy', groups: COUNTER_GROUPS, rail: railOf(COUNTER_GROUPS) },
   employee: { caption: 'Dành cho nhân viên', groups: EMPLOYEE_GROUPS, rail: railOf(EMPLOYEE_GROUPS) },
+  kiosk: { caption: 'Máy chấm công', groups: KIOSK_GROUPS, rail: railOf(KIOSK_GROUPS) },
 }
 
-type StaffUser = { fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null }
+type StaffUser = {
+  fullName: string
+  role: string
+  avatarUrl?: string | null
+  staffType?: 'COUNTER' | 'EMPLOYEE' | 'KIOSK' | null
+  store?: { name: string; logoUrl?: string | null } | null
+}
 
 type Props = {
   page: AdminPage
@@ -114,9 +126,8 @@ export default function StaffLayout({ page, user, position, onNavigate, onLogout
   const [drawerOpen, setDrawerOpen] = useState(false)
   // Hộp thoại "Chuẩn bị ra mắt" (tên tính năng đang mở)
   const [preparing, setPreparing] = useState<string | null>(null)
-  const workspace = workspaceOf(page)
+  const workspace = workspaceOfUser(user)
   const nav = WORKSPACES[workspace]
-  useEffect(() => saveWorkspace(workspace), [workspace])
   const brandName = user.store?.name ?? 'Điểm Hẹn CRM'
   return (
     <div className="cust-theme flex min-h-screen pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-body-regular text-on-surface antialiased">

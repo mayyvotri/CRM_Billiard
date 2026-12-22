@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { getDayBoard } from '../../api/attendance'
+import { FLAG_LABEL, getDayBoard } from '../../api/attendance'
 import type { DayRowStatus } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
 import { cancelShift, listShifts, scheduleShift } from '../../api/shifts'
@@ -9,8 +9,9 @@ import { listUsers } from '../../api/users'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
+import { AttendanceReview } from '../staff/AttendanceRequests'
 import { vnDateKey, fmtTime } from '../customer/format'
-import { addDays, dayMonth, fmtDuration, fmtRange, mondayOf, vnToIso, weekdayOf } from '../staff/workFormat'
+import { addDays, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, vnToIso, weekdayOf } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
 import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
@@ -68,7 +69,14 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
             </button>
           ))}
         </div>
-        {tab === 'schedule' ? <Schedule onLogout={onLogout} /> : <DayAttendance onLogout={onLogout} />}
+        {tab === 'schedule' ? (
+          <Schedule onLogout={onLogout} />
+        ) : (
+          <>
+            <AttendanceReview onLogout={onLogout} />
+            <DayAttendance onLogout={onLogout} />
+          </>
+        )}
       </div>
     </AdminLayout>
   )
@@ -329,6 +337,7 @@ function DayAttendance({ onLogout }: { onLogout: () => void }) {
       {s && (
         <p aria-label="Tổng hợp ngày" className="text-body-sm text-on-surface-variant">
           Đang làm {s.working} · Đã tan ca {s.closed} · Đi trễ {s.late} · Chưa vào hoặc vắng {s.notIn} · Quên tan ca {s.missingOut}
+          {s.review > 0 && ` · Cần xem lại ${s.review}`}
         </p>
       )}
       <Banner msg={error} />
@@ -372,6 +381,11 @@ function DayAttendance({ onLogout }: { onLogout: () => void }) {
                   <td className="px-space-md py-space-sm">{r.workedMinutes ? fmtDuration(r.workedMinutes) : '–'}</td>
                   <td className="px-space-md py-space-sm">
                     <span className={`rounded-full px-2 py-0.5 text-caption font-semibold whitespace-nowrap ${STATUS[r.status].cls}`}>{STATUS[r.status].label}</span>
+                    {(r.flags ?? []).map((f) => (
+                      <p key={f} className="mt-1 text-caption whitespace-nowrap text-on-tertiary-fixed-variant">
+                        {f === 'OVERTIME_PENDING' ? `Tăng ca ${fmtOvertime(r.overtimeMinutes)} chờ duyệt` : FLAG_LABEL[f]}
+                      </p>
+                    ))}
                   </td>
                 </tr>
               ))}

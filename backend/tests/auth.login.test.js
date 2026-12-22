@@ -55,7 +55,7 @@ describe('POST /api/v1/auth/login – đăng nhập (UC-02)', () => {
   });
 
   it('access token dùng được để gọi API cần đăng nhập (Staff tạo khách)', async () => {
-    await createUser({ role: 'STAFF', email: 'staff@gmail.com' });
+    await createUser({ role: 'STAFF', staffType: 'COUNTER', email: 'staff@gmail.com' });
     const { body } = await login('staff@gmail.com');
     const res = await request(app)
       .post('/api/v1/customers')

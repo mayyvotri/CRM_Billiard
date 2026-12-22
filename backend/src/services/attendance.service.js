@@ -1,17 +1,28 @@
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { Attendance } from '../models/Attendance.js';
+import { AttendanceRequest } from '../models/AttendanceRequest.js';
+import { AuditLog } from '../models/AuditLog.js';
 import { Shift } from '../models/Shift.js';
 import { StaffProfile } from '../models/StaffProfile.js';
 import { User } from '../models/User.js';
 import { emitToStoreStaff } from '../sockets/emitter.js';
 import { AppError } from '../utils/AppError.js';
+import { maskNetwork, networkOf } from '../utils/clientIp.js';
+import { notifySafe } from './notification.service.js';
 import { currentStoreId, storeFilter } from '../utils/tenant.js';
 
 // Chấm công bằng mã QR đổi liên tục trên máy của quán.
-// - Máy của quán (quyền attendance.kiosk) hiện mã; nhân viên quét bằng tài khoản của mình → vào ca / tan ca.
+// - Máy của quán (quyền attendance.kiosk: chủ quán / tài khoản "Máy chấm công") hiện mã; nhân viên quét bằng tài khoản của mình → vào ca / tan ca.
 // - Mã = HMAC(quán + khung 30 giây), chấp nhận khung hiện tại và khung liền trước → ảnh chụp mã hết tác dụng sau tối đa 60 giây.
 // - Giờ luôn lấy từ máy chủ, không nhận giờ từ client.
+// Chống chấm công gian lận (22/12/2026):
+// - Cùng mạng: máy hiện mã ghi lại mạng Internet của quán mỗi lần lấy mã; nhân viên chỉ quét được khi điện thoại dùng
+//   cùng mạng đó (trong 5 phút gần nhất) → ở nhà / đi đường không chấm được (utils/clientIp.js).
+// - Gắn máy: mỗi nhân viên (và mỗi Máy chấm công) chỉ dùng 1 máy; máy khác bị chặn tới khi chủ quán "Đổi máy chấm công".
+// - Giờ công chỉ tính trong khung ca (bắt đầu → kết thúc + 15 phút); phần ngoài ≥ 15 phút thành yêu cầu tăng ca chờ duyệt.
+// - Quên tan ca → nhân viên gửi "Sửa công", chủ quán duyệt mới tính công.
+// - Chỉ tài khoản loại "Nhân viên" mới chấm công (tài khoản quầy / Máy chấm công là máy dùng chung).
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -20,6 +31,9 @@ export const QR_WINDOW_MS = 30 * 1000;
 export const LATE_GRACE_MINUTES = 5; // trễ / về sớm trong 5 phút không tính
 export const MAX_OPEN_HOURS = 16; // quá 16 giờ chưa tan ca = quên chấm
 const EARLY_CHECKIN_HOURS = 2; // được vào ca sớm tối đa 2 giờ mà vẫn tính vào ca đã xếp
+export const PAY_GRACE_MINUTES = 15; // giờ công tính tới giờ kết thúc ca + 15 phút
+export const OVERTIME_MIN_MINUTES = 15; // ngoài khung ca từ 15 phút trở lên mới thành yêu cầu tăng ca
+export const KIOSK_FRESH_MS = 5 * 60 * 1000; // mạng của máy hiện mã còn hiệu lực 5 phút kể từ lần lấy mã gần nhất
 
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 const vnDate = (t) => new Date(new Date(t).getTime() + VN_OFFSET_MS).toISOString().slice(0, 10);
@@ -34,11 +48,89 @@ function signWindow(store, window) {
   return crypto.createHmac('sha256', process.env.JWT_ACCESS_SECRET).update(`attendance-qr:${store}:${window}`).digest('base64url');
 }
 
-/** GET /attendance/qr: mã đang hiệu lực + còn bao lâu thì đổi. */
-export function getQr(now = new Date()) {
+/** Mã đang hiệu lực (không ghi mạng / không kiểm tra máy): dùng nội bộ + test. */
+export function currentQr(now = new Date()) {
   const store = currentStoreId() ?? 'none';
   const window = Math.floor(now.getTime() / QR_WINDOW_MS);
   return { token: `DHCC.${store}.${window}.${signWindow(store, window)}`, refreshInMs: (window + 1) * QR_WINDOW_MS - now.getTime() };
+}
+
+/**
+ * GET /attendance/qr: mã đang hiệu lực + còn bao lâu thì đổi + mạng của quán (đã che bớt).
+ * Có ctx (request thật): ghi lại mạng của máy hiện mã; Máy chấm công phải là máy đã gắn với tài khoản.
+ * Không có ctx (test gọi thẳng service): chỉ sinh mã.
+ */
+export async function getQr(now = new Date(), ctx = null) {
+  if (!ctx) return currentQr(now);
+  const net = networkOf(ctx.ip);
+  if (ctx.actor?.staffType === 'KIOSK') await assertDevice(ctx.actor.id, ctx, now);
+  if (ctx.actor && net) await recordKioskNetwork(ctx.actor.id, net, now);
+  return { ...currentQr(now), network: maskNetwork(net) };
+}
+
+// ---------------- Cùng mạng + gắn máy ----------------
+
+async function recordKioskNetwork(userId, net, now) {
+  const u = await User.findById(userId, { kioskNetworks: 1 }).lean();
+  const keep = (u?.kioskNetworks ?? []).filter((n) => n.net !== net && now - n.seenAt < KIOSK_FRESH_MS);
+  await User.updateOne({ _id: userId }, { $set: { kioskNetworks: [{ net, seenAt: now }, ...keep].slice(0, 4) } });
+}
+
+async function assertStoreNetwork(ip, now) {
+  const net = networkOf(ip);
+  const ok = net
+    ? await User.exists({ ...storeFilter(), kioskNetworks: { $elemMatch: { net, seenAt: { $gte: new Date(now - KIOSK_FRESH_MS) } } } })
+    : null;
+  if (!ok) {
+    throw new AppError('INVALID_STATE', 'Hãy kết nối Wi-Fi của quán để chấm công (điện thoại phải dùng cùng mạng với máy hiện mã QR).', [
+      { reason: 'NOT_STORE_NETWORK' },
+    ]);
+  }
+}
+
+const hashDevice = (id) => crypto.createHash('sha256').update(`attendance-device:${id}`).digest('hex');
+function deviceLabel(ua = '') {
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : 'Thiết bị khác';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Trình duyệt';
+  return `${os} · ${browser}`;
+}
+
+/** Máy (mã máy trình duyệt tự sinh, gửi ở header X-Device-Id) phải là máy đã gắn; chưa gắn máy nào → gắn máy này. */
+async function assertDevice(userId, ctx, now) {
+  const id = ctx.deviceId;
+  if (typeof id !== 'string' || id.length < 16 || id.length > 100) {
+    throw new AppError('VALIDATION_ERROR', 'Thiếu mã máy chấm công, hãy tải lại trang rồi thử lại', [{ field: 'header.X-Device-Id', reason: 'DEVICE_REQUIRED' }]);
+  }
+  const hash = hashDevice(id);
+  const bound = await User.updateOne(
+    { _id: userId, 'attendanceDevice.hash': null },
+    { $set: { attendanceDevice: { hash, label: deviceLabel(ctx.userAgent ?? ''), boundAt: now } } },
+  );
+  if (bound.modifiedCount) return;
+  const u = await User.findById(userId, { attendanceDevice: 1 }).lean();
+  if (u?.attendanceDevice?.hash === hash) return;
+  throw new AppError(
+    'INVALID_STATE',
+    'Máy này chưa được đăng ký chấm công cho tài khoản của bạn. Hãy dùng máy đã đăng ký, hoặc nhờ chủ quán "Đổi máy chấm công".',
+    [{ reason: 'DEVICE_NOT_REGISTERED', registeredDevice: u?.attendanceDevice?.label ?? null }],
+  );
+}
+
+/** DELETE /attendance/devices/:userId (user.manage): bỏ máy đã gắn → lần chấm / hiện mã sau gắn máy mới. */
+export async function resetDevice(userId, { actor, requestId }) {
+  const u = await User.findOne({ _id: userId, role: 'STAFF', ...storeFilter() }, { attendanceDevice: 1 }).lean();
+  if (!u) throw new AppError('NOT_FOUND', 'Không tìm thấy nhân viên');
+  await User.updateOne({ _id: u._id }, { $set: { attendanceDevice: { hash: null, label: null, boundAt: null }, kioskNetworks: [] } });
+  await AuditLog.create({
+    actorId: actor.id,
+    action: 'ATTENDANCE_DEVICE_RESET',
+    entityType: 'User',
+    entityId: u._id,
+    before: { device: u.attendanceDevice?.label ?? null },
+    after: { device: null },
+    requestId,
+  });
+  return { reset: true };
 }
 
 function assertQr(token, now) {
@@ -62,6 +154,13 @@ function assertQr(token, now) {
 function assertEmployee(actor) {
   if (actor.role !== 'STAFF') throw new AppError('FORBIDDEN', 'Chức năng này chỉ dành cho nhân viên');
 }
+// Chấm công / sửa công: chỉ tài khoản loại "Nhân viên" (tài khoản quầy, Máy chấm công là máy dùng chung)
+function assertClocker(actor) {
+  assertEmployee(actor);
+  if ((actor.staffType ?? 'EMPLOYEE') !== 'EMPLOYEE') {
+    throw new AppError('FORBIDDEN', 'Tài khoản quầy / Máy chấm công không dùng để chấm công, hãy dùng tài khoản nhân viên của bạn');
+  }
+}
 
 export function toAttendanceDTO(a) {
   return {
@@ -76,8 +175,21 @@ export function toAttendanceDTO(a) {
     lateMinutes: a.lateMinutes,
     earlyMinutes: a.earlyMinutes,
     workedMinutes: a.workedMinutes,
+    overtimeMinutes: a.overtimeMinutes ?? 0,
+    flags: [...(a.flags ?? [])],
     status: a.status,
   };
+}
+
+/** Giờ công trong khung ca + phần ngoài khung (đến sớm trước giờ bắt đầu, về muộn sau giờ kết thúc + 15 phút). */
+export function payOf(a, end) {
+  const total = diffMinutes(end, a.checkInAt);
+  if (!a.plannedEndAt) return { worked: total, extra: 0 }; // làm ngoài lịch: tính hết, gắn cờ cho chủ quán xem
+  const start = a.plannedStartAt && a.plannedStartAt > a.checkInAt ? a.plannedStartAt : a.checkInAt;
+  const cap = new Date(new Date(a.plannedEndAt).getTime() + PAY_GRACE_MINUTES * MINUTE);
+  const stop = end < cap ? end : cap;
+  const worked = stop > start ? diffMinutes(stop, start) : 0;
+  return { worked, extra: Math.max(0, total - worked) };
 }
 
 /** Ca Boss đã xếp khớp với giờ vào ca: từ 2 giờ trước giờ bắt đầu tới giờ kết thúc; nhiều ca thì lấy ca gần giờ bắt đầu nhất. */
@@ -113,6 +225,7 @@ async function checkIn(userId, now) {
       plannedEndAt: shift?.plannedEndAt ?? null,
       checkInAt: now,
       lateMinutes: shift && !again ? overGrace(diffMinutes(now, plannedStart(shift))) : 0,
+      flags: shift ? [] : ['OFF_SCHEDULE'],
     });
   } catch (err) {
     if (err?.code === 11000) throw new AppError('INVALID_STATE', 'Bạn đã vào ca rồi', [{ reason: 'ALREADY_CHECKED_IN' }]);
@@ -129,26 +242,38 @@ async function checkOut(userId, now) {
     await markMissing(open._id);
     throw new AppError('INVALID_STATE', `Lượt vào ca trước đã quá ${MAX_OPEN_HOURS} giờ, được ghi là quên chấm tan ca. Hãy báo chủ quán.`, [{ reason: 'MISSING_OUT' }]);
   }
+  const { worked, extra } = payOf(open, now);
+  const overtime = extra >= OVERTIME_MIN_MINUTES ? extra : 0;
   const closed = await Attendance.findOneAndUpdate(
     { _id: open._id, status: 'OPEN' },
     {
       $set: {
         status: 'CLOSED',
         checkOutAt: now,
-        workedMinutes: diffMinutes(now, open.checkInAt),
+        workedMinutes: worked,
+        overtimeMinutes: overtime,
         earlyMinutes: open.plannedEndAt ? overGrace(diffMinutes(open.plannedEndAt, now)) : 0,
       },
+      ...(overtime ? { $addToSet: { flags: 'OVERTIME_PENDING' } } : {}),
     },
     { returnDocument: 'after' },
   );
   if (!closed) throw new AppError('INVALID_STATE', 'Bạn chưa vào ca', [{ reason: 'NOT_CHECKED_IN' }]);
+  // Ngoài khung ca ≥ 15 phút → yêu cầu tăng ca chờ chủ quán duyệt (chưa cộng vào giờ công)
+  if (overtime) {
+    const req = await AttendanceRequest.create({ userId, attendanceId: closed._id, type: 'OVERTIME', minutes: overtime });
+    await notifyBosses(req, userId, `xin tính ${overtime} phút tăng ca (${closed.shiftName ?? 'ca'} ngày ${closed.workDate})`);
+  }
   return closed;
 }
 
 /** POST /attendance/scan: vào ca (IN) / tan ca (OUT) bằng mã QR của quán. */
-export async function scan(actor, { token, action }, now = new Date()) {
-  assertEmployee(actor);
+export async function scan(actor, { token, action }, now = new Date(), ctx = {}) {
+  assertClocker(actor);
   assertQr(token, now);
+  // Thứ tự: mạng trước rồi mới gắn máy (máy ở ngoài quán không bao giờ được gắn)
+  await assertStoreNetwork(ctx.ip, now);
+  await assertDevice(actor.id, ctx, now);
   const userId = new mongoose.Types.ObjectId(actor.id);
   const a = action === 'IN' ? await checkIn(userId, now) : await checkOut(userId, now);
   emitToStoreStaff(currentStoreId(), 'attendance:changed', { workDate: a.workDate });
@@ -233,6 +358,8 @@ export async function getDayBoard({ date }, now = new Date()) {
       lateMinutes: r.lateMinutes,
       earlyMinutes: r.earlyMinutes,
       workedMinutes: status === 'WORKING' ? diffMinutes(now, r.checkInAt) : r.workedMinutes,
+      overtimeMinutes: r.overtimeMinutes ?? 0,
+      flags: [...(r.flags ?? [])],
       status,
     };
   });
@@ -251,6 +378,8 @@ export async function getDayBoard({ date }, now = new Date()) {
         lateMinutes: 0,
         earlyMinutes: 0,
         workedMinutes: 0,
+        overtimeMinutes: 0,
+        flags: [],
         status: now < start ? 'UPCOMING' : s.plannedEndAt && now >= s.plannedEndAt ? 'ABSENT' : 'NOT_IN',
       });
     }
@@ -258,7 +387,198 @@ export async function getDayBoard({ date }, now = new Date()) {
   const count = (...st) => rows.filter((r) => st.includes(r.status)).length;
   return {
     date: day,
-    summary: { working: count('WORKING'), closed: count('CLOSED'), late: rows.filter((r) => r.lateMinutes > 0).length, notIn: count('NOT_IN', 'ABSENT'), missingOut: count('MISSING_OUT') },
+    summary: {
+      working: count('WORKING'),
+      closed: count('CLOSED'),
+      late: rows.filter((r) => r.lateMinutes > 0).length,
+      notIn: count('NOT_IN', 'ABSENT'),
+      missingOut: count('MISSING_OUT'),
+      // Cần xem lại: làm ngoài lịch / tăng ca chờ duyệt
+      review: rows.filter((r) => r.flags.includes('OFF_SCHEDULE') || r.flags.includes('OVERTIME_PENDING')).length,
+    },
     rows,
   };
+}
+
+// ---------------- Sửa công & tăng ca (chủ quán duyệt) ----------------
+
+const REQUEST_LABEL = { CORRECTION: 'sửa công', OVERTIME: 'tăng ca' };
+const fmtVnTime = (d) => {
+  const vn = new Date(new Date(d).getTime() + VN_OFFSET_MS);
+  const p = (x) => String(x).padStart(2, '0');
+  return `${p(vn.getUTCHours())}:${p(vn.getUTCMinutes())} ${p(vn.getUTCDate())}/${p(vn.getUTCMonth() + 1)}`;
+};
+
+/** Báo chủ quán (mọi tài khoản BOSS của quán) có yêu cầu mới + cập nhật bảng công realtime. */
+async function notifyBosses(req, userId, what) {
+  const [bosses, staff] = await Promise.all([
+    User.find({ ...storeFilter(), role: 'BOSS', status: 'ACTIVE' }, { _id: 1 }).lean(),
+    User.findById(userId, { fullName: 1 }).lean(),
+  ]);
+  for (const b of bosses) {
+    await notifySafe(b._id, {
+      type: 'APPROVAL',
+      title: `Yêu cầu ${REQUEST_LABEL[req.type]} chờ duyệt`,
+      message: `${staff?.fullName ?? 'Nhân viên'} ${what}.`,
+      referenceType: 'ATTENDANCE_REQUEST',
+      referenceId: req._id,
+    });
+  }
+  emitToStoreStaff(currentStoreId(), 'attendance:changed', { requestId: req._id.toString() });
+}
+
+function toRequestDTO(r, attendance, staff) {
+  return {
+    id: r._id.toString(),
+    type: r.type,
+    status: r.status,
+    requestedCheckOutAt: iso(r.requestedCheckOutAt),
+    minutes: r.minutes,
+    reason: r.reason ?? null,
+    reviewNote: r.reviewNote ?? null,
+    reviewedAt: iso(r.reviewedAt),
+    createdAt: iso(r.createdAt),
+    staff: staff ?? null,
+    attendance: attendance ? toAttendanceDTO(attendance) : null,
+  };
+}
+
+async function requestDTOs(rows, withStaff) {
+  const [atts, users] = await Promise.all([
+    Attendance.find({ _id: { $in: rows.map((r) => r.attendanceId) } }).lean(),
+    withStaff ? User.find({ _id: { $in: rows.map((r) => r.userId) } }, { fullName: 1 }).lean() : [],
+  ]);
+  const attOf = new Map(atts.map((a) => [String(a._id), a]));
+  const nameOf = new Map(users.map((u) => [String(u._id), u.fullName]));
+  return rows.map((r) =>
+    toRequestDTO(r, attOf.get(String(r.attendanceId)), withStaff ? { id: String(r.userId), fullName: nameOf.get(String(r.userId)) ?? null } : undefined),
+  );
+}
+
+/**
+ * POST /attendance/requests: nhân viên gửi "Sửa công" cho lượt quên chấm tan ca.
+ * Giờ về khai phải sau giờ vào, không ở tương lai và không quá 16 giờ sau giờ vào.
+ */
+export async function createCorrection(actor, { attendanceId, checkOutAt, reason }, now = new Date()) {
+  assertClocker(actor);
+  const a = await Attendance.findOne({ _id: attendanceId, userId: actor.id });
+  if (!a) throw new AppError('NOT_FOUND', 'Không tìm thấy lượt chấm công');
+  if (a.status === 'OPEN' && isStale(a, now)) await markMissing(a._id);
+  else if (a.status !== 'MISSING_OUT') {
+    throw new AppError('INVALID_STATE', 'Chỉ sửa công được lượt bị ghi "Quên tan ca"', [{ reason: 'NOT_MISSING_OUT', status: a.status }]);
+  }
+  const end = new Date(checkOutAt);
+  const latest = Math.min(now.getTime(), a.checkInAt.getTime() + MAX_OPEN_HOURS * HOUR);
+  if (!(end > a.checkInAt) || end.getTime() > latest) {
+    const message = `Giờ về phải sau giờ vào ca (${fmtVnTime(a.checkInAt)}), không ở tương lai và không quá ${MAX_OPEN_HOURS} giờ sau giờ vào`;
+    throw new AppError('VALIDATION_ERROR', message, [{ field: 'body.checkOutAt', message }]);
+  }
+  let req;
+  try {
+    req = await AttendanceRequest.create({ userId: actor.id, attendanceId: a._id, type: 'CORRECTION', requestedCheckOutAt: end, reason });
+  } catch (err) {
+    if (err?.code === 11000) throw new AppError('INVALID_STATE', 'Lượt này đã có đơn sửa công đang chờ duyệt', [{ reason: 'REQUEST_PENDING' }]);
+    throw err;
+  }
+  await notifyBosses(req, actor.id, `xin sửa công ngày ${a.workDate}: vào ${fmtVnTime(a.checkInAt)}, về ${fmtVnTime(end)} – "${reason}"`);
+  return toRequestDTO(req, await Attendance.findById(a._id).lean());
+}
+
+/** GET /attendance/requests/me: đơn sửa công / tăng ca của tôi (mới nhất trước, 50 đơn). */
+export async function listMyRequests(actor) {
+  assertEmployee(actor);
+  const rows = await AttendanceRequest.find({ userId: actor.id }).sort({ createdAt: -1 }).limit(50).lean();
+  return requestDTOs(rows, false);
+}
+
+/** GET /attendance/requests?status= (shift.manage): danh sách yêu cầu của quán, kèm tên nhân viên + lượt chấm công. */
+export async function listRequests({ status = 'PENDING' }) {
+  const rows = await AttendanceRequest.find(status === 'ALL' ? {} : { status }).sort({ createdAt: status === 'PENDING' ? 1 : -1 }).limit(100).lean();
+  const items = await requestDTOs(rows, true);
+  return { items, pending: status === 'PENDING' ? items.length : await AttendanceRequest.countDocuments({ status: 'PENDING' }) };
+}
+
+async function loadPending(id, actor) {
+  const req = await AttendanceRequest.findById(id);
+  if (!req) throw new AppError('NOT_FOUND', 'Không tìm thấy yêu cầu');
+  if (String(req.userId) === String(actor.id)) throw new AppError('FORBIDDEN', 'Không tự duyệt yêu cầu của chính mình');
+  if (req.status !== 'PENDING') throw new AppError('INVALID_STATE', 'Yêu cầu đã được xử lý', [{ reason: 'ALREADY_REVIEWED', status: req.status }]);
+  return req;
+}
+
+/**
+ * POST /attendance/requests/:id/approve (shift.manage).
+ * Sửa công: lượt chấm → CLOSED với giờ về đã khai, giờ công vẫn theo khung ca. Tăng ca: cộng số phút vào giờ công.
+ * Transaction + cập nhật có điều kiện (PENDING) → 2 người duyệt cùng lúc chỉ 1 lần có hiệu lực.
+ */
+export async function approveRequest(id, { note }, { actor, requestId }) {
+  const req = await loadPending(id, actor);
+  const now = new Date();
+  let after;
+  await mongoose.connection.transaction(async (session) => {
+    const claimed = await AttendanceRequest.updateOne(
+      { _id: req._id, status: 'PENDING' },
+      { $set: { status: 'APPROVED', reviewedBy: actor.id, reviewedAt: now, reviewNote: note ?? null } },
+      { session },
+    );
+    if (!claimed.modifiedCount) throw new AppError('INVALID_STATE', 'Yêu cầu đã được xử lý', [{ reason: 'ALREADY_REVIEWED' }]);
+    const a = await Attendance.findById(req.attendanceId).session(session);
+    if (!a) throw new AppError('NOT_FOUND', 'Không tìm thấy lượt chấm công');
+    if (req.type === 'CORRECTION') {
+      if (!['MISSING_OUT', 'OPEN'].includes(a.status)) throw new AppError('INVALID_STATE', 'Lượt chấm công đã có giờ về', [{ reason: 'ALREADY_CLOSED' }]);
+      const end = req.requestedCheckOutAt;
+      a.set({ status: 'CLOSED', checkOutAt: end, workedMinutes: payOf(a, end).worked, earlyMinutes: a.plannedEndAt ? overGrace(diffMinutes(a.plannedEndAt, end)) : 0 });
+      a.flags = [...new Set([...a.flags, 'CORRECTED'])];
+    } else {
+      a.workedMinutes += req.minutes;
+      a.flags = [...a.flags.filter((f) => f !== 'OVERTIME_PENDING'), 'OVERTIME_APPROVED'];
+    }
+    await a.save({ session });
+    after = { status: a.status, workedMinutes: a.workedMinutes, checkOutAt: iso(a.checkOutAt) };
+    await AuditLog.create(
+      [{ actorId: actor.id, action: `ATTENDANCE_${req.type}_APPROVE`, entityType: 'AttendanceRequest', entityId: req._id, before: { status: 'PENDING' }, after, requestId }],
+      { session },
+    );
+  });
+  await notifySafe(req.userId, {
+    type: 'SYSTEM',
+    title: `Đơn ${REQUEST_LABEL[req.type]} đã được duyệt`,
+    message:
+      req.type === 'CORRECTION'
+        ? `Chủ quán đã duyệt giờ về ${fmtVnTime(req.requestedCheckOutAt)}.${note ? ` Ghi chú: ${note}` : ''}`
+        : `Đã cộng ${req.minutes} phút tăng ca vào giờ công.${note ? ` Ghi chú: ${note}` : ''}`,
+    referenceType: 'ATTENDANCE_REQUEST',
+    referenceId: req._id,
+  });
+  emitToStoreStaff(currentStoreId(), 'attendance:changed', { requestId: id });
+  const [dto] = await requestDTOs([await AttendanceRequest.findById(req._id).lean()], true);
+  return dto;
+}
+
+/** POST /attendance/requests/:id/reject (shift.manage): từ chối kèm lý do. Sửa công: lượt vẫn "Quên tan ca". */
+export async function rejectRequest(id, { note }, { actor, requestId }) {
+  const req = await loadPending(id, actor);
+  const claimed = await AttendanceRequest.updateOne(
+    { _id: req._id, status: 'PENDING' },
+    { $set: { status: 'REJECTED', reviewedBy: actor.id, reviewedAt: new Date(), reviewNote: note } },
+  );
+  if (!claimed.modifiedCount) throw new AppError('INVALID_STATE', 'Yêu cầu đã được xử lý', [{ reason: 'ALREADY_REVIEWED' }]);
+  if (req.type === 'OVERTIME') {
+    const a = await Attendance.findById(req.attendanceId);
+    if (a) {
+      a.flags = [...a.flags.filter((f) => f !== 'OVERTIME_PENDING'), 'OVERTIME_REJECTED'];
+      await a.save();
+    }
+  }
+  await AuditLog.create({ actorId: actor.id, action: `ATTENDANCE_${req.type}_REJECT`, entityType: 'AttendanceRequest', entityId: req._id, before: { status: 'PENDING' }, after: { status: 'REJECTED' }, requestId });
+  await notifySafe(req.userId, {
+    type: 'SYSTEM',
+    title: `Đơn ${REQUEST_LABEL[req.type]} bị từ chối`,
+    message: `Lý do: ${note}`,
+    referenceType: 'ATTENDANCE_REQUEST',
+    referenceId: req._id,
+  });
+  emitToStoreStaff(currentStoreId(), 'attendance:changed', { requestId: id });
+  const [dto] = await requestDTOs([await AttendanceRequest.findById(req._id).lean()], true);
+  return dto;
 }

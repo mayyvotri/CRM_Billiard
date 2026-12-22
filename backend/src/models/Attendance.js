@@ -5,6 +5,9 @@ import { tenantPlugin } from './plugins/tenant.plugin.js';
 // OPEN: đang làm · CLOSED: đã tan ca · MISSING_OUT: quên chấm tan ca (không tính giờ công, chờ sửa công).
 // Khác với shifts OPEN/CLOSED (thu ngân mở ca & bàn giao tiền): chấm công chỉ ghi giờ làm của từng người.
 export const ATTENDANCE_STATUS = ['OPEN', 'CLOSED', 'MISSING_OUT'];
+// Cờ cho chủ quán xem lại (22/12/2026):
+// OFF_SCHEDULE làm ngoài lịch · OVERTIME_PENDING / OVERTIME_APPROVED / OVERTIME_REJECTED tăng ca · CORRECTED đã sửa công
+export const ATTENDANCE_FLAGS = ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'OVERTIME_APPROVED', 'OVERTIME_REJECTED', 'CORRECTED'];
 
 const minutes = { type: Number, default: 0, min: 0, validate: Number.isInteger };
 
@@ -21,7 +24,11 @@ const attendanceSchema = new mongoose.Schema(
     checkOutAt: { type: Date, default: null },
     lateMinutes: minutes,
     earlyMinutes: minutes,
+    // Giờ công được tính: chỉ trong khung ca (giờ bắt đầu → giờ kết thúc + 15 phút); phần ngoài khung = overtimeMinutes,
+    // chỉ cộng vào workedMinutes khi chủ quán duyệt tăng ca
     workedMinutes: minutes,
+    overtimeMinutes: minutes,
+    flags: { type: [{ type: String, enum: ATTENDANCE_FLAGS }], default: [] },
     status: { type: String, enum: ATTENDANCE_STATUS, default: 'OPEN' },
   },
   { timestamps: true, collection: 'attendances' },

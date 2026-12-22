@@ -65,7 +65,7 @@ describe('M29 – Quản lý quà tặng & lượt đổi', () => {
   beforeEach(async () => {
     await clearDB();
     boss = await User.create({ fullName: 'Trần Hoàng Long', email: 'boss@gmail.com', role: 'BOSS', status: 'ACTIVE' });
-    staff = await User.create({ fullName: 'T.Khoa', email: 'khoa@gmail.com', role: 'STAFF', status: 'ACTIVE' });
+    staff = await User.create({ fullName: 'T.Khoa', email: 'khoa@gmail.com', role: 'STAFF', staffType: 'COUNTER', status: 'ACTIVE' });
     BOSS = `Bearer ${signToken({ role: 'BOSS', userId: boss._id })}`;
     STAFF = `Bearer ${signToken({ role: 'STAFF', userId: staff._id })}`;
   });

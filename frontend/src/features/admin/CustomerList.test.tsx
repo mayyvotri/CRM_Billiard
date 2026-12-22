@@ -7,7 +7,7 @@ import CustomerList from './CustomerList'
 
 const LIST_URL = '/api/v1/customers'
 const BOSS = { fullName: 'Trần Hoàng Long', role: 'BOSS' }
-const STAFF = { fullName: 'Lê Thị Mai', role: 'STAFF' }
+const STAFF = { fullName: 'Lê Thị Mai', role: 'STAFF', staffType: 'COUNTER' as const }
 
 // components.schemas.CustomerListItem (docs-api/customers.yaml)
 const cu = (id: string, extra: Record<string, unknown> = {}) => ({

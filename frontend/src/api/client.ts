@@ -1,6 +1,12 @@
 // Client gọi API backend. Vite proxy /api → http://localhost:5001 (xem vite.config.ts)
 export const API_BASE = '/api/v1'
 
+// Địa chỉ backend khi cần gọi THẲNG (không qua proxy /api của Vercel):
+// - Realtime (Vercel không chuyển tiếp WebSocket)
+// - Chấm công: máy chủ phải thấy địa chỉ mạng thật của điện thoại để kiểm tra "cùng Wi-Fi với quán"
+// Production đặt VITE_BACKEND_URL (frontend/.env.production). Dev: để trống → cùng địa chỉ trang, Vite proxy sang backend.
+export const BACKEND_URL = ((import.meta.env.VITE_BACKEND_URL as string | undefined) || '').replace(/\/$/, '')
+
 const ACCESS_KEY = 'accessToken'
 const REFRESH_KEY = 'refreshToken'
 
@@ -105,13 +111,15 @@ type RequestOptions = {
   idempotencyKey?: string // bắt buộc với thao tác tiền/điểm/voucher
   auth?: boolean // false: không gắn Authorization (vd login, register)
   signal?: AbortSignal
+  base?: string // khác API_BASE: vd chấm công gọi thẳng backend Render (api/attendance.ts)
+  headers?: Record<string, string>
 }
 
 export async function apiRequest<T, M = Record<string, unknown>>(
   path: string,
-  { method = 'GET', body, idempotencyKey, auth = true, signal }: RequestOptions = {},
+  { method = 'GET', body, idempotencyKey, auth = true, signal, base = API_BASE, headers: extra }: RequestOptions = {},
 ): Promise<{ status: number; body: ApiSuccess<T, M> }> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = { Accept: 'application/json', ...extra }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   const token = auth ? getAccessToken() : null
   if (token) headers.Authorization = `Bearer ${token}`
@@ -119,7 +127,7 @@ export async function apiRequest<T, M = Record<string, unknown>>(
 
   let res: Response
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    res = await fetch(`${base}${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),

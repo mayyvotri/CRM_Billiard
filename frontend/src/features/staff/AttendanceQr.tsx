@@ -9,6 +9,8 @@ import { genericError } from '../admin/adminUiUtils'
 
 // Màn "Mã QR chấm công": mở trên máy của quán cho nhân viên quét. Mã tự đổi mỗi 30 giây (backend quyết định).
 // Lỗi mạng → ẩn mã cũ (đã hết hạn) và tự thử lại sau 5 giây.
+// Chống gian lận: mỗi lần lấy mã máy chủ ghi lại mạng Internet của quán (máy này đang dùng) → nhân viên phải dùng cùng
+// Wi-Fi mới quét được. Vì vậy máy hiện mã phải luôn nối Wi-Fi của quán (không dùng 4G).
 
 const RETRY_MS = 5000
 
@@ -20,6 +22,7 @@ type Props = {
 
 export default function AttendanceQr({ user, onLogout, onNavigate }: Props) {
   const [token, setToken] = useState<string | null>(null)
+  const [network, setNetwork] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const onLogoutRef = useRef(onLogout)
   useEffect(() => {
@@ -34,6 +37,7 @@ export default function AttendanceQr({ user, onLogout, onNavigate }: Props) {
         const qr = await getAttendanceQr(ctrl.signal)
         if (ctrl.signal.aborted) return
         setToken(qr.token)
+        setNetwork(qr.network ?? null)
         setError(null)
         timer = window.setTimeout(load, qr.refreshInMs + 200)
       } catch (err) {
@@ -44,8 +48,9 @@ export default function AttendanceQr({ user, onLogout, onNavigate }: Props) {
           onLogoutRef.current()
           return
         }
-        setError(genericError(err, 'Tài khoản này chưa được phép hiện mã chấm công. Chủ quán bật quyền "Hiện mã QR chấm công trên máy của quán" ở màn Tài khoản nhân viên.'))
-        if (!(err instanceof ApiError && err.code === 'FORBIDDEN')) timer = window.setTimeout(load, RETRY_MS)
+        const wrongDevice = err instanceof ApiError && err.details[0]?.reason === 'DEVICE_NOT_REGISTERED'
+        setError(genericError(err, 'Chỉ chủ quán hoặc tài khoản loại "Máy chấm công" mới hiện được mã chấm công.'))
+        if (!(err instanceof ApiError && err.code === 'FORBIDDEN') && !wrongDevice) timer = window.setTimeout(load, RETRY_MS)
       }
     }
     void load()
@@ -77,6 +82,9 @@ export default function AttendanceQr({ user, onLogout, onNavigate }: Props) {
         )}
         <p className="flex items-center gap-space-xs text-caption text-on-surface-variant">
           <Icon name="autorenew" size={16} /> Mã tự đổi mỗi 30 giây, ảnh chụp mã cũ không dùng được.
+        </p>
+        <p className="flex items-center gap-space-xs text-caption text-on-surface-variant">
+          <Icon name="wifi" size={16} /> Điện thoại nhân viên phải dùng cùng Wi-Fi với máy này{network ? ` (mạng ${network})` : ''}.
         </p>
       </section>
     </AdminLayout>

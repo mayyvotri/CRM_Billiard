@@ -1,15 +1,19 @@
 import mongoose from 'mongoose';
 import { Attendance } from '../../src/models/Attendance.js';
+import { AttendanceRequest } from '../../src/models/AttendanceRequest.js';
 import { Shift } from '../../src/models/Shift.js';
 import { User } from '../../src/models/User.js';
 import { DAY, DEMO_PREFIX, HOUR, MINUTE, UPSERT } from './_helpers.js';
 import { DEMO_EMAIL_DOMAIN } from './users.seed.js';
 
 // Dữ liệu mẫu cho Dashboard nhân viên (chấm công, lịch làm việc) và màn "Lịch & Chấm công" của chủ quán.
-// Nhân viên mẫu (module users): Mai (mai@demo.diemhen.vn / Demo@12345), Quân, Huy, Lan.
+// Nhân viên mẫu (module users, loại "Nhân viên"): Huy (huy@demo.diemhen.vn / Demo@12345), Quân.
+// Máy chấm công: kiosk@demo.diemhen.vn (chỉ hiện mã QR). Thu ngân (Mai, Lan…) là tài khoản quầy, không chấm công.
 // Đủ trạng thái hiển thị:
-//   - Mai: 8 ngày công đã qua (đúng giờ / trễ / về sớm / quên tan ca) + ca hôm nay CHƯA vào → thử được nút chấm công, + ca 2 ngày tới.
-//   - Hôm nay: Quân đang làm, Lan đã tan ca (trễ + về sớm), Huy tới giờ chưa vào, Mai chưa tới giờ.
+//   - Huy: 8 ngày công đã qua (đúng giờ / trễ / về sớm / quên tan ca có đơn sửa công chờ duyệt / quên tan ca chưa gửi đơn /
+//     tăng ca chờ duyệt / tăng ca đã duyệt / làm ngoài lịch) + ca hôm nay CHƯA tới giờ → thử được nút chấm công, + ca 2 ngày tới.
+//   - Hôm nay: Quân đang làm, Huy chưa tới giờ.
+//   - Duyệt công: 1 đơn sửa công + 1 tăng ca đang chờ, 1 tăng ca đã duyệt.
 const oid = (n) => new mongoose.Types.ObjectId(`d3a0a77e0000${String(n).padStart(12, '0')}`);
 const VN = 7 * HOUR;
 const vnDay = (t) => new Date(t + VN).toISOString().slice(0, 10);
@@ -19,11 +23,11 @@ const ALL_IDS = Array.from({ length: 40 }, (_, i) => oid(i + 1));
 
 export default {
   name: 'attendance',
-  description: 'Chấm công + lịch làm việc: 4 nhân viên mẫu, đủ trạng thái đúng giờ / trễ / về sớm / quên tan ca / chưa vào',
+  description: 'Chấm công + lịch làm việc: đúng giờ / trễ / về sớm / quên tan ca / tăng ca / ngoài lịch / chưa vào; đơn sửa công + tăng ca chờ duyệt',
   dependsOn: ['users'],
 
   async seed({ now }) {
-    const users = await User.find({ email: { $in: ['mai', 'quan', 'huy', 'lan', 'thinh'].map(email) } }, { email: 1 }).lean();
+    const users = await User.find({ email: { $in: ['quan', 'huy', 'thinh'].map(email) } }, { email: 1 }).lean();
     const id = Object.fromEntries(users.map((u) => [u.email.split('@')[0], u._id]));
 
     const putShift = (n, { name, start, end, staffIds, status = 'SCHEDULED' }) =>
@@ -37,48 +41,76 @@ export default {
         },
         UPSERT,
       );
-    const putAttendance = (n, { userId, shift, name, start, end, inAt, outAt = null, late = 0, early = 0, status }) =>
+    const putAttendance = (n, { userId, shift, name, start, end, inAt, outAt = null, late = 0, early = 0, status, overtime = 0, flags = [], worked }) =>
       Attendance.findOneAndUpdate(
         { _id: oid(n) },
         {
           $set: {
-            userId, workDate: vnDay(start), shiftId: oid(shift), shiftName: name, plannedStartAt: new Date(start), plannedEndAt: new Date(end),
+            userId, workDate: vnDay(start), shiftId: shift ? oid(shift) : null, shiftName: shift ? name : null,
+            plannedStartAt: shift ? new Date(start) : null, plannedEndAt: shift ? new Date(end) : null,
             checkInAt: new Date(inAt), checkOutAt: outAt ? new Date(outAt) : null, lateMinutes: late, earlyMinutes: early,
-            workedMinutes: status === 'CLOSED' ? Math.floor((outAt - inAt) / MINUTE) : 0, status,
+            workedMinutes: worked ?? (status === 'CLOSED' ? Math.floor((outAt - inAt) / MINUTE) : 0), overtimeMinutes: overtime, flags, status,
           },
         },
         UPSERT,
       );
+    const putRequest = (n, body) => AttendanceRequest.findOneAndUpdate({ _id: oid(n) }, { $set: body }, UPSERT);
 
-    // Các ngày đã qua của Mai: 16:00–23:00 giờ VN
+    // Các ngày đã qua của Huy: 16:00–23:00 giờ VN
     const midnight = Math.floor((now + VN) / DAY) * DAY - VN;
-    const past = [{}, { late: 12 }, {}, { early: 25 }, { missing: true }, {}, { late: 35 }, {}];
+    // missing: quên tan ca (request = đã gửi đơn sửa công) · ot: tăng ca (phút về muộn ngoài khung ca + 15 phút)
+    const past = [{ ot: 50, otStatus: 'PENDING' }, { late: 12 }, { missing: true, request: true }, { early: 25 }, { missing: true }, { offSchedule: true }, { late: 35 }, { ot: 30, otStatus: 'APPROVED' }];
+    let requests = 0;
     for (const [i, p] of past.entries()) {
       const start = midnight - (i + 1) * DAY + 16 * HOUR;
       const end = start + 7 * HOUR;
-      await putShift(i + 1, { name: SHIFT_NAMES.soon, start, end, staffIds: [id.mai, id.quan], status: 'CLOSED' });
+      await putShift(i + 1, { name: SHIFT_NAMES.soon, start, end, staffIds: p.offSchedule ? [id.quan] : [id.huy, id.quan], status: 'CLOSED' });
+      const inAt = start + (p.late ?? 0) * MINUTE;
+      const outAt = p.missing ? null : p.ot ? end + (15 + p.ot) * MINUTE : end - (p.early ?? 0) * MINUTE;
+      const paid = p.ot ? Math.floor((end + 15 * MINUTE - inAt) / MINUTE) : undefined;
       await putAttendance(i + 21, {
-        userId: id.mai, shift: i + 1, name: SHIFT_NAMES.soon, start, end, inAt: start + (p.late ?? 0) * MINUTE,
-        outAt: p.missing ? null : end - (p.early ?? 0) * MINUTE, late: p.late ?? 0, early: p.early ?? 0, status: p.missing ? 'MISSING_OUT' : 'CLOSED',
+        userId: id.huy, shift: p.offSchedule ? null : i + 1, name: SHIFT_NAMES.soon, start, end, inAt,
+        outAt, late: p.late ?? 0, early: p.early ?? 0, status: p.missing ? 'MISSING_OUT' : 'CLOSED',
+        overtime: p.ot ?? 0, worked: p.ot ? paid + (p.otStatus === 'APPROVED' ? p.ot : 0) : undefined,
+        flags: p.offSchedule ? ['OFF_SCHEDULE'] : p.ot ? [p.otStatus === 'APPROVED' ? 'OVERTIME_APPROVED' : 'OVERTIME_PENDING'] : [],
       });
+      if (p.ot) {
+        requests += 1;
+        await putRequest(i + 1, {
+          userId: id.huy, attendanceId: oid(i + 21), type: 'OVERTIME', minutes: p.ot, reason: null, requestedCheckOutAt: null,
+          status: p.otStatus, reviewedBy: p.otStatus === 'APPROVED' ? id.thinh : null, reviewedAt: p.otStatus === 'APPROVED' ? new Date(outAt + HOUR) : null,
+          reviewNote: p.otStatus === 'APPROVED' ? 'Ở lại dọn kho' : null, createdAt: new Date(outAt),
+        });
+      }
+      if (p.request) {
+        requests += 1;
+        await putRequest(i + 1, {
+          userId: id.huy, attendanceId: oid(i + 21), type: 'CORRECTION', minutes: 0, requestedCheckOutAt: new Date(end),
+          reason: 'Điện thoại hết pin nên quên chấm tan ca', status: 'PENDING', reviewedBy: null, reviewedAt: null, reviewNote: null,
+          createdAt: new Date(end + 14 * HOUR),
+        });
+      }
     }
 
     // Hôm nay (tính theo giờ chạy seed): 1 ca đang diễn ra, 1 ca sắp tới; 2 ngày sau có lịch
     const dayStart = now - 3 * HOUR;
     const dayEnd = now + 4 * HOUR;
-    await putShift(9, { name: SHIFT_NAMES.day, start: dayStart, end: dayEnd, staffIds: [id.quan, id.huy, id.lan] });
-    await putShift(10, { name: SHIFT_NAMES.soon, start: now + HOUR, end: now + 8 * HOUR, staffIds: [id.mai, id.quan] });
-    await putShift(11, { name: SHIFT_NAMES.day, start: midnight + DAY + 9 * HOUR, end: midnight + DAY + 16 * HOUR, staffIds: [id.mai, id.huy] });
-    await putShift(12, { name: SHIFT_NAMES.soon, start: midnight + 2 * DAY + 16 * HOUR, end: midnight + 2 * DAY + 23 * HOUR, staffIds: [id.mai, id.lan] });
+    await putShift(9, { name: SHIFT_NAMES.day, start: dayStart, end: dayEnd, staffIds: [id.quan] });
+    await putShift(10, { name: SHIFT_NAMES.soon, start: now + HOUR, end: now + 8 * HOUR, staffIds: [id.huy, id.quan] });
+    await putShift(11, { name: SHIFT_NAMES.day, start: midnight + DAY + 9 * HOUR, end: midnight + DAY + 16 * HOUR, staffIds: [id.huy] });
+    await putShift(12, { name: SHIFT_NAMES.soon, start: midnight + 2 * DAY + 16 * HOUR, end: midnight + 2 * DAY + 23 * HOUR, staffIds: [id.huy, id.quan] });
     const today = { shift: 9, name: SHIFT_NAMES.day, start: dayStart, end: dayEnd };
     await putAttendance(31, { ...today, userId: id.quan, inAt: dayStart, status: 'OPEN' });
-    await putAttendance(32, { ...today, userId: id.lan, inAt: dayStart + 18 * MINUTE, outAt: now - 20 * MINUTE, late: 18, early: 260, status: 'CLOSED' });
 
-    return { 'ca làm việc': 12, 'lượt chấm công': past.length + 2 };
+    return { 'ca làm việc': 12, 'lượt chấm công': past.length + 1, 'đơn sửa công / tăng ca': requests };
   },
 
   async reset() {
-    const [a, s] = await Promise.all([Attendance.deleteMany({ _id: { $in: ALL_IDS } }), Shift.deleteMany({ _id: { $in: ALL_IDS } })]);
-    return { 'lượt chấm công đã xoá': a.deletedCount, 'ca đã xoá': s.deletedCount };
+    const [a, s, r] = await Promise.all([
+      Attendance.deleteMany({ _id: { $in: ALL_IDS } }),
+      Shift.deleteMany({ _id: { $in: ALL_IDS } }),
+      AttendanceRequest.deleteMany({ _id: { $in: ALL_IDS } }),
+    ]);
+    return { 'lượt chấm công đã xoá': a.deletedCount, 'ca đã xoá': s.deletedCount, 'đơn đã xoá': r.deletedCount };
   },
 };

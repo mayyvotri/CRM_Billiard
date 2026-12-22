@@ -29,8 +29,8 @@ describe('Ca làm việc & kết ca (UC-70, UC-B03)', () => {
   after(stopTestDB);
   beforeEach(async () => {
     await clearDB();
-    staff = await User.create({ fullName: 'Lê Mai', email: 'mai@t.vn', role: 'STAFF', status: 'ACTIVE' });
-    other = await User.create({ fullName: 'Võ Phát', email: 'phat@t.vn', role: 'STAFF', status: 'ACTIVE' });
+    staff = await User.create({ fullName: 'Lê Mai', email: 'mai@t.vn', role: 'STAFF', staffType: 'COUNTER', status: 'ACTIVE' });
+    other = await User.create({ fullName: 'Võ Phát', email: 'phat@t.vn', role: 'STAFF', staffType: 'COUNTER', status: 'ACTIVE' });
     boss = await User.create({ fullName: 'Boss', email: 'boss@t.vn', role: 'BOSS', status: 'ACTIVE' });
   });
 

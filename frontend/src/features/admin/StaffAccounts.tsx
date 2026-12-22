@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
-import { exportUsers, listUsers, updateSecurityPolicy } from '../../api/users'
+import { STAFF_TYPE_LABEL, exportUsers, listUsers, updateSecurityPolicy } from '../../api/users'
 import type { ListUsersMeta, ListUsersQuery, StaffPresence, StaffTemplate, StaffUser } from '../../api/users'
 import { Icon } from '../../components/Icon'
 import { fmtPhone, fmtRelative } from '../customer/format'
@@ -555,6 +555,12 @@ function StaffRow({ u, now, onOpen }: { u: StaffUser; now: number; onOpen: (d: D
           {role.label}
         </span>
         {u.position && <span className="mt-1 block text-caption text-on-surface-variant">{u.position}</span>}
+        {(u.staffType === 'COUNTER' || u.staffType === 'KIOSK') && (
+          <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-tertiary-container/15 px-2 py-0.5 text-caption font-medium text-tertiary">
+            <Icon name={u.staffType === 'KIOSK' ? 'qr_code_2' : 'point_of_sale'} size={12} />
+            {STAFF_TYPE_LABEL[u.staffType]}
+          </span>
+        )}
       </td>
       <td className="px-space-md py-3">
         <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-caption ${presence.cls}`}>

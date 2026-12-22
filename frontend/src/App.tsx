@@ -4,7 +4,7 @@ import type { AuthUser } from './api/auth'
 import { clearTokens, getSavedSession, isAccessTokenFresh, LAST_VIEW_KEY, updateSavedUser } from './api/client'
 import { disconnectRealtime } from './realtime/socket'
 import type { AdminPage } from './features/admin/AdminLayout'
-import { staffHomePage } from './features/staff/workspace'
+import { staffCanOpen, staffHomePage, workspaceOfUser } from './features/staff/workspace'
 import type { DetailTab } from './features/admin/CustomerDetail'
 import { AdminNavContext } from './features/admin/adminUiUtils'
 import type { AdminNav } from './features/admin/adminUiUtils'
@@ -83,7 +83,7 @@ const homeView = (user: AuthUser): View =>
     : user.role === 'BOSS'
     ? { name: 'admin', user, page: 'dashboard' }
     : user.role === 'STAFF'
-      ? { name: 'admin', user, page: staffHomePage() }
+      ? { name: 'admin', user, page: staffHomePage(user) }
       : { name: 'home', user, page: 'home' }
 
 const STAFF_VIEWS = ['admin', 'campaignWizard', 'campaignDetail', 'customerDetail']
@@ -114,8 +114,19 @@ function initialView(): View {
   return { name: 'restoring' }
 }
 
+// Nhân viên chỉ mở được màn của loại tài khoản mình (tài khoản quầy / nhân viên): màn bên kia (F5, thông báo, gõ tay…)
+// → về trang đầu của mình. Trả lại đúng object cũ khi không đổi (giữ ổn định cho effect).
+function guardStaffView(v: View): View {
+  if (!('user' in v) || v.user.role !== 'STAFF') return v
+  const home: View = { name: 'admin', user: v.user, page: staffHomePage(v.user) }
+  if (v.name === 'admin') return staffCanOpen(v.user, v.page) ? v : home
+  // Chi tiết khách / chiến dịch là việc quầy
+  return workspaceOfUser(v.user) === 'counter' ? v : home
+}
+
 export default function App() {
-  const [view, setViewNow] = useState<View>(initialView)
+  const [rawView, setViewNow] = useState<View>(initialView)
+  const view = guardStaffView(rawView)
   // Chuyển màn trong transition: màn mới chưa tải xong file JS thì vẫn giữ màn cũ (kèm vạch tải trên cùng), không nháy trắng
   const [switching, startTransition] = useTransition()
   // Hiệu ứng chuyển màn kiểu app (View Transitions API, Safari 18+ / Chrome / Edge): trình duyệt chụp màn cũ,

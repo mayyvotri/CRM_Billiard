@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Điểm Hẹn CRM – Attendance API (chấm công nhân viên)
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Chấm công bằng mã QR đổi liên tục hiện trên máy của quán. Xếp ca và lịch tuần: xem `shifts.yaml`.
 
@@ -10,9 +10,26 @@ info:
     thời gian ISO 8601 UTC, `workDate` là ngày giờ VN; header `X-Request-Id`.
 
     **Quyền:**
-    - `attendance.kiosk` (Boss, Quản lý sảnh, hoặc tài khoản quầy được Boss cấp): hiện mã QR.
-    - Role STAFF: quét mã, xem công của chính mình. Boss / Customer → 403.
-    - `shift.manage`: xem bảng công cả quán.
+    - `attendance.kiosk` (Boss, hoặc tài khoản loại **Máy chấm công** `staffType = KIOSK`): hiện mã QR.
+      Nhân viên / tài khoản quầy không hiện mã (kể cả được cấp quyền) để không tự hiện mã ở nhà rồi tự quét.
+    - Role STAFF loại **Nhân viên** (`staffType = EMPLOYEE`): quét mã, xem công, gửi sửa công của chính mình.
+      Tài khoản quầy / Máy chấm công / Boss / Customer → 403.
+    - `shift.manage`: xem bảng công cả quán, duyệt sửa công / tăng ca (không tự duyệt đơn của mình).
+    - `user.manage`: đổi máy chấm công của nhân viên.
+
+    **Chống chấm công gian lận (22/12/2026):**
+    - **Cùng mạng**: mỗi lần lấy mã, máy hiện mã ghi lại mạng Internet của quán (IPv4 cả địa chỉ, IPv6 64 bit đầu).
+      Quét chỉ được khi điện thoại dùng cùng mạng đó và máy hiện mã đã lấy mã trong 5 phút gần nhất,
+      ngược lại 409 `NOT_STORE_NETWORK`. Production: `/attendance/qr` và `/attendance/scan` phải gọi **thẳng Render**
+      (`VITE_BACKEND_URL`), không qua Vercel, để máy chủ thấy địa chỉ thật (`CF-Connecting-IP`).
+    - **Gắn máy**: header `X-Device-Id` (16–100 ký tự, trình duyệt tự sinh và giữ trong localStorage). Lần đầu gắn máy đó
+      (chỉ lưu sha256); máy khác → 409 `DEVICE_NOT_REGISTERED` (`details[0].registeredDevice`). Áp dụng cho nhân viên khi quét
+      và Máy chấm công khi lấy mã. Chủ quán `DELETE /attendance/devices/{userId}` để gắn máy mới.
+    - **Giờ công trong khung ca**: chỉ tính từ giờ bắt đầu ca tới giờ kết thúc + 15 phút. Phần ngoài khung (đến sớm, về muộn)
+      ≥ 15 phút → `overtimeMinutes` + yêu cầu `OVERTIME` chờ chủ quán duyệt; duyệt mới cộng vào `workedMinutes`.
+      Làm ngoài lịch: tính hết, cờ `OFF_SCHEDULE`.
+    - **Sửa công**: lượt `MISSING_OUT` → nhân viên gửi giờ về thật + lý do (`CORRECTION`); duyệt → `CLOSED` (giờ công theo khung ca),
+      cờ `CORRECTED`; từ chối (bắt buộc lý do) → vẫn `MISSING_OUT`. Hai bên nhận thông báo; ghi audit log.
 
     **Quy tắc:**
     - Mã QR gắn với quán, đổi mỗi 30 giây, dùng được tối đa 60 giây. Giờ chấm công lấy từ máy chủ.
@@ -41,16 +58,26 @@ paths:
                 type: object
                 properties:
                   success: { type: boolean }
-                  data: { type: object, properties: { token: { type: string }, refreshInMs: { type: integer, maximum: 30000 } } }
-              example: { success: true, data: { token: DHCC.6740f1c2a9b3e5d4c2a10001.59370001.chuky, refreshInMs: 18250 } }
+                  data:
+                    type: object
+                    properties:
+                      token: { type: string }
+                      refreshInMs: { type: integer, maximum: 30000 }
+                      network: { type: [string, 'null'], description: Mạng của quán đã ghi nhận (che bớt), hiện cho chủ quán kiểm tra }
+              example: { success: true, data: { token: DHCC.6740f1c2a9b3e5d4c2a10001.59370001.chuky, refreshInMs: 18250, network: 116.99.28.* } }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+        '409':
+          description: "Máy chấm công dùng máy khác máy đã gắn: `INVALID_STATE`, `details[0].reason = DEVICE_NOT_REGISTERED`"
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
   /attendance/scan:
     post:
       tags: [Attendance]
       operationId: scanAttendance
-      summary: Vào ca / tan ca bằng mã QR
+      summary: Vào ca / tan ca bằng mã QR (chỉ tài khoản loại Nhân viên)
       security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: X-Device-Id, in: header, required: true, schema: { type: string, minLength: 16, maxLength: 100 }, description: Mã máy (localStorage) }
       requestBody:
         required: true
         content:
@@ -66,12 +93,12 @@ paths:
           description: Lượt chấm công sau khi cập nhật
           content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/Attendance' } } } } }
         '400':
-          description: '`VALIDATION_ERROR`; `details[0].reason` = QR_INVALID | QR_OTHER_STORE'
+          description: '`VALIDATION_ERROR`; `details[0].reason` = QR_INVALID | QR_OTHER_STORE | DEVICE_REQUIRED'
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '409':
-          description: '`INVALID_STATE`; `details[0].reason` = QR_EXPIRED | ALREADY_CHECKED_IN | NOT_CHECKED_IN | MISSING_OUT'
+          description: '`INVALID_STATE`; `details[0].reason` = QR_EXPIRED | NOT_STORE_NETWORK | DEVICE_NOT_REGISTERED | ALREADY_CHECKED_IN | NOT_CHECKED_IN | MISSING_OUT'
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
   /attendance/me/today:
     get:
@@ -150,11 +177,120 @@ paths:
                       date: { type: string }
                       summary:
                         type: object
-                        properties: { working: { type: integer }, closed: { type: integer }, late: { type: integer }, notIn: { type: integer, description: NOT_IN + ABSENT }, missingOut: { type: integer } }
+                        properties: { working: { type: integer }, closed: { type: integer }, late: { type: integer }, notIn: { type: integer, description: NOT_IN + ABSENT }, missingOut: { type: integer }, review: { type: integer, description: Số lượt làm ngoài lịch / tăng ca chờ duyệt } }
                       rows: { type: array, items: { $ref: '#/components/schemas/DayRow' } }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+  /attendance/requests:
+    get:
+      tags: [Attendance]
+      operationId: listAttendanceRequests
+      summary: Đơn sửa công / tăng ca của quán (quyền shift.manage)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [PENDING, APPROVED, REJECTED, ALL], default: PENDING } }
+      responses:
+        '200':
+          description: 'Đang chờ: cũ nhất trước; còn lại mới nhất trước; tối đa 100. `meta.pending` = số đơn đang chờ.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/AttendanceRequest' } }
+                  meta: { type: object, properties: { pending: { type: integer } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [Attendance]
+      operationId: createAttendanceCorrection
+      summary: Nhân viên gửi "Sửa công" cho lượt quên tan ca
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [attendanceId, checkOutAt, reason]
+              properties:
+                attendanceId: { type: string }
+                checkOutAt: { type: string, format: date-time, description: 'Sau giờ vào, không ở tương lai, không quá 16 giờ sau giờ vào' }
+                reason: { type: string, minLength: 3, maxLength: 300 }
+            example: { attendanceId: 6740f1c2a9b3e5d4c2a1aa01, checkOutAt: '2026-12-21T16:05:00.000Z', reason: Điện thoại hết pin nên quên chấm tan ca }
+      responses:
+        '201':
+          description: Đơn đang chờ duyệt; chủ quán nhận thông báo
+          content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/AttendanceRequest' } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: '`INVALID_STATE`; `details[0].reason` = NOT_MISSING_OUT | REQUEST_PENDING'
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
+  /attendance/requests/me:
+    get:
+      tags: [Attendance]
+      operationId: listMyAttendanceRequests
+      summary: Đơn sửa công / tăng ca của tôi (50 đơn mới nhất)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Không có `staff`
+          content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { type: array, items: { $ref: '#/components/schemas/AttendanceRequest' } } } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /attendance/requests/{id}/approve:
+    post:
+      tags: [Attendance]
+      operationId: approveAttendanceRequest
+      summary: Duyệt (quyền shift.manage)
+      description: 'Sửa công: lượt → CLOSED với giờ về đã khai, giờ công theo khung ca, cờ CORRECTED. Tăng ca: cộng `minutes` vào giờ công, cờ OVERTIME_APPROVED.'
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { note: { type: string, maxLength: 300 } } } } }
+      responses:
+        '200':
+          description: Đơn sau khi duyệt; nhân viên nhận thông báo
+          content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/AttendanceRequest' } } } } }
+        '403': { description: Không có quyền hoặc tự duyệt đơn của mình, $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: '`details[0].reason` = ALREADY_REVIEWED | ALREADY_CLOSED'
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
+  /attendance/requests/{id}/reject:
+    post:
+      tags: [Attendance]
+      operationId: rejectAttendanceRequest
+      summary: Từ chối, bắt buộc lý do (quyền shift.manage)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [note], properties: { note: { type: string, minLength: 3, maxLength: 300 } } } } }
+      responses:
+        '200':
+          description: Đơn sau khi từ chối; nhân viên nhận thông báo kèm lý do
+          content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/AttendanceRequest' } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /attendance/devices/{userId}:
+    delete:
+      tags: [Attendance]
+      operationId: resetAttendanceDevice
+      summary: Đổi máy chấm công – bỏ máy đã gắn (quyền user.manage)
+      description: Lần quét (nhân viên) / lấy mã (Máy chấm công) sau đó sẽ gắn máy mới. Ghi audit `ATTENDANCE_DEVICE_RESET`.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: userId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { example: { success: true, data: { reset: true } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -183,8 +319,24 @@ components:
         checkOutAt: { type: [string, 'null'], format: date-time }
         lateMinutes: { type: integer }
         earlyMinutes: { type: integer }
-        workedMinutes: { type: integer }
+        workedMinutes: { type: integer, description: Giờ công được tính (trong khung ca + tăng ca đã duyệt) }
+        overtimeMinutes: { type: integer, description: Phút ngoài khung ca (≥ 15) }
+        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED] } }
         status: { type: string, enum: [OPEN, CLOSED, MISSING_OUT] }
+    AttendanceRequest:
+      type: object
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [CORRECTION, OVERTIME] }
+        status: { type: string, enum: [PENDING, APPROVED, REJECTED] }
+        requestedCheckOutAt: { type: [string, 'null'], format: date-time, description: CORRECTION }
+        minutes: { type: integer, description: OVERTIME }
+        reason: { type: [string, 'null'] }
+        reviewNote: { type: [string, 'null'] }
+        reviewedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        staff: { type: object, description: Chỉ ở danh sách của chủ quán, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } }
+        attendance: { $ref: '#/components/schemas/Attendance' }
     DayRow:
       type: object
       properties:
@@ -199,4 +351,6 @@ components:
         lateMinutes: { type: integer }
         earlyMinutes: { type: integer }
         workedMinutes: { type: integer }
+        overtimeMinutes: { type: integer }
+        flags: { type: array, items: { type: string } }
         status: { type: string, enum: [WORKING, CLOSED, MISSING_OUT, UPCOMING, NOT_IN, ABSENT] }

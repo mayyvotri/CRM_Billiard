@@ -18,7 +18,8 @@ export const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173'
 app.use(
   cors({
     origin: allowedOrigins,
-    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Request-Id'],
+    // X-Device-Id: mã máy chấm công (gắn tài khoản với 1 điện thoại)
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Request-Id', 'X-Device-Id'],
     exposedHeaders: ['X-Request-Id'], // cho frontend đọc được mã request để báo lỗi
   }),
 );

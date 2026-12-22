@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { AppError } from '../utils/AppError.js';
-import { resolvePermissions } from '../utils/permissions.js';
+import { resolvePermissions, staffTypeOf } from '../utils/permissions.js';
 import { runWithStore } from '../utils/tenant.js';
 import { User } from '../models/User.js';
 import { Store } from '../models/Store.js';
@@ -52,8 +52,11 @@ export async function resolveAccessToken(token) {
   }
 
   let storeId = null;
+  let staffType = null;
   if (INTERNAL_ROLES.includes(payload.role)) {
-    const user = await User.findById(payload.sub).select('status storeId').lean();
+    const user = await User.findById(payload.sub).select('status storeId staffType').lean();
+    // Loại tài khoản nhân viên lấy từ DB (đổi loại có hiệu lực ngay, không tin token)
+    if (user) staffType = staffTypeOf({ role: payload.role, staffType: user.staffType });
     if (user && BLOCKED_STATUSES.includes(user.status)) {
       throw new AppError('UNAUTHENTICATED', 'Tài khoản đã bị khóa, vui lòng liên hệ quản lý', [{ reason: 'ACCOUNT_DISABLED' }]);
     }
@@ -80,6 +83,8 @@ export async function resolveAccessToken(token) {
     customerId: payload.customerId ?? null,
     // Quán đang làm việc (null với ADMIN)
     storeId,
-    permissions: resolvePermissions(payload.role, payload.permissions, payload.revoked),
+    // Nhân viên: COUNTER (tài khoản quầy) / EMPLOYEE (nhân viên); vai trò khác: null
+    staffType,
+    permissions: resolvePermissions(payload.role, payload.permissions, payload.revoked, staffType),
   };
 }

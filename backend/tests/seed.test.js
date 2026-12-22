@@ -380,13 +380,15 @@ describe('Dữ liệu mẫu', () => {
       assert.equal(reset.notifications['thông báo'], 17);
     });
 
+    const by8 = (demo) => Object.fromEntries(demo.map((u) => [u.employeeCode, u]));
     it('users (M32): bảng nhân viên đủ trạng thái; đăng nhập thử được; reset giữ tài khoản thật', async () => {
       const realBoss = await User.create({ fullName: 'Boss thật', email: 'boss@that.vn', role: 'BOSS', status: 'ACTIVE' });
       await runSeeds({ only: ['users'] });
       const BOSS = `Bearer ${signToken({ role: 'BOSS', userId: realBoss._id })}`;
       const res = await request(app).get('/api/v1/users').query({ limit: 50 }).set('Authorization', BOSS);
       const demo = res.body.data.filter((u) => u.email.endsWith('@demo.diemhen.vn'));
-      assert.equal(demo.length, 7);
+      assert.equal(demo.length, 8);
+      assert.equal(by8(demo)['NV-9008'].staffType, 'KIOSK');
       assert.deepEqual([...new Set(demo.map((u) => u.presence))].sort(), ['LOCKED', 'OFFLINE', 'ONLINE', 'ON_SHIFT']);
       assert.deepEqual([...new Set(demo.map((u) => u.template))].sort(), ['BOSS', 'MANAGER', 'STAFF']);
       const by = Object.fromEntries(demo.map((u) => [u.employeeCode, u]));

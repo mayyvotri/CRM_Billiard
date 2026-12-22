@@ -189,7 +189,7 @@ describe('App: luồng auth theo Stitch', () => {
 
   // TC-M36-01 (Phần D mục 9 đã chốt): Staff đăng nhập → Dashboard nhân viên M36; menu → Danh sách hội viên M19
   it('Staff đăng nhập → vào Dashboard nhân viên (M36), mở Danh sách hội viên (M19) từ menu', async () => {
-    const staff = { ...user, fullName: 'Lê Thị Mai', role: 'STAFF', customerId: null, customerCode: null }
+    const staff = { ...user, fullName: 'Lê Thị Mai', role: 'STAFF', staffType: 'COUNTER', customerId: null, customerCode: null }
     const emptyKpi = { value: 0, previous: 0, changePercent: null }
     server.use(
       http.post('/api/v1/auth/login', () => HttpResponse.json({ success: true, data: { ...tokens, user: staff } })),

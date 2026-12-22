@@ -2,11 +2,13 @@ import { useState } from 'react'
 import { scanAttendance } from '../../api/attendance'
 import type { Attendance } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
+import { Icon } from '../../components/Icon'
 import { Banner, CancelBtn, Modal } from '../admin/adminUi'
 import { genericError } from '../admin/adminUiUtils'
 import CameraScanner from './CameraScanner'
 
-// Hộp thoại vào ca / tan ca: quét mã QR đang hiện trên máy của quán
+// Hộp thoại vào ca / tan ca: quét mã QR đang hiện trên máy của quán.
+// Máy chủ chỉ nhận khi điện thoại dùng cùng Wi-Fi với máy hiện mã và là máy đã gắn với tài khoản (api/attendance.ts).
 export default function ClockDialog({ action, onClose, onDone, onLogout }: { action: 'IN' | 'OUT'; onClose: () => void; onDone: (a: Attendance) => void; onLogout: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -38,6 +40,9 @@ export default function ClockDialog({ action, onClose, onDone, onLogout }: { act
       footer={<CancelBtn onClose={onClose} label="Đóng" />}
     >
       <Banner msg={error} />
+      <p className="flex items-center gap-space-xs text-caption text-on-surface-variant">
+        <Icon name="wifi" size={16} /> Hãy bật Wi-Fi và kết nối mạng của quán trước khi quét.
+      </p>
       {busy && (
         <p role="status" className="text-body-sm text-on-surface-variant">
           Đang ghi nhận…

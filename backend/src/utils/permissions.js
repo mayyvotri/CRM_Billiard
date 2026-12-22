@@ -49,7 +49,7 @@ const BOSS_ONLY = [
   'integration.manage',
   'dataRequest.handle',
   'shift.manage',
-  // Hiện mã QR chấm công trên máy của quán (cấp riêng cho tài khoản đặt tại quầy)
+  // Hiện mã QR chấm công trên máy của quán: chỉ có hiệu lực với chủ quán + loại tài khoản "Máy chấm công" (tự có)
   'attendance.kiosk',
 ];
 
@@ -64,11 +64,33 @@ export const ROLE_PERMISSIONS = Object.freeze({
   [ROLES.CUSTOMER]: [],
 });
 
+// Loại tài khoản nhân viên (users.staffType, 22/12/2026), chủ quán chọn khi tạo / sửa tài khoản:
+// - COUNTER  "Tài khoản quầy": máy đặt ở quầy, làm việc quầy (quét voucher / OTP, hội viên, trao quà, giao dịch điểm…)
+// - EMPLOYEE "Nhân viên": tài khoản riêng từng người (chấm công, lịch làm việc), KHÔNG làm được việc quầy.
+// - KIOSK    "Máy chấm công": máy đặt ở quán, CHỈ hiện mã QR chấm công (22/12/2026).
+// Chưa đặt (tài khoản cũ) = EMPLOYEE. Chỉ áp dụng cho role STAFF.
+// Hiện mã QR chấm công (attendance.kiosk) chỉ còn ở chủ quán + Máy chấm công: nhân viên tự hiện mã trên máy của mình
+// ở nhà rồi tự quét thì kiểm tra "cùng mạng với máy của quán" vô nghĩa.
+export const STAFF_TYPES = Object.freeze(['COUNTER', 'EMPLOYEE', 'KIOSK']);
+const TYPE_KEEP = {
+  EMPLOYEE: ['shift.manage'], // quyền quản lý ca nếu được cấp (Quản lý sảnh); mọi quyền quầy bị bỏ
+  KIOSK: ['attendance.kiosk'], // chỉ hiện mã
+};
+export const staffTypeOf = (user) =>
+  user?.role === ROLES.STAFF ? (['COUNTER', 'KIOSK'].includes(user.staffType) ? user.staffType : 'EMPLOYEE') : null;
+
 // Quyền thực tế của một người dùng = quyền mặc định theo role + quyền được cấp thêm − quyền bị thu hồi.
 // revokedPermissions chỉ có tác dụng với quyền mặc định của role (M32: Boss tắt bớt quyền của Staff).
-export function resolvePermissions(role, extraPermissions = [], revokedPermissions = []) {
+// staffType EMPLOYEE: bỏ mọi quyền nghiệp vụ quầy (chặn ở máy chủ, không chỉ ẩn menu); KIOSK: chỉ attendance.kiosk;
+// COUNTER: không hiện mã chấm công.
+export function resolvePermissions(role, extraPermissions = [], revokedPermissions = [], staffType = null) {
   const set = new Set([...(ROLE_PERMISSIONS[role] || []), ...(extraPermissions || [])]);
   for (const p of revokedPermissions || []) set.delete(p);
+  if (role === ROLES.STAFF && TYPE_KEEP[staffType]) {
+    for (const p of [...set]) if (!TYPE_KEEP[staffType].includes(p)) set.delete(p);
+  }
+  if (staffType === 'KIOSK') set.add('attendance.kiosk');
+  if (staffType === 'COUNTER') set.delete('attendance.kiosk');
   return set;
 }
 
@@ -150,7 +172,7 @@ export const PERMISSION_GROUPS = Object.freeze([
     label: 'Hệ thống',
     permissions: [
       { key: 'shift.manage', label: 'Tạo ca, phân công nhân viên' },
-      { key: 'attendance.kiosk', label: 'Hiện mã QR chấm công trên máy của quán' },
+      { key: 'attendance.kiosk', label: 'Hiện mã QR chấm công (chỉ loại tài khoản Máy chấm công)' },
       { key: 'dataRequest.handle', label: 'Xử lý yêu cầu dữ liệu cá nhân' },
       { key: 'user.manage', label: 'Quản lý tài khoản nhân viên', flag: 'BOSS_ONLY' },
       { key: 'settings.manage', label: 'Cấu hình hệ thống', flag: 'BOSS_ONLY' },

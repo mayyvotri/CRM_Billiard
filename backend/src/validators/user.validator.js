@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { normalizePhone } from '../utils/phone.js';
-import { ALL_PERMISSIONS, TEMPLATE_KEYS } from '../utils/permissions.js';
+import { STAFF_TYPES, ALL_PERMISSIONS, TEMPLATE_KEYS } from '../utils/permissions.js';
 import { passwordRule } from './auth.validator.js';
 
 // M32 – UC-08 / UC-09: quản lý tài khoản nhân viên (Boss, quyền user.manage)
@@ -33,6 +33,9 @@ const position = z.string().trim().max(60, 'Chức danh tối đa 60 ký tự');
 const permissionList = z
   .array(z.enum(ALL_PERMISSIONS, { error: 'Quyền không tồn tại trong danh mục' }), { error: 'permissions phải là mảng' })
   .max(ALL_PERMISSIONS.length);
+
+// Loại tài khoản nhân viên: COUNTER (tài khoản quầy) / EMPLOYEE (nhân viên)
+const staffType = z.enum(STAFF_TYPES, { error: `staffType chỉ nhận: ${STAFF_TYPES.join(', ')}` });
 
 const template = z.enum(TEMPLATE_KEYS, { error: `template chỉ nhận: ${TEMPLATE_KEYS.join(', ')}` });
 
@@ -71,6 +74,8 @@ export const createUserSchema = z.object({
   email,
   template: template.default('STAFF'),
   position: position.optional(),
+  // Không gửi -> EMPLOYEE (bỏ qua với tài khoản chủ quán)
+  staffType: staffType.default('EMPLOYEE'),
   // Không gửi -> dùng quyền mặc định của template
   permissions: permissionList.optional(),
   // Không gửi -> server tự sinh mật khẩu tạm đủ mạnh
@@ -80,7 +85,7 @@ export const createUserSchema = z.object({
 });
 
 export const updateUserSchema = z
-  .object({ fullName: fullName.optional(), phone: phone.optional(), position: position.nullable().optional() })
+  .object({ fullName: fullName.optional(), phone: phone.optional(), position: position.nullable().optional(), staffType: staffType.optional() })
   .refine((v) => Object.keys(v).length > 0, 'Cần ít nhất một trường để cập nhật');
 
 // Ma trận quyền: gửi DANH SÁCH QUYỀN THỰC TẾ mong muốn; server tự tính quyền cấp thêm / thu hồi

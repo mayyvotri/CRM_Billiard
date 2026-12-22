@@ -1,13 +1,17 @@
 import * as attendanceService from '../services/attendance.service.js';
+import { clientIp } from '../utils/clientIp.js';
 import { sendSuccess } from '../utils/response.js';
 
-// Chấm công nhân viên
+// Chấm công nhân viên. ctx: địa chỉ mạng thật (kiểm tra cùng Wi-Fi với máy của quán) + mã máy (X-Device-Id)
+const clockCtx = (req) => ({ actor: req.user, ip: clientIp(req), deviceId: req.get('X-Device-Id') ?? null, userAgent: req.get('User-Agent') ?? '' });
+const ctx = (req) => ({ actor: req.user, requestId: req.id });
+
 export async function qr(req, res) {
   res.set('Cache-Control', 'no-store');
-  return sendSuccess(res, attendanceService.getQr());
+  return sendSuccess(res, await attendanceService.getQr(new Date(), clockCtx(req)));
 }
 export async function scan(req, res) {
-  return sendSuccess(res, await attendanceService.scan(req.user, req.validated.body));
+  return sendSuccess(res, await attendanceService.scan(req.user, req.validated.body, new Date(), clockCtx(req)));
 }
 export async function myToday(req, res) {
   return sendSuccess(res, await attendanceService.getMyToday(req.user));
@@ -17,4 +21,23 @@ export async function myMonth(req, res) {
 }
 export async function dayBoard(req, res) {
   return sendSuccess(res, await attendanceService.getDayBoard(req.validated.query));
+}
+export async function createCorrection(req, res) {
+  return sendSuccess(res, await attendanceService.createCorrection(req.user, req.validated.body), { status: 201 });
+}
+export async function myRequests(req, res) {
+  return sendSuccess(res, await attendanceService.listMyRequests(req.user));
+}
+export async function listRequests(req, res) {
+  const { items, pending } = await attendanceService.listRequests(req.validated.query);
+  return sendSuccess(res, items, { meta: { pending } });
+}
+export async function approve(req, res) {
+  return sendSuccess(res, await attendanceService.approveRequest(req.validated.params.id, req.validated.body, ctx(req)));
+}
+export async function reject(req, res) {
+  return sendSuccess(res, await attendanceService.rejectRequest(req.validated.params.id, req.validated.body, ctx(req)));
+}
+export async function resetDevice(req, res) {
+  return sendSuccess(res, await attendanceService.resetDevice(req.validated.params.userId, ctx(req)));
 }

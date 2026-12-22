@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { ROLES } from '../utils/permissions.js';
+import { ROLES, STAFF_TYPES } from '../utils/permissions.js';
 
 // Collection users: tài khoản đăng nhập (tài liệu mục 7, 7.3).
 // PENDING_VERIFICATION: đã đăng ký, chưa nhập mã xác thực email -> chưa được đăng nhập.
@@ -48,6 +48,17 @@ const userSchema = new mongoose.Schema(
 
     // Nhiều quán: chủ quán (BOSS) / nhân viên (STAFF) thuộc đúng 1 quán; ADMIN và khách hàng = null
     storeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Store', default: null },
+    // Chỉ role STAFF: COUNTER = tài khoản quầy, EMPLOYEE = nhân viên (null = chưa đặt → coi là EMPLOYEE). Xem utils/permissions.js
+    staffType: { type: String, enum: [...STAFF_TYPES, null], default: null },
+    // Chấm công (22/12/2026): máy (điện thoại / máy tính bảng) đã gắn với tài khoản – lưu sha256 mã máy, không lưu mã gốc.
+    // Nhân viên: máy dùng để quét; Máy chấm công: máy hiện mã. Chủ quán "Đổi máy chấm công" = xoá để gắn máy mới.
+    attendanceDevice: {
+      hash: { type: String, default: null },
+      label: { type: String, default: null }, // vd "iPhone · Safari"
+      boundAt: { type: Date, default: null },
+    },
+    // Mạng Internet của quán mà máy hiện mã QR đang dùng (ghi mỗi lần lấy mã), để kiểm tra nhân viên quét cùng mạng
+    kioskNetworks: { type: [{ _id: false, net: String, seenAt: Date }], default: [] },
     // Khách hàng: quán đang chọn gần nhất (mỗi quán là 1 thẻ hội viên riêng trong customers)
     lastStoreId: { type: mongoose.Schema.Types.ObjectId, ref: 'Store', default: null },
   },

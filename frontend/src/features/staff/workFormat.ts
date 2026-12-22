@@ -3,6 +3,8 @@ import { fmtTime } from '../customer/format'
 // Định dạng + ngày tháng dùng chung cho lịch làm việc và chấm công (ngày dạng YYYY-MM-DD theo giờ VN)
 
 export const fmtDuration = (minutes: number) => `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}`
+// Tăng ca: dưới 1 giờ ghi "45 phút" cho dễ đọc
+export const fmtOvertime = (minutes: number) => (minutes < 60 ? `${minutes} phút` : fmtDuration(minutes))
 export const fmtRange = (start: string | null, end: string | null) => (start ? `${fmtTime(start)} – ${end ? fmtTime(end) : '…'}` : 'Ngoài lịch')
 
 export const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)

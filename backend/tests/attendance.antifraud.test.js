@@ -1,0 +1,223 @@
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import request from 'supertest';
+import { startTestDB, stopTestDB, clearDB, signToken } from './setup.js';
+import app from '../src/app.js';
+import { Attendance } from '../src/models/Attendance.js';
+import { AttendanceRequest } from '../src/models/AttendanceRequest.js';
+import { AuditLog } from '../src/models/AuditLog.js';
+import { Notification } from '../src/models/Notification.js';
+import { Shift } from '../src/models/Shift.js';
+import { User } from '../src/models/User.js';
+import { currentQr, getQr, payOf, scan } from '../src/services/attendance.service.js';
+import { networkOf } from '../src/utils/clientIp.js';
+
+// Chống chấm công gian lận (22/12/2026): cùng mạng với máy của quán, gắn 1 máy, giờ công trong khung ca,
+// tăng ca + sửa công do chủ quán duyệt, loại tài khoản Máy chấm công.
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const STORE_IP = '203.0.113.7';
+const HOME_IP = '198.51.100.20';
+let staff;
+let boss;
+const auth = (u, permissions = []) => `Bearer ${signToken({ role: u.role, userId: u._id, permissions })}`;
+const actor = (u) => ({ id: u._id.toString(), role: u.role, staffType: u.staffType ?? undefined });
+const reasonIs = (reason) => (e) => e.details?.[0]?.reason === reason;
+const PHONE = 'iphone-cua-mai-0001';
+const kiosk = (t, ip = STORE_IP) => getQr(t, { actor: actor(boss), ip });
+const clock = (u, action, t, { ip = STORE_IP, deviceId = PHONE } = {}) => scan(actor(u), { token: currentQr(t).token, action }, t, { ip, deviceId });
+const plan = (start, end) =>
+  Shift.create({ name: 'Ca tối', shiftDate: new Date(start.getTime() + 7 * HOUR).toISOString().slice(0, 10), startAt: start, plannedStartAt: start, plannedEndAt: end, staffIds: [staff._id], scheduledBy: boss._id, status: 'SCHEDULED' });
+const START = new Date('2026-12-22T09:00:00.000Z'); // 16:00 giờ VN
+const END = new Date('2026-12-22T16:00:00.000Z'); // 23:00 giờ VN
+
+describe('Chấm công: chống gian lận', () => {
+  before(startTestDB);
+  after(stopTestDB);
+  beforeEach(async () => {
+    await clearDB();
+    staff = await User.create({ fullName: 'Lê Mai', email: 'mai@t.vn', role: 'STAFF', status: 'ACTIVE' });
+    boss = await User.create({ fullName: 'Chủ quán', email: 'boss@t.vn', role: 'BOSS', status: 'ACTIVE' });
+  });
+
+  it('mạng: IPv4 cả địa chỉ, IPv6 theo /64, ::ffff:x = IPv4', () => {
+    assert.equal(networkOf('::ffff:203.0.113.7'), 'v4:203.0.113.7');
+    assert.equal(networkOf('2001:ee0:4f12:a1b0::1'), networkOf('2001:0ee0:4f12:a1b0:9c3d:1:2:3'));
+    assert.notEqual(networkOf('2001:ee0:4f12:a1b0::1'), networkOf('2001:ee0:4f12:a1b1::1'));
+    assert.equal(networkOf('abc'), null);
+  });
+
+  it('ở nhà (khác mạng máy của quán) → NOT_STORE_NETWORK, máy KHÔNG bị gắn; máy của quán không lấy mã quá 5 phút → chặn', async () => {
+    const t = new Date(START.getTime() + 5 * MIN);
+    await kiosk(t);
+    await assert.rejects(clock(staff, 'IN', t, { ip: HOME_IP }), reasonIs('NOT_STORE_NETWORK'));
+    assert.equal((await User.findById(staff._id)).attendanceDevice.hash, null);
+    // Ảnh mã được gửi về nhà nhưng máy quán đã tắt 6 phút → cũng không chấm được dù đúng mạng
+    await assert.rejects(clock(staff, 'IN', new Date(t.getTime() + 6 * MIN)), reasonIs('NOT_STORE_NETWORK'));
+    await kiosk(t);
+    assert.equal((await clock(staff, 'IN', t)).status, 'OPEN');
+    // Tan ca ở nhà cũng bị chặn
+    await assert.rejects(clock(staff, 'OUT', new Date(t.getTime() + HOUR), { ip: HOME_IP }), reasonIs('NOT_STORE_NETWORK'));
+  });
+
+  it('gắn máy: lần đầu gắn máy đang dùng; máy khác bị chặn; chủ quán đổi máy → máy mới gắn được (có audit)', async () => {
+    const t = new Date(START.getTime() + 5 * MIN);
+    await kiosk(t);
+    await clock(staff, 'IN', t);
+    const u = await User.findById(staff._id);
+    assert.ok(u.attendanceDevice.hash && u.attendanceDevice.hash !== PHONE);
+    await assert.rejects(clock(staff, 'OUT', new Date(t.getTime() + 2 * MIN), { deviceId: 'may-cua-ban-dong-nghiep' }), reasonIs('DEVICE_NOT_REGISTERED'));
+    await assert.rejects(clock(staff, 'OUT', new Date(t.getTime() + 2 * MIN), { deviceId: 'ngan' }), reasonIs('DEVICE_REQUIRED'));
+    const reset = await request(app).delete(`/api/v1/attendance/devices/${staff._id}`).set('Authorization', auth(boss));
+    assert.equal(reset.status, 200);
+    assert.ok(await AuditLog.exists({ action: 'ATTENDANCE_DEVICE_RESET', entityId: staff._id }));
+    assert.equal((await clock(staff, 'OUT', new Date(t.getTime() + 3 * MIN), { deviceId: 'iphone-moi-cua-mai-02' })).status, 'CLOSED');
+    // Nhân viên không tự đổi máy được
+    assert.equal((await request(app).delete(`/api/v1/attendance/devices/${staff._id}`).set('Authorization', auth(staff))).status, 403);
+  });
+
+  it('chỉ tài khoản "Nhân viên" chấm công: tài khoản quầy / Máy chấm công → 403', async () => {
+    for (const staffType of ['COUNTER', 'KIOSK']) {
+      const u = await User.create({ fullName: staffType, email: `${staffType}@t.vn`, role: 'STAFF', staffType, status: 'ACTIVE' });
+      await assert.rejects(clock(u, 'IN', START), (e) => e.code === 'FORBIDDEN');
+    }
+  });
+
+  it('Máy chấm công: chỉ hiện mã, gắn với 1 máy (máy khác bị chặn); không làm việc quầy', async () => {
+    const k = await User.create({ fullName: 'Máy quầy', email: 'kiosk@t.vn', role: 'STAFF', staffType: 'KIOSK', status: 'ACTIVE' });
+    const qr = (deviceId) => request(app).get('/api/v1/attendance/qr').set('Authorization', auth(k)).set('X-Device-Id', deviceId);
+    assert.equal((await qr('may-tinh-bang-quay-01')).status, 200);
+    const other = await qr('dien-thoai-o-nha-0001');
+    assert.equal(other.status, 409);
+    assert.equal(other.body.error.details[0].reason, 'DEVICE_NOT_REGISTERED');
+    assert.equal((await request(app).get('/api/v1/customers').set('Authorization', auth(k))).status, 403);
+    assert.equal((await request(app).get('/api/v1/staff/dashboard').set('Authorization', auth(k))).status, 403);
+  });
+
+  it('giờ công chỉ trong khung ca (đến sớm / về muộn không tự cộng); ngoài khung ≥ 15 phút → yêu cầu tăng ca + báo chủ quán', async () => {
+    await plan(START, END);
+    const tIn = new Date(START.getTime() - 40 * MIN); // đến sớm 40 phút
+    await kiosk(tIn);
+    await clock(staff, 'IN', tIn);
+    const tOut = new Date(END.getTime() + 2 * HOUR); // về nhà rồi mới tan ca (giả sử vẫn ở quán) → 2 giờ sau giờ kết thúc
+    await kiosk(tOut);
+    const a = await clock(staff, 'OUT', tOut);
+    assert.equal(a.workedMinutes, 7 * 60 + 15); // 16:00 → 23:15
+    assert.equal(a.overtimeMinutes, 40 + 105);
+    assert.deepEqual(a.flags, ['OVERTIME_PENDING']);
+    const req = await AttendanceRequest.findOne({ type: 'OVERTIME' });
+    assert.equal(req.minutes, 145);
+    assert.equal(req.status, 'PENDING');
+    const n = await Notification.findOne({ userId: boss._id });
+    assert.equal(n.title, 'Yêu cầu tăng ca chờ duyệt');
+    assert.match(n.message, /Lê Mai xin tính 145 phút tăng ca/);
+  });
+
+  it('ngoài khung < 15 phút: không thành tăng ca; làm ngoài lịch: tính hết + cờ OFF_SCHEDULE', async () => {
+    assert.deepEqual(payOf({ checkInAt: START, plannedStartAt: START, plannedEndAt: END }, new Date(END.getTime() + 20 * MIN)), { worked: 7 * 60 + 15, extra: 5 });
+    const t = new Date(START.getTime() + 5 * MIN);
+    await kiosk(t);
+    const a = await clock(staff, 'IN', t);
+    assert.deepEqual(a.flags, ['OFF_SCHEDULE']);
+    const tOut = new Date(t.getTime() + 3 * HOUR);
+    await kiosk(tOut);
+    const out = await clock(staff, 'OUT', tOut);
+    assert.equal(out.workedMinutes, 180);
+    assert.equal(await AttendanceRequest.countDocuments(), 0);
+  });
+
+  describe('duyệt sửa công / tăng ca (API)', () => {
+    const STAFF = () => auth(staff);
+    const BOSS = () => auth(boss);
+
+    // Sửa công dùng giờ thật của máy chủ (không nhận giờ ở tương lai) → lượt quên tan ca phải nằm trong quá khứ
+    const PS = new Date(Date.now() - 3 * 24 * HOUR);
+    const PE = new Date(PS.getTime() + 7 * HOUR);
+    async function missingOut() {
+      await plan(PS, PE);
+      return Attendance.create({ userId: staff._id, workDate: '2026-12-19', plannedStartAt: PS, plannedEndAt: PE, checkInAt: PS, status: 'MISSING_OUT' });
+    }
+
+    it('nhân viên gửi sửa công → chủ quán thấy + duyệt → CLOSED, giờ công theo khung ca, cờ CORRECTED, nhân viên nhận thông báo', async () => {
+      const a = await missingOut();
+      const send = (body) => request(app).post('/api/v1/attendance/requests').set('Authorization', STAFF()).send(body);
+      const bad = await send({ attendanceId: a._id.toString(), checkOutAt: new Date(PS.getTime() - MIN).toISOString(), reason: 'Quên chấm' });
+      assert.equal(bad.status, 400);
+      const res = await send({ attendanceId: a._id.toString(), checkOutAt: new Date(PE.getTime() + HOUR).toISOString(), reason: 'Điện thoại hết pin' });
+      assert.equal(res.status, 201);
+      assert.equal(res.body.data.type, 'CORRECTION');
+      const dup = await send({ attendanceId: a._id.toString(), checkOutAt: PE.toISOString(), reason: 'Gửi lại' });
+      assert.equal(dup.status, 409);
+      assert.equal(dup.body.error.details[0].reason, 'REQUEST_PENDING');
+      assert.equal((await Notification.findOne({ userId: boss._id })).title, 'Yêu cầu sửa công chờ duyệt');
+
+      const list = await request(app).get('/api/v1/attendance/requests').set('Authorization', BOSS());
+      assert.equal(list.status, 200);
+      assert.equal(list.body.meta.pending, 1);
+      assert.equal(list.body.data[0].staff.fullName, 'Lê Mai');
+      assert.equal(list.body.data[0].attendance.status, 'MISSING_OUT');
+
+      const ok = await request(app).post(`/api/v1/attendance/requests/${res.body.data.id}/approve`).set('Authorization', BOSS()).send({});
+      assert.equal(ok.status, 200);
+      assert.equal(ok.body.data.status, 'APPROVED');
+      const after = await Attendance.findById(a._id);
+      assert.equal(after.status, 'CLOSED');
+      assert.equal(after.workedMinutes, 7 * 60 + 15); // về muộn 1 giờ nhưng chỉ tính tới hết ca + 15 phút
+      assert.deepEqual(after.flags, ['CORRECTED']);
+      assert.ok(await AuditLog.exists({ action: 'ATTENDANCE_CORRECTION_APPROVE' }));
+      assert.equal((await Notification.findOne({ userId: staff._id })).title, 'Đơn sửa công đã được duyệt');
+      const again = await request(app).post(`/api/v1/attendance/requests/${res.body.data.id}/approve`).set('Authorization', BOSS()).send({});
+      assert.equal(again.status, 409);
+      const mine = await request(app).get('/api/v1/attendance/requests/me').set('Authorization', STAFF());
+      assert.equal(mine.body.data[0].status, 'APPROVED');
+    });
+
+    it('từ chối sửa công cần lý do; lượt vẫn "Quên tan ca"; lượt đã đóng không sửa công được', async () => {
+      const a = await missingOut();
+      const res = await request(app).post('/api/v1/attendance/requests').set('Authorization', STAFF()).send({ attendanceId: a._id.toString(), checkOutAt: PE.toISOString(), reason: 'Quên chấm' });
+      const url = `/api/v1/attendance/requests/${res.body.data.id}/reject`;
+      assert.equal((await request(app).post(url).set('Authorization', BOSS()).send({})).status, 400);
+      const rj = await request(app).post(url).set('Authorization', BOSS()).send({ note: 'Camera thấy về lúc 22h' });
+      assert.equal(rj.status, 200);
+      assert.equal((await Attendance.findById(a._id)).status, 'MISSING_OUT');
+      assert.equal((await Notification.findOne({ userId: staff._id })).message, 'Lý do: Camera thấy về lúc 22h');
+      const closed = await Attendance.create({ userId: staff._id, workDate: '2026-12-18', checkInAt: new Date(PS - 24 * HOUR), checkOutAt: new Date(PE - 24 * HOUR), status: 'CLOSED' });
+      const no = await request(app).post('/api/v1/attendance/requests').set('Authorization', STAFF()).send({ attendanceId: closed._id.toString(), checkOutAt: PE.toISOString(), reason: 'Thử' });
+      assert.equal(no.status, 409);
+      assert.equal(no.body.error.details[0].reason, 'NOT_MISSING_OUT');
+    });
+
+    it('duyệt tăng ca → cộng phút vào giờ công; từ chối → giữ nguyên; nhân viên không duyệt được, không tự duyệt của mình', async () => {
+      await plan(START, END);
+      await kiosk(START);
+      await clock(staff, 'IN', START);
+      const tOut = new Date(END.getTime() + HOUR);
+      await kiosk(tOut);
+      await clock(staff, 'OUT', tOut);
+      const req = await AttendanceRequest.findOne({ type: 'OVERTIME' });
+      assert.equal(req.minutes, 45);
+      assert.equal((await request(app).post(`/api/v1/attendance/requests/${req._id}/approve`).set('Authorization', STAFF()).send({})).status, 403);
+      const manager = auth(staff, ['shift.manage']);
+      const self = await request(app).post(`/api/v1/attendance/requests/${req._id}/approve`).set('Authorization', manager).send({});
+      assert.equal(self.status, 403);
+      const ok = await request(app).post(`/api/v1/attendance/requests/${req._id}/approve`).set('Authorization', BOSS()).send({ note: 'Dọn kho' });
+      assert.equal(ok.status, 200);
+      const a = await Attendance.findById(req.attendanceId);
+      assert.equal(a.workedMinutes, 7 * 60 + 15 + 45);
+      assert.deepEqual(a.flags, ['OVERTIME_APPROVED']);
+      assert.equal((await Notification.findOne({ userId: staff._id })).message, 'Đã cộng 45 phút tăng ca vào giờ công. Ghi chú: Dọn kho');
+    });
+
+    it('bảng công: cờ + số cần xem lại', async () => {
+      await plan(START, END);
+      await kiosk(START);
+      await clock(staff, 'IN', START);
+      await kiosk(new Date(END.getTime() + HOUR));
+      await clock(staff, 'OUT', new Date(END.getTime() + HOUR));
+      const b = await request(app).get('/api/v1/attendance?date=2026-12-22').set('Authorization', BOSS());
+      assert.equal(b.body.data.summary.review, 1);
+      assert.deepEqual(b.body.data.rows[0].flags, ['OVERTIME_PENDING']);
+      assert.equal(b.body.data.rows[0].overtimeMinutes, 45);
+    });
+  });
+});

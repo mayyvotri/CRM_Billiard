@@ -6,7 +6,7 @@ import { server } from '../../test/setup'
 import StaffDashboard, { AUTO_REFRESH_MS } from './StaffDashboard'
 
 const DASHBOARD_URL = '/api/v1/staff/dashboard'
-const staffUser = { fullName: 'Trần Thảo', role: 'STAFF' }
+const staffUser = { fullName: 'Trần Thảo', role: 'STAFF', staffType: 'COUNTER' as const }
 const H = 3_600_000
 const iso = (msFromNow: number) => new Date(Date.now() + msFromNow).toISOString()
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { resetAttendanceDevice } from '../../api/attendance'
 import { ApiError } from '../../api/client'
 import {
   createUser,
@@ -9,8 +10,9 @@ import {
   updateUser,
   updateUserPermissions,
   updateUserStatus,
+  STAFF_TYPE_LABEL,
 } from '../../api/users'
-import type { PermissionCatalog, PermissionFlag, StaffTemplate, StaffUser, UserSession } from '../../api/users'
+import type { StaffType, PermissionCatalog, PermissionFlag, StaffTemplate, StaffUser, UserSession } from '../../api/users'
 import { Icon } from '../../components/Icon'
 import { EMAIL_RE, PASSWORD_RULES, isVnPhone } from '../../utils/validators'
 import { fmtRelative, fmtDate, fmtTime } from '../customer/format'
@@ -75,6 +77,13 @@ const sectionTitle = 'text-caption font-bold tracking-wider text-primary upperca
 
 // ---------------------------------------------------------------- Ngăn kéo thêm / sửa
 
+// Loại tài khoản nhân viên (22/12/2026): mỗi loại 1 dashboard, không chuyển qua lại được
+const STAFF_TYPE_CARDS: { key: StaffType; icon: string; hint: string }[] = [
+  { key: 'EMPLOYEE', icon: 'badge', hint: 'Tài khoản riêng: chấm công, lịch làm việc' },
+  { key: 'COUNTER', icon: 'point_of_sale', hint: 'Máy ở quầy: quét voucher, hội viên, trao quà' },
+  { key: 'KIOSK', icon: 'qr_code_2', hint: 'Máy tính bảng ở quán: chỉ hiện mã QR chấm công' },
+]
+
 type DrawerMode = { kind: 'create' } | { kind: 'edit'; user: StaffUser }
 type FormField = 'fullName' | 'phone' | 'email' | 'position' | 'tempPassword'
 type FieldErrors = Partial<Record<FormField, string>>
@@ -92,6 +101,8 @@ export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onCl
   const [email, setEmail] = useState(editing?.email ?? '')
   const [position, setPosition] = useState(editing?.position ?? '')
   const [template, setTemplate] = useState<StaffTemplate>(editing?.template ?? 'STAFF')
+  // Loại tài khoản (chỉ nhân viên): tài khoản quầy → Dashboard Quầy; nhân viên → Dashboard Nhân viên (mặc định)
+  const [staffType, setStaffType] = useState<StaffType>(editing?.staffType ?? 'EMPLOYEE')
   const [tempPassword, setTempPassword] = useState(() => (editing ? '' : randomTempPassword()))
   const [requireChange, setRequireChange] = useState(true)
   const [perms, setPerms] = useState<Set<string> | null>(editing ? new Set(editing.permissions) : null)
@@ -192,7 +203,7 @@ export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onCl
           email: email.trim(),
           template,
           ...(position.trim() ? { position: position.trim() } : {}),
-          ...(isBossTarget ? {} : { permissions }),
+          ...(isBossTarget ? {} : { permissions, staffType }),
           tempPassword,
           requirePasswordChange: requireChange,
           sendCredentials: true,
@@ -203,10 +214,11 @@ export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onCl
       // Sửa: hồ sơ và ma trận quyền là 2 API riêng, chỉ gọi phần có thay đổi
       let user = editing
       let changed = false
-      const profile: { fullName?: string; phone?: string; position?: string | null } = {}
+      const profile: { fullName?: string; phone?: string; position?: string | null; staffType?: StaffType } = {}
       if (fullName.trim() !== editing.fullName) profile.fullName = fullName.trim()
       if (phone.replace(/[\s.-]/g, '') !== (editing.phone ?? '')) profile.phone = phone.trim()
       if (position.trim() !== (editing.position ?? '')) profile.position = position.trim() || null
+      if (editing.role === 'STAFF' && staffType !== (editing.staffType ?? 'EMPLOYEE')) profile.staffType = staffType
       if (Object.keys(profile).length) {
         const r = await updateUser(editing.id, profile)
         user = r.user
@@ -295,6 +307,42 @@ export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onCl
                 <input id="staff-position" value={position} onChange={(e) => setPosition(e.target.value)} placeholder="Thu ngân ca tối" {...a11y('staff-position', errors.position)} className={fieldCls(!!errors.position)} />
               </Field>
             </div>
+            {!isBossTarget && !bossLocked && (
+              <div className="space-y-1">
+                <span id="staff-type-label" className="text-body-sm font-semibold text-on-surface">
+                  Loại tài khoản
+                </span>
+                <div role="radiogroup" aria-labelledby="staff-type-label" className="grid grid-cols-1 gap-space-sm sm:grid-cols-3">
+                  {STAFF_TYPE_CARDS.map((c) => {
+                    const active = staffType === c.key
+                    return (
+                      <button
+                        key={c.key}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setStaffType(c.key)}
+                        className={`flex cursor-pointer items-start gap-2 rounded-xl p-space-sm text-left transition-all ${
+                          active ? 'bg-primary-container/5 ring-2 ring-primary-container' : 'bg-surface-container-low hover:bg-surface-container'
+                        }`}
+                      >
+                        <Icon name={c.icon} size={20} className={active ? 'text-primary-container' : 'text-on-surface-variant'} />
+                        <span>
+                          <span className={`block text-body-sm font-bold ${active ? 'text-primary-container' : 'text-on-surface'}`}>{STAFF_TYPE_LABEL[c.key]}</span>
+                          <span className="block text-caption text-on-surface-variant">{c.hint}</span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                {editing && editing.role === 'STAFF' && staffType !== (editing.staffType ?? 'EMPLOYEE') && (
+                  <p role="note" className="text-caption text-tertiary">
+                    Đổi loại tài khoản sẽ đăng xuất nhân viên này khỏi mọi thiết bị; lần đăng nhập sau vào đúng dashboard mới.
+                  </p>
+                )}
+                {editing && editing.role === 'STAFF' && (editing.staffType ?? 'EMPLOYEE') !== 'COUNTER' && <AttendanceDeviceBox user={editing} />}
+              </div>
+            )}
           </section>
 
           {/* 2. Vai trò chính */}
@@ -804,5 +852,64 @@ export function SessionsDialog({ user, onClose }: { user: StaffUser; onClose: ()
         </table>
       )}
     </Modal>
+  )
+}
+
+// ---------------------------------------------------------------- Máy chấm công đã gắn
+
+// Mỗi nhân viên (và mỗi Máy chấm công) chỉ chấm công / hiện mã trên 1 máy. Đổi điện thoại, xoá dữ liệu trình duyệt…
+// → chủ quán bấm "Đổi máy chấm công": bỏ máy cũ, lần chấm công sau gắn máy mới.
+function AttendanceDeviceBox({ user }: { user: StaffUser }) {
+  const [device, setDevice] = useState(user.attendanceDevice ?? null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  async function reset() {
+    setBusy(true)
+    setError(null)
+    try {
+      await resetAttendanceDevice(user.id)
+      setDevice(null)
+      setMsg('Đã bỏ máy cũ. Lần chấm công tiếp theo sẽ gắn máy mới.')
+    } catch (err) {
+      setError(genericError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div aria-label="Máy chấm công" className="mt-space-sm flex flex-wrap items-center justify-between gap-space-sm rounded-xl bg-surface-container-low p-space-sm">
+      <div className="flex items-start gap-2">
+        <Icon name="smartphone" size={20} className="text-on-surface-variant" />
+        <div>
+          <p className="text-body-sm font-semibold text-on-surface">Máy chấm công</p>
+          <p className="text-caption text-on-surface-variant">
+            {device ? `${device.label ?? 'Thiết bị'}${device.boundAt ? ` · gắn từ ${fmtDate(device.boundAt)}` : ''}` : 'Chưa gắn máy: lần chấm công đầu tiên sẽ gắn máy đang dùng'}
+          </p>
+          {msg && (
+            <p role="status" className="text-caption text-emerald-400">
+              {msg}
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="text-caption text-error">
+              {error}
+            </p>
+          )}
+        </div>
+      </div>
+      {device && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void reset()}
+          className="cursor-pointer rounded-lg bg-surface-container px-3 py-1.5 text-body-sm font-semibold text-primary hover:bg-surface-container-high disabled:cursor-wait disabled:opacity-60"
+        >
+          {busy ? 'Đang đổi…' : 'Đổi máy chấm công'}
+        </button>
+      )}
+    </div>
   )
 }

@@ -172,6 +172,7 @@ paths:
               email: minh.pham@diemhenbilliards.vn
               template: STAFF
               position: Thu ngân ca tối
+              staffType: COUNTER
               requirePasswordChange: true
               sendCredentials: true
       responses:
@@ -329,6 +330,7 @@ paths:
                 fullName: { type: string, minLength: 2, maxLength: 100 }
                 phone: { type: string }
                 position: { type: [string, 'null'], maxLength: 60 }
+                staffType: { type: string, enum: [COUNTER, EMPLOYEE, KIOSK], description: 'Chỉ tài khoản nhân viên (chủ quán → 400). Đổi loại → đăng xuất mọi phiên của nhân viên đó' }
             example: { fullName: Lê Thị Mai, position: Thu ngân ca tối }
       responses:
         '200':
@@ -532,6 +534,8 @@ components:
         template: { type: string, enum: [BOSS, STAFF, MANAGER] }
         templateLabel: { type: string, example: Thu ngân / Staff }
         position: { type: [string, 'null'] }
+        staffType: { type: [string, 'null'], enum: [COUNTER, EMPLOYEE, KIOSK, null], description: 'Chỉ nhân viên (STAFF): COUNTER = tài khoản quầy (Dashboard Quầy, việc quầy), EMPLOYEE = nhân viên (Dashboard Nhân viên, chấm công; máy chủ chặn API quầy → 403). KIOSK = Máy chấm công (chỉ hiện mã QR chấm công, quyền attendance.kiosk). Tài khoản cũ chưa đặt = EMPLOYEE. Chủ quán: null' }
+        attendanceDevice: { type: ['object', 'null'], description: 'Máy chấm công đã gắn (null = chưa gắn; đổi máy: DELETE /attendance/devices/{id})', properties: { label: { type: [string, 'null'], example: 'iPhone · Safari' }, boundAt: { type: [string, 'null'], format: date-time } } }
         permissions: { type: array, items: { type: string }, description: Quyền thực tế (đã sắp xếp) }
         extraPermissions: { type: array, items: { type: string } }
         revokedPermissions: { type: array, items: { type: string } }
@@ -572,6 +576,7 @@ components:
         email: { type: string, format: email, description: Email công việc (dùng để đăng nhập) }
         template: { type: string, enum: [BOSS, STAFF, MANAGER], default: STAFF }
         position: { type: string, maxLength: 60 }
+        staffType: { type: string, enum: [COUNTER, EMPLOYEE, KIOSK], default: EMPLOYEE, description: 'Loại tài khoản (bỏ qua với chủ quán)' }
         permissions: { type: array, items: { type: string } }
         tempPassword: { type: string, description: 'Theo quy tắc mật khẩu; bỏ trống để server tự sinh' }
         requirePasswordChange: { type: boolean, default: true }
@@ -629,6 +634,7 @@ components:
         template: STAFF
         templateLabel: Thu ngân / Staff
         position: Thu ngân ca tối
+        staffType: COUNTER
         permissions: [customer.read, customer.write, invoice.attachCustomer, invoice.cancel, invoice.create, invoice.pay, invoice.update, report.shift, reward.verify, voucher.verify]
         extraPermissions: []
         revokedPermissions: []

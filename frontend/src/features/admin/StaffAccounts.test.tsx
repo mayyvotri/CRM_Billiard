@@ -293,6 +293,10 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     await user.type(within(drawer).getByLabelText(/Số điện thoại liên hệ/), '0918 234 567')
     await user.type(within(drawer).getByLabelText(/Email công việc/), 'minh@diemhen.vn')
     await user.click(within(drawer).getByLabelText(/Hủy hóa đơn/)) // thu hồi 1 quyền mặc định
+    // Loại tài khoản: mặc định Nhân viên → chọn Tài khoản quầy
+    const kind = within(drawer).getByRole('radiogroup', { name: 'Loại tài khoản' })
+    expect(within(kind).getByRole('radio', { name: /^Nhân viên/ })).toHaveAttribute('aria-checked', 'true')
+    await user.click(within(kind).getByRole('radio', { name: /^Tài khoản quầy/ }))
     const tempPassword = (within(drawer).getByLabelText('Mật khẩu tạm thời') as HTMLInputElement).value
     const before = calls.list.length
     await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Gửi thông tin' }))
@@ -306,6 +310,7 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
       email: 'minh@diemhen.vn',
       template: 'STAFF',
       permissions: STAFF_DEFAULT.filter((p) => p !== 'invoice.cancel').sort(),
+      staffType: 'COUNTER',
       tempPassword,
       requirePasswordChange: true,
       sendCredentials: true,
@@ -422,6 +427,48 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     expect(patches[0].body).toEqual({ position: 'Thu ngân ca tối' })
   })
 
+  it('đổi loại tài khoản Nhân viên → Tài khoản quầy: báo sẽ đăng xuất, PATCH hồ sơ chỉ gửi staffType; danh sách gắn nhãn "Tài khoản quầy"', async () => {
+    useApi()
+    const patches: unknown[] = []
+    server.use(
+      http.patch(`${API}/:id`, async ({ request }) => {
+        patches.push(await request.json())
+        return ok({ ...mai, staffType: 'COUNTER' }, { changed: true })
+      }),
+    )
+    const { user } = renderPage()
+    await screen.findByText('Lê Thị Mai')
+    await user.click(screen.getByRole('button', { name: 'Chỉnh sửa Lê Thị Mai' }))
+    const drawer = screen.getByRole('dialog', { name: 'Chỉnh Sửa Nhân Viên & Phân Quyền' })
+    await within(drawer).findByLabelText(/Xem danh sách & tra cứu hội viên/)
+    const kind = within(drawer).getByRole('radiogroup', { name: 'Loại tài khoản' })
+    expect(within(drawer).queryByRole('note')).not.toBeInTheDocument()
+    await user.click(within(kind).getByRole('radio', { name: /^Tài khoản quầy/ }))
+    expect(within(drawer).getByRole('note')).toHaveTextContent('đăng xuất nhân viên này khỏi mọi thiết bị')
+    await user.click(within(drawer).getByRole('button', { name: 'Lưu thay đổi' }))
+    await waitFor(() => expect(patches).toEqual([{ staffType: 'COUNTER' }]))
+  })
+
+  it('có 3 loại tài khoản (thêm Máy chấm công); "Đổi máy chấm công" gọi DELETE và báo máy cũ đã bỏ', async () => {
+    const withDevice = { ...mai, staffType: 'EMPLOYEE', attendanceDevice: { label: 'iPhone · Safari', boundAt: '2026-12-01T03:00:00.000Z' } }
+    useApi({ list: () => ok([withDevice], { page: 1, limit: 10, total: 1, summary: SUMMARY, securityPolicy: { bossTwoFactorRequired: true } }) })
+    let deleted = ''
+    server.use(http.delete('/api/v1/attendance/devices/:id', ({ params }) => ((deleted = String(params.id)), ok({ reset: true }))))
+    const { user } = renderPage()
+    await screen.findByText('Lê Thị Mai')
+    await user.click(screen.getByRole('button', { name: 'Chỉnh sửa Lê Thị Mai' }))
+    const drawer = screen.getByRole('dialog', { name: 'Chỉnh Sửa Nhân Viên & Phân Quyền' })
+    const kind = within(drawer).getByRole('radiogroup', { name: 'Loại tài khoản' })
+    expect(within(kind).getAllByRole('radio')).toHaveLength(3)
+    expect(within(kind).getByRole('radio', { name: /^Máy chấm công/ })).toBeInTheDocument()
+    const box = within(drawer).getByLabelText('Máy chấm công')
+    expect(box).toHaveTextContent('iPhone · Safari')
+    await user.click(within(box).getByRole('button', { name: 'Đổi máy chấm công' }))
+    expect(await within(box).findByRole('status')).toHaveTextContent('Đã bỏ máy cũ')
+    expect(deleted).toBe(withDevice.id)
+    expect(within(box).queryByRole('button', { name: 'Đổi máy chấm công' })).not.toBeInTheDocument()
+  })
+
   it('tài khoản BOSS: ma trận chỉ xem, không gọi PATCH quyền', async () => {
     useApi()
     const spy = vi.fn()
@@ -431,6 +478,7 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     await user.click(screen.getByRole('button', { name: 'Chỉnh sửa Trần Hoàng Long' }))
     const drawer = screen.getByRole('dialog', { name: 'Chỉnh Sửa Nhân Viên & Phân Quyền' })
     await within(drawer).findByText('Tài khoản BOSS luôn có toàn quyền hệ thống.')
+    expect(within(drawer).queryByRole('radiogroup', { name: 'Loại tài khoản' })).not.toBeInTheDocument()
     expect(within(drawer).getByLabelText(/Xem danh sách & tra cứu hội viên/)).toBeDisabled()
     await user.click(within(drawer).getByRole('button', { name: 'Lưu thay đổi' }))
     expect(await screen.findByText('Không có thay đổi nào để lưu.')).toBeInTheDocument()

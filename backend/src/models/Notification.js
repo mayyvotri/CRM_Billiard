@@ -15,7 +15,7 @@ export const NOTIFICATION_TYPES = [
 ];
 
 // Loại đối tượng liên quan: giúp giao diện mở đúng màn khi bấm vào thông báo
-export const NOTIFICATION_REFERENCE_TYPES = ['POINT_TRANSACTION', 'REWARD_REDEMPTION', 'CUSTOMER_VOUCHER', 'CAMPAIGN', 'POINT_ADJUSTMENT_REQUEST', 'INVOICE', 'CUSTOMER', 'ALERT'];
+export const NOTIFICATION_REFERENCE_TYPES = ['POINT_TRANSACTION', 'REWARD_REDEMPTION', 'CUSTOMER_VOUCHER', 'CAMPAIGN', 'POINT_ADJUSTMENT_REQUEST', 'INVOICE', 'CUSTOMER', 'ALERT', 'ATTENDANCE_REQUEST'];
 
 const notificationSchema = new mongoose.Schema(
   {

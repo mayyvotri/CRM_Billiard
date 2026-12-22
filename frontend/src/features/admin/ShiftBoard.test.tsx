@@ -25,6 +25,7 @@ beforeEach(() => {
     http.get('/api/v1/shifts', () => ok(shifts)),
     http.get('/api/v1/users', () => ok([{ id: 's1', fullName: 'Lê Mai', role: 'STAFF', position: 'Thu ngân' }, { id: 'b1', fullName: 'Chủ quán', role: 'BOSS', position: null }], { page: 1, limit: 100, total: 2 })),
     http.get('/api/v1/notifications', () => ok([], { page: 1, limit: 5, total: 0, unread: 0 })),
+    http.get('/api/v1/attendance/requests', () => ok([], { pending: 0 })),
   )
 })
 

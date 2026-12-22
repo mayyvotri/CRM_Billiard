@@ -266,7 +266,7 @@ describe('Nhiều quán – tách dữ liệu giữa các quán', () => {
     const a = await openStore('Quán A');
     const b = await openStore('Quán B');
     const staff = await request(app).post('/api/v1/users').set(...auth(a.token)).send({
-      fullName: 'Nhân viên A', phone: '0912000010', email: 'nv-a@diemhen.vn', tempPassword: 'Tam@12345', requirePasswordChange: false, sendCredentials: false,
+      fullName: 'Nhân viên A', phone: '0912000010', email: 'nv-a@diemhen.vn', staffType: 'COUNTER', tempPassword: 'Tam@12345', requirePasswordChange: false, sendCredentials: false,
     });
     assert.equal(staff.status, 201);
     assert.equal(staff.body.data.user.store.code, a.store.code);

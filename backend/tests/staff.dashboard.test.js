@@ -75,8 +75,8 @@ describe('GET /api/v1/staff/dashboard – Dashboard nhân viên (M36, UC-B09)', 
   after(stopTestDB);
   beforeEach(async () => {
     await clearDB();
-    me = await User.create({ fullName: 'Trần Thảo', email: 'thao@test.vn', role: 'STAFF', status: 'ACTIVE' });
-    other = await User.create({ fullName: 'Lê Mai', email: 'mai@test.vn', role: 'STAFF', status: 'ACTIVE' });
+    me = await User.create({ fullName: 'Trần Thảo', email: 'thao@test.vn', role: 'STAFF', staffType: 'COUNTER', status: 'ACTIVE' });
+    other = await User.create({ fullName: 'Lê Mai', email: 'mai@test.vn', role: 'STAFF', staffType: 'COUNTER', status: 'ACTIVE' });
     await StaffProfile.create({ userId: me._id, employeeCode: 'NV-0904', template: 'STAFF', position: 'Thu ngân ca tối' });
   });
 

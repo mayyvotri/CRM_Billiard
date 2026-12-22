@@ -4,6 +4,9 @@ import { API_BASE, ApiError, apiRequest, getAccessToken } from './client'
 
 export type StaffTemplate = 'BOSS' | 'STAFF' | 'MANAGER'
 export type StaffPresence = 'LOCKED' | 'ON_SHIFT' | 'ONLINE' | 'OFFLINE'
+// Loại tài khoản nhân viên: COUNTER = tài khoản quầy (việc quầy), EMPLOYEE = nhân viên (chấm công, lịch làm việc)
+export type StaffType = 'COUNTER' | 'EMPLOYEE' | 'KIOSK'
+export const STAFF_TYPE_LABEL: Record<StaffType, string> = { COUNTER: 'Tài khoản quầy', EMPLOYEE: 'Nhân viên', KIOSK: 'Máy chấm công' }
 
 // components.schemas.StaffUser
 export type StaffUser = {
@@ -16,6 +19,8 @@ export type StaffUser = {
   template: StaffTemplate
   templateLabel: string
   position: string | null
+  staffType: StaffType | null // null: tài khoản chủ quán
+  attendanceDevice?: { label: string | null; boundAt: string | null } | null // máy chấm công đã gắn (null: chưa gắn)
   permissions: string[]
   extraPermissions: string[]
   revokedPermissions: string[]
@@ -75,6 +80,7 @@ export type CreateUserRequest = {
   email: string
   template: StaffTemplate
   position?: string
+  staffType?: StaffType // không gửi → EMPLOYEE
   permissions?: string[]
   tempPassword?: string
   requirePasswordChange: boolean
@@ -120,8 +126,9 @@ export async function createUser(input: CreateUserRequest) {
   return { ...body.data, credentialsSent: body.meta?.credentialsSent ?? false }
 }
 
-// PATCH /users/:id (updateUser): sửa họ tên / SĐT / chức danh. 409 DUPLICATE nếu SĐT trùng
-export async function updateUser(id: string, input: { fullName?: string; phone?: string; position?: string | null }) {
+// PATCH /users/:id (updateUser): sửa họ tên / SĐT / chức danh / loại tài khoản. 409 DUPLICATE nếu SĐT trùng.
+// Đổi loại tài khoản → nhân viên bị đăng xuất mọi thiết bị (đăng nhập lại vào đúng dashboard)
+export async function updateUser(id: string, input: { fullName?: string; phone?: string; position?: string | null; staffType?: StaffType }) {
   const { body } = await apiRequest<StaffUser, { changed: boolean }>(`/users/${id}`, { method: 'PATCH', body: input })
   return { user: body.data, changed: body.meta?.changed ?? true }
 }

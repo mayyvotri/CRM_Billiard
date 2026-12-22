@@ -11,7 +11,7 @@ import { Store } from '../models/Store.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { AppError } from '../utils/AppError.js';
 import { sendStaffCredentialsMail } from '../utils/mailer.js';
-import {
+import { staffTypeOf,
   BOSS_EXCLUSIVE,
   PERMISSION_GROUPS,
   ROLE_PERMISSIONS,
@@ -178,6 +178,11 @@ export function toStaffDTO(user, profile, presence, viewer) {
     template,
     templateLabel: ROLE_TEMPLATES[template]?.label ?? template,
     position: profile?.position ?? null,
+    // COUNTER = tài khoản quầy, EMPLOYEE = nhân viên (chỉ STAFF). Ma trận quyền vẫn hiện quyền đã cấp;
+    // tài khoản EMPLOYEE không dùng được quyền quầy (utils/permissions.js)
+    staffType: staffTypeOf(user),
+    // Máy chấm công đã gắn (không trả mã máy): null = chưa gắn, lần chấm / hiện mã sau sẽ gắn máy đó
+    attendanceDevice: user.attendanceDevice?.hash ? { label: user.attendanceDevice.label ?? null, boundAt: user.attendanceDevice.boundAt?.toISOString() ?? null } : null,
     permissions: effectivePermissions(user),
     extraPermissions: [...(user.permissions ?? [])].sort(),
     revokedPermissions: [...(user.revokedPermissions ?? [])].sort(),
@@ -400,6 +405,7 @@ export async function createUser(input, { actor, requestId }) {
             passwordHash,
             role,
             ...perms,
+            staffType: role === ROLES.STAFF ? input.staffType : null,
             // Nhân viên thuộc quán của người tạo
             storeId: actor.storeId ?? null,
             status: 'ACTIVE',
@@ -422,7 +428,7 @@ export async function createUser(input, { actor, requestId }) {
             action: 'USER_CREATE',
             entityType: 'User',
             entityId: user._id,
-            after: { employeeCode, role, template: input.template, permissions: effectivePermissions(user) },
+            after: { employeeCode, role, template: input.template, staffType: staffTypeOf(user), permissions: effectivePermissions(user) },
             requestId,
           },
         ],
@@ -452,15 +458,26 @@ export async function updateUser(id, input, { actor, requestId }) {
   if (input.phone !== undefined && input.phone !== user.phone) changedFields.push('phone');
   const positionChanged = input.position !== undefined && (input.position || null) !== (profile?.position ?? null);
   if (positionChanged) changedFields.push('position');
+  // Loại tài khoản (chỉ nhân viên): đổi → đăng xuất mọi phiên để lần đăng nhập sau vào đúng dashboard
+  const staffTypeChanged = input.staffType !== undefined && user.role === ROLES.STAFF && input.staffType !== staffTypeOf(user);
+  if (input.staffType !== undefined && user.role !== ROLES.STAFF) {
+    const message = 'Chỉ tài khoản nhân viên mới có loại tài khoản';
+    throw new AppError('VALIDATION_ERROR', message, [{ field: 'body.staffType', message }]);
+  }
+  if (staffTypeChanged) changedFields.push('staffType');
   if (!changedFields.length) return { user: await oneDTO(user, actor), changed: false };
 
-  const before = { position: profile?.position ?? null };
+  const before = { position: profile?.position ?? null, staffType: staffTypeOf(user) };
   try {
     await mongoose.connection.transaction(async (session) => {
       const set = {};
       if (changedFields.includes('fullName')) set.fullName = input.fullName;
       if (changedFields.includes('phone')) set.phone = input.phone;
+      if (staffTypeChanged) set.staffType = input.staffType;
       if (Object.keys(set).length) await User.updateOne({ _id: user._id }, { $set: set }, { session });
+      if (staffTypeChanged) {
+        await Session.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: new Date(), revokeReason: 'STAFF_TYPE_CHANGED' } }, { session });
+      }
       if (positionChanged && profile) {
         await StaffProfile.updateOne({ _id: profile._id }, { $set: { position: input.position || null } }, { session });
       }
@@ -473,7 +490,11 @@ export async function updateUser(id, input, { actor, requestId }) {
             entityId: user._id,
             // Không ghi giá trị họ tên / SĐT, chỉ ghi trường nào đổi
             before: { ...before, changedFields },
-            after: { position: positionChanged ? input.position || null : before.position, changedFields },
+            after: {
+              position: positionChanged ? input.position || null : before.position,
+              staffType: staffTypeChanged ? input.staffType : before.staffType,
+              changedFields,
+            },
             requestId,
           },
         ],

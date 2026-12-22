@@ -12,7 +12,7 @@ import { Setting } from '../models/Setting.js';
 import { Store } from '../models/Store.js';
 import { runWithStore } from '../utils/tenant.js';
 import { AppError } from '../utils/AppError.js';
-import { ROLES } from '../utils/permissions.js';
+import { staffTypeOf, ROLES } from '../utils/permissions.js';
 import { sendLoginTwoFactorMail, sendPasswordResetCodeMail, sendVerificationCodeMail } from '../utils/mailer.js';
 import { isGoogleConfigured, verifyGoogleIdToken } from '../utils/googleAuth.js';
 import { nextCustomerCode } from './customer.service.js';
@@ -70,6 +70,8 @@ export function toAuthUserDTO(user, customer, store = null) {
     phone: user.phone,
     role: user.role,
     avatarUrl: user.avatarUrl ?? null,
+    // Nhân viên: COUNTER (tài khoản quầy → Dashboard Quầy) / EMPLOYEE (→ Dashboard Nhân viên); vai trò khác: null
+    staffType: staffTypeOf(user),
     customerId: customer ? customer._id.toString() : null,
     customerCode: customer ? customer.customerCode : null,
     store: store ? { id: store._id.toString(), code: store.code, name: store.name, logoUrl: store.logoUrl ?? null } : null,
