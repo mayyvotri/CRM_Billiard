@@ -7,10 +7,12 @@ import AdminLayout from '../admin/AdminLayout'
 import type { AdminPage } from '../admin/AdminLayout'
 import { genericError } from '../admin/adminUiUtils'
 
-// Màn "Mã QR chấm công": mở trên máy của quán cho nhân viên quét. Mã tự đổi mỗi 30 giây (backend quyết định).
+// Màn "Mã QR chấm công": quản lý (hoặc chủ quán) mở trên máy của mình cho nhân viên quét (23/12/2026: bỏ tài khoản
+// "Máy chấm công"). Mã tự đổi mỗi 30 giây (backend quyết định).
 // Lỗi mạng → ẩn mã cũ (đã hết hạn) và tự thử lại sau 5 giây.
 // Chống gian lận: mỗi lần lấy mã máy chủ ghi lại mạng Internet của quán (máy này đang dùng) → nhân viên phải dùng cùng
-// Wi-Fi mới quét được. Vì vậy máy hiện mã phải luôn nối Wi-Fi của quán (không dùng 4G).
+// Wi-Fi mới quét được. Vì vậy máy hiện mã phải luôn nối Wi-Fi của quán (không dùng 4G). Quản lý tự quét mã của chính mình
+// khi không có máy nào khác hiện mã cùng mạng → lượt chấm bị gắn nhãn "Tự chấm bằng mã của mình" cho chủ quán xem lại.
 
 const RETRY_MS = 5000
 
@@ -48,9 +50,8 @@ export default function AttendanceQr({ user, onLogout, onNavigate }: Props) {
           onLogoutRef.current()
           return
         }
-        const wrongDevice = err instanceof ApiError && err.details[0]?.reason === 'DEVICE_NOT_REGISTERED'
-        setError(genericError(err, 'Chỉ chủ quán hoặc tài khoản loại "Máy chấm công" mới hiện được mã chấm công.'))
-        if (!(err instanceof ApiError && err.code === 'FORBIDDEN') && !wrongDevice) timer = window.setTimeout(load, RETRY_MS)
+        setError(genericError(err, 'Chỉ chủ quán hoặc quản lý mới hiện được mã chấm công.'))
+        if (!(err instanceof ApiError && err.code === 'FORBIDDEN')) timer = window.setTimeout(load, RETRY_MS)
       }
     }
     void load()
@@ -86,6 +87,11 @@ export default function AttendanceQr({ user, onLogout, onNavigate }: Props) {
         <p className="flex items-center gap-space-xs text-caption text-on-surface-variant">
           <Icon name="wifi" size={16} /> Điện thoại nhân viên phải dùng cùng Wi-Fi với máy này{network ? ` (mạng ${network})` : ''}.
         </p>
+        {user.role === 'STAFF' && (
+          <p className="flex items-center gap-space-xs text-caption text-on-surface-variant">
+            <Icon name="info" size={16} /> Bạn tự quét mã của chính mình thì lượt chấm được gắn nhãn để chủ quán xem lại.
+          </p>
+        )}
       </section>
     </AdminLayout>
   )

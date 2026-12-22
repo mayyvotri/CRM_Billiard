@@ -10,8 +10,9 @@ export type AuthUser = {
   avatarUrl?: string | null // ảnh đại diện (Cloudinary)
   // Nhân viên: COUNTER = tài khoản quầy (Dashboard Quầy), EMPLOYEE = nhân viên (Dashboard Nhân viên); vai trò khác: null.
   // Phiên cũ lưu trước 22/12/2026 không có trường này → coi là EMPLOYEE (giống backend)
-  staffType?: 'COUNTER' | 'EMPLOYEE' | 'KIOSK' | null
-  canManageShifts?: boolean // quản lý chấm công / xếp ca (chủ quán, nhân viên mẫu QUẢN LÝ)
+  staffType?: 'COUNTER' | 'EMPLOYEE' | null
+  canManageShifts?: boolean // quản lý chấm công / xếp ca / hiện mã QR (chủ quán, nhân viên mẫu QUẢN LÝ)
+  canManageStaff?: boolean // quản lý tài khoản nhân viên thường (quyền staff.manage, quản lý)
   customerId: string | null // chỉ có với CUSTOMER
   customerCode: string | null
   // Quán đang làm việc (chủ quán / nhân viên) hoặc quán đang chọn (khách); ADMIN: null

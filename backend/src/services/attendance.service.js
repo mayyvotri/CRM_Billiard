@@ -14,16 +14,18 @@ import { notifySafe } from './notification.service.js';
 import { currentStoreId, storeFilter } from '../utils/tenant.js';
 
 // Chấm công bằng mã QR đổi liên tục trên máy của quán.
-// - Máy của quán (quyền attendance.kiosk: chủ quán / tài khoản "Máy chấm công") hiện mã; nhân viên quét bằng tài khoản của mình → vào ca / tan ca.
+// - Quản lý / chủ quán (quyền shift.manage, 23/12/2026) hiện mã trên máy của mình; nhân viên quét bằng tài khoản của mình → vào ca / tan ca.
 // - Mã = HMAC(quán + khung 30 giây), chấp nhận khung hiện tại và khung liền trước → ảnh chụp mã hết tác dụng sau tối đa 60 giây.
 // - Giờ luôn lấy từ máy chủ, không nhận giờ từ client.
 // Chống chấm công gian lận (22/12/2026):
 // - Cùng mạng: máy hiện mã ghi lại mạng Internet của quán mỗi lần lấy mã; nhân viên chỉ quét được khi điện thoại dùng
 //   cùng mạng đó (trong 5 phút gần nhất) → ở nhà / đi đường không chấm được (utils/clientIp.js).
-// - Gắn máy: mỗi nhân viên (và mỗi Máy chấm công) chỉ dùng 1 máy; máy khác bị chặn tới khi chủ quán "Đổi máy chấm công".
+// - Gắn máy: mỗi nhân viên chỉ quét trên 1 máy; máy khác bị chặn tới khi quản lý / chủ quán "Đổi máy chấm công".
+// - Tự chấm: lượt quét chỉ khớp mạng với máy hiện mã của CHÍNH người quét (vd quản lý mở mã ở nhà rồi tự quét)
+//   → vẫn ghi nhận nhưng gắn cờ SELF_QR để chủ quán xem lại.
 // - Giờ công chỉ tính trong khung ca (bắt đầu → kết thúc + 15 phút); phần ngoài ≥ 15 phút thành yêu cầu tăng ca chờ duyệt.
 // - Quên tan ca → nhân viên gửi "Sửa công", chủ quán duyệt mới tính công.
-// - Chỉ tài khoản loại "Nhân viên" mới chấm công (tài khoản quầy / Máy chấm công là máy dùng chung).
+// - Chỉ tài khoản loại "Nhân viên" mới chấm công (tài khoản quầy là máy dùng chung).
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -58,13 +60,12 @@ export function currentQr(now = new Date()) {
 
 /**
  * GET /attendance/qr: mã đang hiệu lực + còn bao lâu thì đổi + mạng của quán (đã che bớt).
- * Có ctx (request thật): ghi lại mạng của máy hiện mã; Máy chấm công phải là máy đã gắn với tài khoản.
+ * Có ctx (request thật): ghi lại mạng của máy hiện mã (máy của quản lý / chủ quán).
  * Không có ctx (test gọi thẳng service): chỉ sinh mã.
  */
 export async function getQr(now = new Date(), ctx = null) {
   if (!ctx) return currentQr(now);
   const net = networkOf(ctx.ip);
-  if (ctx.actor?.staffType === 'KIOSK') await assertDevice(ctx.actor.id, ctx, now);
   if (ctx.actor && net) await recordKioskNetwork(ctx.actor.id, net, now);
   return { ...currentQr(now), network: maskNetwork(net) };
 }
@@ -77,16 +78,18 @@ async function recordKioskNetwork(userId, net, now) {
   await User.updateOne({ _id: userId }, { $set: { kioskNetworks: [{ net, seenAt: now }, ...keep].slice(0, 4) } });
 }
 
-async function assertStoreNetwork(ip, now) {
+/** Mạng của điện thoại phải trùng mạng của 1 máy đang hiện mã. Trả selfOnly = chỉ máy hiện mã của chính người quét. */
+async function assertStoreNetwork(ip, now, scannerId) {
   const net = networkOf(ip);
-  const ok = net
-    ? await User.exists({ ...storeFilter(), kioskNetworks: { $elemMatch: { net, seenAt: { $gte: new Date(now - KIOSK_FRESH_MS) } } } })
-    : null;
-  if (!ok) {
+  const holders = net
+    ? await User.find({ ...storeFilter(), kioskNetworks: { $elemMatch: { net, seenAt: { $gte: new Date(now - KIOSK_FRESH_MS) } } } }, { _id: 1 }).lean()
+    : [];
+  if (!holders.length) {
     throw new AppError('INVALID_STATE', 'Hãy kết nối Wi-Fi của quán để chấm công (điện thoại phải dùng cùng mạng với máy hiện mã QR).', [
       { reason: 'NOT_STORE_NETWORK' },
     ]);
   }
+  return { selfOnly: holders.every((h) => String(h._id) === String(scannerId)) };
 }
 
 const hashDevice = (id) => crypto.createHash('sha256').update(`attendance-device:${id}`).digest('hex');
@@ -159,11 +162,11 @@ function assertQr(token, now) {
 function assertEmployee(actor) {
   if (actor.role !== 'STAFF') throw new AppError('FORBIDDEN', 'Chức năng này chỉ dành cho nhân viên');
 }
-// Chấm công / sửa công: chỉ tài khoản loại "Nhân viên" (tài khoản quầy, Máy chấm công là máy dùng chung)
+// Chấm công / sửa công: chỉ tài khoản loại "Nhân viên" (tài khoản quầy là máy dùng chung)
 function assertClocker(actor) {
   assertEmployee(actor);
   if ((actor.staffType ?? 'EMPLOYEE') !== 'EMPLOYEE') {
-    throw new AppError('FORBIDDEN', 'Tài khoản quầy / Máy chấm công không dùng để chấm công, hãy dùng tài khoản nhân viên của bạn');
+    throw new AppError('FORBIDDEN', 'Tài khoản quầy không dùng để chấm công, hãy dùng tài khoản nhân viên của bạn');
   }
 }
 
@@ -211,7 +214,7 @@ async function findPlannedShift(userId, now) {
 
 const markMissing = (id) => Attendance.updateOne({ _id: id, status: 'OPEN' }, { $set: { status: 'MISSING_OUT' } });
 
-async function checkIn(userId, now) {
+async function checkIn(userId, now, extraFlags = []) {
   const open = await Attendance.findOne({ userId, status: 'OPEN' });
   if (open && !isStale(open, now)) throw new AppError('INVALID_STATE', 'Bạn đã vào ca rồi', [{ reason: 'ALREADY_CHECKED_IN' }]);
   if (open) await markMissing(open._id);
@@ -230,7 +233,7 @@ async function checkIn(userId, now) {
       plannedEndAt: shift?.plannedEndAt ?? null,
       checkInAt: now,
       lateMinutes: shift && !again ? overGrace(diffMinutes(now, plannedStart(shift))) : 0,
-      flags: shift ? [] : ['OFF_SCHEDULE'],
+      flags: [...(shift ? [] : ['OFF_SCHEDULE']), ...extraFlags],
     });
   } catch (err) {
     if (err?.code === 11000) throw new AppError('INVALID_STATE', 'Bạn đã vào ca rồi', [{ reason: 'ALREADY_CHECKED_IN' }]);
@@ -240,7 +243,7 @@ async function checkIn(userId, now) {
   return created;
 }
 
-async function checkOut(userId, now) {
+async function checkOut(userId, now, extraFlags = []) {
   const open = await Attendance.findOne({ userId, status: 'OPEN' });
   if (!open) throw new AppError('INVALID_STATE', 'Bạn chưa vào ca', [{ reason: 'NOT_CHECKED_IN' }]);
   if (isStale(open, now)) {
@@ -259,7 +262,7 @@ async function checkOut(userId, now) {
         overtimeMinutes: overtime,
         earlyMinutes: open.plannedEndAt ? overGrace(diffMinutes(open.plannedEndAt, now)) : 0,
       },
-      ...(overtime ? { $addToSet: { flags: 'OVERTIME_PENDING' } } : {}),
+      ...(overtime || extraFlags.length ? { $addToSet: { flags: { $each: [...(overtime ? ['OVERTIME_PENDING'] : []), ...extraFlags] } } } : {}),
     },
     { returnDocument: 'after' },
   );
@@ -277,10 +280,11 @@ export async function scan(actor, { token, action }, now = new Date(), ctx = {})
   assertClocker(actor);
   assertQr(token, now);
   // Thứ tự: mạng trước rồi mới gắn máy (máy ở ngoài quán không bao giờ được gắn)
-  await assertStoreNetwork(ctx.ip, now);
+  const { selfOnly } = await assertStoreNetwork(ctx.ip, now, actor.id);
   await assertDevice(actor.id, ctx, now);
   const userId = new mongoose.Types.ObjectId(actor.id);
-  const a = action === 'IN' ? await checkIn(userId, now) : await checkOut(userId, now);
+  const flags = selfOnly ? ['SELF_QR'] : [];
+  const a = action === 'IN' ? await checkIn(userId, now, flags) : await checkOut(userId, now, flags);
   emitToStoreStaff(currentStoreId(), 'attendance:changed', { workDate: a.workDate });
   return toAttendanceDTO(a);
 }
@@ -399,7 +403,7 @@ export async function getDayBoard({ date }, now = new Date()) {
       notIn: count('NOT_IN', 'ABSENT'),
       missingOut: count('MISSING_OUT'),
       // Cần xem lại: làm ngoài lịch / tăng ca chờ duyệt
-      review: rows.filter((r) => r.flags.includes('OFF_SCHEDULE') || r.flags.includes('OVERTIME_PENDING')).length,
+      review: rows.filter((r) => ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'SELF_QR'].some((f) => r.flags.includes(f))).length,
     },
     rows,
   };
@@ -427,7 +431,7 @@ async function reviewersOf(userId) {
 /** GET /attendance/staff (shift.manage): nhân viên chấm công của quán (loại Nhân viên) + máy đã gắn – để xếp ca, đổi máy. */
 export async function listClockStaff() {
   const users = await User.find(
-    { ...storeFilter(), role: 'STAFF', status: 'ACTIVE', staffType: { $nin: ['COUNTER', 'KIOSK'] } },
+    { ...storeFilter(), role: 'STAFF', status: 'ACTIVE', staffType: { $ne: 'COUNTER' } },
     { fullName: 1, attendanceDevice: 1, permissions: 1, revokedPermissions: 1, staffType: 1, role: 1 },
   )
     .sort({ fullName: 1 })

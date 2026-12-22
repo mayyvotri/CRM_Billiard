@@ -277,6 +277,8 @@ export default function App() {
       if (view.page === 'attendanceQr') return <AttendanceQr user={user} onLogout={goLogin} onNavigate={navigate} />
       // Lịch & Chấm công: chủ quán + quản lý (nhân viên có quyền shift.manage; guardStaffView đã kiểm tra)
       if (view.page === 'shiftBoard' && (user.role === 'BOSS' || user.canManageShifts)) return <ShiftBoard user={user} onLogout={goLogin} onNavigate={navigate} />
+      // M32 Tài khoản nhân viên: chủ quán (đủ quyền) + quản lý (staff.manage, chỉ nhân viên thường; guardStaffView đã kiểm tra)
+      if (view.page === 'staff' && (user.role === 'BOSS' || user.canManageStaff)) return <StaffAccounts user={user} onLogout={goLogin} onNavigate={navigate} />
       // Bảng giá & Bàn chơi chỉ dành cho chủ quán: Staff còn nhớ màn này (F5) → về Dashboard ca
       if (view.page === 'staffDashboard' || (view.page === 'catalog' && user.role === 'STAFF'))
         return (
@@ -300,8 +302,6 @@ export default function App() {
         if (view.page === 'reports')
           return <ReportCenter user={user} onLogout={goLogin} onNavigate={navigate} onOpenWizard={(campaignId) => setView({ name: 'campaignWizard', user, campaignId })} />
         if (view.page === 'voucherTemplates') return <VoucherTemplates user={user} onLogout={goLogin} onNavigate={navigate} />
-        // M32: tài khoản nhân viên & phân quyền
-        if (view.page === 'staff') return <StaffAccounts user={user} onLogout={goLogin} onNavigate={navigate} />
         if (view.page === 'campaigns')
           return <CampaignList user={user} onLogout={goLogin} onNavigate={navigate} notice={view.notice ?? null}
               onOpenWizard={(campaignId) => setView({ name: 'campaignWizard', user, campaignId })}

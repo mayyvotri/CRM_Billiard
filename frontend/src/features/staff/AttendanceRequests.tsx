@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { approveAttendanceRequest, createCorrection, getAttendanceRequests, rejectAttendanceRequest } from '../../api/attendance'
 import type { Attendance, AttendanceRequest } from '../../api/attendance'
@@ -103,9 +103,14 @@ function describe(r: AttendanceRequest) {
 }
 
 // meId: người đang xem (quản lý) → đơn của chính mình không có nút duyệt (máy chủ cũng chặn)
-export function AttendanceReview({ meId, onLogout }: { meId?: string; onLogout: () => void }) {
+// onPending: báo số đơn đang chờ (Dashboard quản lý hiện ở ô số); onChanged: vừa duyệt / từ chối 1 đơn
+type ReviewProps = { meId?: string; onLogout: () => void; onPending?: (n: number) => void; onChanged?: () => void }
+export function AttendanceReview({ meId, onLogout, onPending, onChanged }: ReviewProps) {
   const { data, error, reload } = useLoad('pending', (s) => getAttendanceRequests('PENDING', s), onLogout)
   useSocketEvent('attendance:changed', reload)
+  useEffect(() => {
+    if (data) onPending?.(data.pending)
+  }, [data, onPending])
   const [notice, setNotice] = useState<string | null>(null)
   const items = data?.items ?? []
   return (
@@ -137,6 +142,7 @@ export function AttendanceReview({ meId, onLogout }: { meId?: string; onLogout: 
             onDone={(text) => {
               setNotice(text)
               reload()
+              onChanged?.()
             }}
           />
         ))}

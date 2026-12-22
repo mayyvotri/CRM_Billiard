@@ -1,3 +1,4 @@
+import type { DayRowStatus } from '../../api/attendance'
 import { fmtTime } from '../customer/format'
 
 // Định dạng + ngày tháng dùng chung cho lịch làm việc và chấm công (ngày dạng YYYY-MM-DD theo giờ VN)
@@ -16,5 +17,14 @@ export const addMonths = (month: string, n: number) => {
 export const dayMonth = (day: string) => `${day.slice(8)}/${day.slice(5, 7)}`
 const WEEKDAYS = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7']
 export const weekdayOf = (day: string) => WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()]
+// Trạng thái 1 dòng bảng công trong ngày (màn Quản lý chấm công + Dashboard quản lý)
+export const DAY_STATUS: Record<DayRowStatus, { label: string; cls: string }> = {
+  WORKING: { label: 'Đang làm', cls: 'bg-emerald-500/15 text-emerald-300' },
+  CLOSED: { label: 'Đã tan ca', cls: 'bg-surface-container-high text-on-surface' },
+  MISSING_OUT: { label: 'Quên tan ca', cls: 'bg-error-container text-on-error-container' },
+  UPCOMING: { label: 'Chưa tới giờ', cls: 'bg-surface-container-high text-on-surface-variant' },
+  NOT_IN: { label: 'Chưa vào ca', cls: 'bg-tertiary-fixed text-on-tertiary-fixed-variant' },
+  ABSENT: { label: 'Vắng', cls: 'bg-error-container text-on-error-container' },
+}
 /** Ngày + giờ VN → ISO UTC */
 export const vnToIso = (day: string, time: string) => new Date(`${day}T${time}:00+07:00`).toISOString()

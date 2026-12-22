@@ -8,7 +8,7 @@ import type { RailItem } from '../customer/CustomerRail'
 import LiquidBackground from '../customer/LiquidBackground'
 import NotificationBell from '../customer/NotificationBell'
 import type { AdminPage } from '../admin/AdminLayout'
-import { isShiftManager, workspaceOfUser } from './workspace'
+import { isShiftManager, isStaffManager, workspaceOfUser } from './workspace'
 import type { Workspace } from './workspace'
 
 // Khung màn nhân viên quầy. 21/12/2026: MỌI màn của nhân viên (hội viên, quà, giao dịch điểm, thông báo, hồ sơ…)
@@ -23,7 +23,7 @@ import type { Workspace } from './workspace'
 // 21/12/2026: bỏ "Tạo Hóa Đơn POS"; "Bàn & Đặt chỗ" bấm vào hiện hộp thoại "Chuẩn bị ra mắt".
 
 // soon: mục chưa có màn nhưng bấm vào hiện hộp thoại báo (thay vì không làm gì)
-type NavItem = { label: string; icon: string; page?: AdminPage; soon?: string; managerOnly?: boolean }
+type NavItem = { label: string; icon: string; page?: AdminPage; soon?: string }
 const PREPARING = 'Chuẩn bị ra mắt'
 type NavGroup = { title: string; items: NavItem[] }
 const COUNTER_GROUPS: NavGroup[] = [
@@ -59,8 +59,6 @@ const EMPLOYEE_GROUPS: NavGroup[] = [
       { label: 'Dashboard nhân viên', icon: 'space_dashboard', page: 'employeeDashboard' },
       { label: 'Chấm công', icon: 'fingerprint', page: 'myAttendance' },
       { label: 'Lịch làm việc', icon: 'calendar_month', page: 'mySchedule' },
-      // Chỉ quản lý (quyền shift.manage): xếp ca, bảng công, duyệt công, đổi máy chấm công
-      { label: 'Quản lý chấm công', icon: 'manage_history', page: 'shiftBoard', managerOnly: true },
       { label: 'Nhiệm vụ', icon: 'task_alt', soon: PREPARING },
     ],
   },
@@ -87,30 +85,40 @@ const railOf = (groups: NavGroup[]): RailItem<AdminPage>[] =>
       .filter((it) => it.page !== 'profile')
       .map((it, i) => ({ label: it.label, icon: it.icon, page: it.page, popup: !!it.soon, group: i === 0 ? g.title : undefined })),
   )
-// Máy chấm công: chỉ hiện mã QR cho nhân viên quét
-const KIOSK_GROUPS: NavGroup[] = [
-  { title: 'Chấm công', items: [{ label: 'Mã QR chấm công', icon: 'qr_code_2', page: 'attendanceQr' }] },
-  { title: 'Tài khoản', items: [{ label: 'Hồ sơ cá nhân', icon: 'account_circle', page: 'profile' }] },
-]
 
-// Bỏ mục chỉ dành cho quản lý khi không phải quản lý
-function navOf(groups: NavGroup[], caption: string, manager: boolean) {
-  const shown = manager ? groups : groups.map((g) => ({ ...g, items: g.items.filter((i) => !i.managerOnly) }))
-  return { caption, groups: shown, rail: railOf(shown) }
+// Quản lý (nhân viên có quyền shift.manage): menu nhân viên + nhóm "Quản lý" (xếp ca, bảng công, duyệt công, đổi máy chấm công,
+// mã QR chấm công cho nhân viên quét; có staff.manage thì thêm Tài khoản nhân viên),
+// mục đầu thành "Dashboard quản lý", chữ dưới tên quán thành "Quản lý"
+function managerNav(staffAccounts: boolean) {
+  const [first, ...rest] = EMPLOYEE_GROUPS
+  const manage: NavGroup = {
+    title: 'Quản lý',
+    items: [
+      { label: 'Quản lý chấm công', icon: 'manage_history', page: 'shiftBoard' },
+      { label: 'Mã QR chấm công', icon: 'qr_code_2', page: 'attendanceQr' },
+      ...(staffAccounts ? [{ label: 'Tài khoản nhân viên', icon: 'manage_accounts', page: 'staff' as const }] : []),
+    ],
+  }
+  const groups = [
+    { ...first, items: first.items.map((i) => (i.page === 'employeeDashboard' ? { ...i, label: 'Dashboard quản lý' } : i)) },
+    manage,
+    ...rest,
+  ]
+  return { caption: 'Quản lý', groups, rail: railOf(groups) }
 }
 
 const WORKSPACES: Record<Workspace, { caption: string; groups: NavGroup[]; rail: RailItem<AdminPage>[] }> = {
   counter: { caption: 'Nhân viên quầy', groups: COUNTER_GROUPS, rail: railOf(COUNTER_GROUPS) },
   employee: { caption: 'Dành cho nhân viên', groups: EMPLOYEE_GROUPS, rail: railOf(EMPLOYEE_GROUPS) },
-  kiosk: { caption: 'Máy chấm công', groups: KIOSK_GROUPS, rail: railOf(KIOSK_GROUPS) },
 }
 
 type StaffUser = {
   fullName: string
   role: string
   avatarUrl?: string | null
-  staffType?: 'COUNTER' | 'EMPLOYEE' | 'KIOSK' | null
+  staffType?: 'COUNTER' | 'EMPLOYEE' | null
   canManageShifts?: boolean
+  canManageStaff?: boolean
   store?: { name: string; logoUrl?: string | null } | null
 }
 
@@ -136,7 +144,9 @@ export default function StaffLayout({ page, user, position, onNavigate, onLogout
   // Hộp thoại "Chuẩn bị ra mắt" (tên tính năng đang mở)
   const [preparing, setPreparing] = useState<string | null>(null)
   const workspace = workspaceOfUser(user)
-  const nav = navOf(WORKSPACES[workspace].groups, WORKSPACES[workspace].caption, isShiftManager(user))
+  const manager = isShiftManager(user)
+  const nav = manager ? managerNav(isStaffManager(user)) : WORKSPACES[workspace]
+  const subtitle = position || (manager ? 'Quản lý' : 'Nhân viên')
   const brandName = user.store?.name ?? 'Điểm Hẹn CRM'
   return (
     <div className="cust-theme flex min-h-screen pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-body-regular text-on-surface antialiased">
@@ -149,7 +159,7 @@ export default function StaffLayout({ page, user, position, onNavigate, onLogout
           brandName={brandName}
           brandCaption={nav.caption}
           brandLogoUrl={user.store?.logoUrl}
-          user={{ fullName: user.fullName, subtitle: position || 'Nhân viên', avatarUrl: user.avatarUrl ?? null }}
+          user={{ fullName: user.fullName, subtitle, avatarUrl: user.avatarUrl ?? null }}
           onNavigate={onNavigate}
           onComingSoon={setPreparing}
           onOpenProfile={() => onNavigate('profile')}
@@ -235,7 +245,7 @@ export default function StaffLayout({ page, user, position, onNavigate, onLogout
       <div className="relative flex min-w-0 flex-1 flex-col">
         <Header
           user={user}
-          position={position}
+          subtitle={subtitle}
           onNavigate={onNavigate}
           onLogout={onLogout}
           onOpenMenu={() => setDrawerOpen(true)}
@@ -252,7 +262,7 @@ export default function StaffLayout({ page, user, position, onNavigate, onLogout
 
 function Header({
   user,
-  position,
+  subtitle,
   onLogout,
   onOpenMenu,
   onSearch,
@@ -262,7 +272,7 @@ function Header({
 }: {
   counter: boolean // ô tìm nhanh + phím tắt chỉ có ở Quầy
   user: StaffUser
-  position?: string | null
+  subtitle: string // chức vụ / "Quản lý" / "Nhân viên"
   onNavigate: (page: AdminPage) => void
   onLogout: () => void
   onOpenMenu: () => void
@@ -359,7 +369,7 @@ function Header({
               )}
               <span className="hidden flex-col md:flex">
                 <span className="text-body-sm leading-tight font-medium text-on-surface">{user.fullName}</span>
-                <span className="text-caption leading-none text-on-surface-variant">{position || 'Nhân viên'}</span>
+                <span className="text-caption leading-none text-on-surface-variant">{subtitle}</span>
               </span>
             </button>
             {menuOpen && (

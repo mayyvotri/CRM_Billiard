@@ -27,11 +27,27 @@ import { SECURITY_POLICY_KEY, getSecurityPolicy } from './auth.service.js';
 
 const INTERNAL_ROLES = [ROLES.STAFF, ROLES.BOSS];
 
+// Quyền đánh dấu "quản lý": tài khoản có 1 trong các quyền này nằm ngoài phạm vi của quản lý khác
+const MANAGER_PERMISSIONS = ['shift.manage', 'staff.manage', 'user.manage'];
+
+/** Quản lý (staff.manage, không có user.manage): chỉ quản lý tài khoản nhân viên thường (23/12/2026). */
+export const isLimitedManager = (actor) =>
+  actor?.role === ROLES.STAFF && !actor.permissions?.has?.('user.manage') && !!actor.permissions?.has?.('staff.manage');
+
 // Phạm vi tài khoản mà người đang thao tác được quản lý (nhiều quán, 14/12/2026):
 // - ADMIN: tài khoản chủ quán (BOSS) của mọi quán.
 // - Chủ quán (hoặc nhân viên được cấp user.manage): BOSS / STAFF trong quán của mình.
+// - Quản lý (staff.manage): STAFF trong quán, trừ chính mình và tài khoản có quyền quản lý (quản lý khác).
 function scopeOf(actor) {
   if (actor?.role === ROLES.ADMIN) return { role: { $in: [ROLES.BOSS] } };
+  if (isLimitedManager(actor)) {
+    return {
+      role: ROLES.STAFF,
+      _id: { $ne: new mongoose.Types.ObjectId(actor.id) },
+      permissions: { $nin: MANAGER_PERMISSIONS },
+      ...(actor.storeId ? { storeId: new mongoose.Types.ObjectId(actor.storeId) } : {}),
+    };
+  }
   return {
     role: { $in: INTERNAL_ROLES },
     ...(actor?.storeId ? { storeId: new mongoose.Types.ObjectId(actor.storeId) } : {}),
@@ -99,7 +115,8 @@ export async function assertUniqueContact({ email, phone }, excludeId = null) {
 const isDuplicateKey = (err) => err?.code === 11000;
 
 async function loadStaff(id, actor) {
-  const user = await User.findOne({ _id: id, ...scopeOf(actor) });
+  // $and: phạm vi của quản lý cũng lọc theo _id (trừ chính mình), không được ghi đè lẫn nhau
+  const user = await User.findOne({ $and: [{ _id: id }, scopeOf(actor)] });
   if (!user) throw new AppError('NOT_FOUND', 'Không tìm thấy tài khoản nhân viên');
   const profile = await StaffProfile.findOne({ userId: user._id });
   return { user, profile };
@@ -382,6 +399,13 @@ export async function createUser(input, { actor, requestId }) {
   const role = tpl.role;
   const desired = input.permissions ?? tpl.permissions;
   assertStaffPermissionsAllowed(role, desired);
+  // Quản lý: chỉ tạo tài khoản nhân viên thường, không cấp thêm quyền ngoài bộ mặc định
+  if (isLimitedManager(actor)) {
+    const extra = desired.filter((p) => !ROLE_TEMPLATES.STAFF.permissions.includes(p));
+    if (input.template !== 'STAFF' || extra.length) {
+      throw new AppError('FORBIDDEN', 'Quản lý chỉ tạo được tài khoản nhân viên thường (không tạo quản lý, không cấp thêm quyền). Hãy nhờ chủ quán.');
+    }
+  }
   // BOSS luôn đủ quyền: không lưu quyền cấp thêm / thu hồi
   const perms = role === ROLES.BOSS ? { permissions: [], revokedPermissions: [] } : diffPermissions(role, desired);
 

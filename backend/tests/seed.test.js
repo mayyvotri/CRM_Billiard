@@ -387,8 +387,8 @@ describe('Dữ liệu mẫu', () => {
       const BOSS = `Bearer ${signToken({ role: 'BOSS', userId: realBoss._id })}`;
       const res = await request(app).get('/api/v1/users').query({ limit: 50 }).set('Authorization', BOSS);
       const demo = res.body.data.filter((u) => u.email.endsWith('@demo.diemhen.vn'));
-      assert.equal(demo.length, 8);
-      assert.equal(by8(demo)['NV-9008'].staffType, 'KIOSK');
+      assert.equal(demo.length, 7);
+      assert.ok(by8(demo)['NV-9001'].extraPermissions.includes('staff.manage'));
       assert.deepEqual([...new Set(demo.map((u) => u.presence))].sort(), ['LOCKED', 'OFFLINE', 'ONLINE', 'ON_SHIFT']);
       assert.deepEqual([...new Set(demo.map((u) => u.template))].sort(), ['BOSS', 'MANAGER', 'STAFF']);
       const by = Object.fromEntries(demo.map((u) => [u.employeeCode, u]));

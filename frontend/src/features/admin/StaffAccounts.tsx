@@ -72,7 +72,7 @@ async function saveFile(p: Promise<{ blob: Blob; filename: string }>) {
   window.URL.revokeObjectURL(url)
 }
 
-type Props = { user: { fullName: string; role: string }; onLogout: () => void; onNavigate?: (page: AdminPage) => void }
+type Props = { user: { fullName: string; role: string; canManageStaff?: boolean }; onLogout: () => void; onNavigate?: (page: AdminPage) => void }
 type ListResult = { key: string; items: StaffUser[]; meta: ListUsersMeta | null; error: string | null; at: number }
 type Dialog =
   | { kind: 'create' }
@@ -86,6 +86,8 @@ type Dialog =
   | null
 
 export default function StaffAccounts({ user, onLogout, onNavigate = () => {} }: Props) {
+  // Quản lý (nhân viên có staff.manage): máy chủ chỉ trả nhân viên thường; ẩn mẫu quyền / ma trận quyền
+  const limited = user.role === 'STAFF'
   const [searchText, setSearchText] = useState('')
   const [q, setQ] = useState('')
   const [template, setTemplate] = useState<StaffTemplate | undefined>()
@@ -197,7 +199,9 @@ export default function StaffAccounts({ user, onLogout, onNavigate = () => {} }:
             <div>
               <h1 className="text-headline-xl font-bold tracking-tight text-on-surface">Quản Lý Tài Khoản Nhân Viên &amp; Phân Quyền Vận Hành</h1>
               <p className="mt-1 text-body-sm text-on-surface-variant">
-                Quản lý danh sách nhân sự câu lạc bộ, cấp phát quyền hạn theo vai trò (Boss/Staff/Quản lý sảnh) và giám sát trạng thái đăng nhập hệ thống.
+                {limited
+                  ? 'Tạo, sửa, khoá tài khoản nhân viên và cấp mật khẩu tạm. Tài khoản chủ quán và quản lý do chủ quán quản lý.'
+                  : 'Quản lý danh sách nhân sự câu lạc bộ, cấp phát quyền hạn theo vai trò (Boss/Staff/Quản lý sảnh) và giám sát trạng thái đăng nhập hệ thống.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-space-sm">
@@ -331,7 +335,7 @@ export default function StaffAccounts({ user, onLogout, onNavigate = () => {} }:
             <Chip active={!template && !status} onClick={() => { setTemplate(undefined); setStatus(undefined); setPage(1) }}>
               Tất cả <Count n={summary?.total} />
             </Chip>
-            {TEMPLATE_CHIPS.map((c) => (
+            {!limited && TEMPLATE_CHIPS.map((c) => (
               <Chip key={c.key} active={template === c.key} onClick={() => { setTemplate(template === c.key ? undefined : c.key); setPage(1) }}>
                 <span className={`h-2 w-2 rounded-full ${c.dot}`} />
                 {c.label} <Count n={summary?.byTemplate[c.key]} />
@@ -429,7 +433,7 @@ export default function StaffAccounts({ user, onLogout, onNavigate = () => {} }:
       </div>
 
       {(dialog?.kind === 'create' || dialog?.kind === 'edit') && (
-        <StaffDrawer mode={dialog.kind === 'edit' ? { kind: 'edit', user: dialog.user } : { kind: 'create' }} onClose={() => setDialog(null)} onSaved={handleSaved} />
+        <StaffDrawer mode={dialog.kind === 'edit' ? { kind: 'edit', user: dialog.user } : { kind: 'create' }} onClose={() => setDialog(null)} onSaved={handleSaved} limited={limited} />
       )}
       {dialog?.kind === 'lock' && <LockDialog user={dialog.user} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'unlock' && <UnlockDialog user={dialog.user} onClose={() => setDialog(null)} onDone={done} />}
@@ -555,9 +559,9 @@ function StaffRow({ u, now, onOpen }: { u: StaffUser; now: number; onOpen: (d: D
           {role.label}
         </span>
         {u.position && <span className="mt-1 block text-caption text-on-surface-variant">{u.position}</span>}
-        {(u.staffType === 'COUNTER' || u.staffType === 'KIOSK') && (
+        {u.staffType === 'COUNTER' && (
           <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-tertiary-container/15 px-2 py-0.5 text-caption font-medium text-tertiary">
-            <Icon name={u.staffType === 'KIOSK' ? 'qr_code_2' : 'point_of_sale'} size={12} />
+            <Icon name="point_of_sale" size={12} />
             {STAFF_TYPE_LABEL[u.staffType]}
           </span>
         )}

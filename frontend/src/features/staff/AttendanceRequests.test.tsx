@@ -8,7 +8,7 @@ import EmployeeDashboard from './EmployeeDashboard'
 import { isShiftManager, staffCanOpen, staffHomePage } from './workspace'
 import { scanAttendance } from '../../api/attendance'
 
-// Chống chấm công gian lận (22/12/2026): sửa công, duyệt công, Máy chấm công, mã máy gửi kèm khi quét.
+// Chống chấm công gian lận (22/12/2026): sửa công, duyệt công, mã QR của quản lý, mã máy gửi kèm khi quét.
 vi.mock('qr-scanner', () => ({
   default: class {
     start() {
@@ -122,17 +122,13 @@ describe('Chủ quán: Duyệt công', () => {
   })
 })
 
-describe('Máy chấm công (KIOSK)', () => {
-  it('chỉ mở màn Mã QR chấm công (và hồ sơ, thông báo)', () => {
-    const kiosk = { staffType: 'KIOSK' as const }
-    expect(staffHomePage(kiosk)).toBe('attendanceQr')
-    expect(staffCanOpen(kiosk, 'attendanceQr')).toBe(true)
-    expect(staffCanOpen(kiosk, 'profile')).toBe(true)
-    expect(staffCanOpen(kiosk, 'employeeDashboard')).toBe(false)
-    expect(staffCanOpen(kiosk, 'customers')).toBe(false)
-    // Nhân viên / tài khoản quầy không mở được màn hiện mã
+describe('Mã QR chấm công (23/12/2026: bỏ Máy chấm công)', () => {
+  it('chỉ quản lý (shift.manage) mở được màn hiện mã; nhân viên thường / tài khoản quầy thì không', () => {
+    expect(staffCanOpen({ staffType: 'EMPLOYEE', canManageShifts: true }, 'attendanceQr')).toBe(true)
     expect(staffCanOpen({ staffType: 'EMPLOYEE' }, 'attendanceQr')).toBe(false)
     expect(staffCanOpen({ staffType: 'COUNTER' }, 'attendanceQr')).toBe(false)
+    expect(staffCanOpen({ staffType: 'COUNTER', canManageShifts: true }, 'attendanceQr')).toBe(false)
+    expect(staffHomePage({ staffType: 'EMPLOYEE', canManageShifts: true })).toBe('employeeDashboard')
   })
 })
 
@@ -141,9 +137,15 @@ describe('Quản lý (nhân viên có quyền shift.manage)', () => {
     const mgr = { staffType: 'EMPLOYEE' as const, canManageShifts: true }
     expect(isShiftManager(mgr)).toBe(true)
     expect(staffCanOpen(mgr, 'shiftBoard')).toBe(true)
-    expect(staffCanOpen(mgr, 'attendanceQr')).toBe(false)
+    expect(staffCanOpen(mgr, 'attendanceQr')).toBe(true)
+    expect(staffCanOpen(mgr, 'staff')).toBe(false) // cần thêm staff.manage
+    expect(staffCanOpen({ ...mgr, canManageStaff: true }, 'staff')).toBe(true)
     expect(staffCanOpen({ staffType: 'EMPLOYEE' }, 'shiftBoard')).toBe(false)
     expect(staffCanOpen({ staffType: 'COUNTER', canManageShifts: true }, 'shiftBoard')).toBe(false)
+    server.use(
+      http.get('/api/v1/attendance', () => ok({ date: '2026-12-23', summary: { working: 0, closed: 0, late: 0, notIn: 0, missingOut: 0, review: 0 }, rows: [] })),
+      http.get('/api/v1/attendance/requests', () => ok([], { pending: 0 })),
+    )
     render(<EmployeeDashboard page="employeeDashboard" user={{ ...USER, canManageShifts: true }} onNavigate={vi.fn()} onLogout={vi.fn()} />)
     const menu = screen.getByRole('complementary', { name: 'Menu nhân viên' })
     expect(within(menu).getByRole('button', { name: 'Quản lý chấm công' })).toBeInTheDocument()

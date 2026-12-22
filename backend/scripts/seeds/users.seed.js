@@ -30,9 +30,10 @@ const DEVICE = {
 export function demoStaff(now) {
   return [
     {
-      // Quản lý sảnh: tài khoản Nhân viên + quyền mẫu QUẢN LÝ → quản lý chấm công (xếp ca, duyệt công, đổi máy chấm công)
+      // Quản lý sảnh: tài khoản Nhân viên + quyền mẫu QUẢN LÝ → quản lý chấm công (xếp ca, duyệt công, hiện mã QR,
+      // đổi máy chấm công) + quản lý tài khoản nhân viên (staff.manage)
       code: 'NV-9001', template: 'MANAGER', role: 'STAFF', fullName: 'Nguyễn Quân (mẫu)', email: `quan${DEMO_EMAIL_DOMAIN}`,
-      permissions: ['customer.viewFullPhone', 'point.adjust', 'point.view', 'shift.manage'],
+      permissions: ['customer.viewFullPhone', 'point.adjust', 'point.view', 'shift.manage', 'staff.manage'],
       phone: '0390090001', position: 'Quản lý sàn đấu', state: 'ON_SHIFT',
       session: { ip: '14.161.22.45', ua: DEVICE.tablet, ago: 12 * MINUTE }, createdDaysAgo: 300,
     },
@@ -65,11 +66,6 @@ export function demoStaff(now) {
       session: { ip: '14.161.22.43', ua: DEVICE.posMac, ago: 2 * DAY, revoked: true }, createdDaysAgo: 45,
     },
     {
-      // Máy chấm công: máy tính bảng đặt ở quầy, chỉ hiện mã QR chấm công
-      code: 'NV-9008', template: 'STAFF', role: 'STAFF', staffType: 'KIOSK', fullName: 'Máy chấm công quầy (mẫu)', email: `kiosk${DEMO_EMAIL_DOMAIN}`,
-      phone: '0390090008', position: 'Máy tính bảng ở quầy', state: 'OFFLINE', createdDaysAgo: 30,
-    },
-    {
       code: 'NV-9007', template: 'BOSS', role: 'BOSS', fullName: 'Hoàng Đức Thịnh (mẫu)', email: `thinh${DEMO_EMAIL_DOMAIN}`,
       phone: '0390090007', position: 'Đồng sở hữu', state: 'OFFLINE',
       session: { ip: '118.69.182.11', ua: DEVICE.posMac, ago: 5 * DAY, revoked: true }, createdDaysAgo: 500,
@@ -77,11 +73,13 @@ export function demoStaff(now) {
   ].map((s) => ({ ...s, createdAt: new Date(now - s.createdDaysAgo * DAY) }));
 }
 
-const demoEmails = (now) => demoStaff(now).map((s) => s.email);
+// Tài khoản mẫu đã bỏ (23/12/2026: bỏ loại "Máy chấm công") – reset vẫn xoá nếu DB dev còn
+const RETIRED_EMAILS = [`kiosk${DEMO_EMAIL_DOMAIN}`];
+const demoEmails = (now) => [...demoStaff(now).map((s) => s.email), ...RETIRED_EMAILS];
 
 export default {
   name: 'users',
-  description: 'M32: 8 tài khoản nhân viên mẫu (trong ca / online / offline / đã khóa / mật khẩu tạm / quyền tùy chỉnh / Boss phụ; 4 tài khoản quầy + 2 nhân viên + 1 máy chấm công)',
+  description: 'M32: 7 tài khoản nhân viên mẫu (trong ca / online / offline / đã khóa / mật khẩu tạm / quyền tùy chỉnh / Boss phụ; 4 tài khoản quầy + 2 nhân viên, 1 là quản lý)',
   dependsOn: [],
 
   async seed({ now }) {
@@ -100,7 +98,7 @@ export default {
             phone: s.phone,
             passwordHash: s.tempPassword ? tempHash : passwordHash,
             role: s.role,
-            // Thu ngân = tài khoản quầy; quản lý sàn / phục vụ = nhân viên (Dashboard Nhân viên); máy tính bảng = máy chấm công
+            // Thu ngân = tài khoản quầy; quản lý sàn / phục vụ = nhân viên (Dashboard Nhân viên)
             staffType: s.role === 'STAFF' ? (s.staffType ?? 'EMPLOYEE') : null,
             permissions: s.permissions ?? [],
             revokedPermissions: s.revokedPermissions ?? [],

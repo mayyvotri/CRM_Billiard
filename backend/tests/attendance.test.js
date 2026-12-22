@@ -47,18 +47,17 @@ describe('Chấm công bằng mã QR', () => {
     boss = await User.create({ fullName: 'Boss', email: 'boss@t.vn', role: 'BOSS', status: 'ACTIVE' });
   });
 
-  it('mã QR: Boss xem được; nhân viên 403 (kể cả được cấp attendance.kiosk); Máy chấm công xem được', async () => {
+  it('mã QR: chủ quán + quản lý (shift.manage) xem được; nhân viên thường 403', async () => {
     const res = await get('/qr', boss);
     assert.equal(res.status, 200);
     assert.match(res.body.data.token, /^DHCC\.none\.\d+\./);
     assert.ok(res.body.data.refreshInMs > 0 && res.body.data.refreshInMs <= 30_000);
     assert.equal(res.headers['cache-control'], 'no-store');
     assert.equal((await get('/qr', staff)).status, 403);
-    assert.equal((await get('/qr', staff, ['attendance.kiosk'])).status, 403);
-    const kiosk = await User.create({ fullName: 'Máy quầy', email: 'kiosk@t.vn', role: 'STAFF', staffType: 'KIOSK', status: 'ACTIVE' });
-    const k = await request(app).get('/api/v1/attendance/qr').set('Authorization', auth(kiosk)).set('X-Device-Id', 'tablet-quay-0001-abcd');
-    assert.equal(k.status, 200);
-    assert.equal(k.body.data.network, '127.0.0.*');
+    const manager = await User.create({ fullName: 'Quản lý', email: 'ql@t.vn', role: 'STAFF', staffType: 'EMPLOYEE', permissions: ['shift.manage'], status: 'ACTIVE' });
+    const m = await get('/qr', manager, ['shift.manage']);
+    assert.equal(m.status, 200);
+    assert.equal(m.body.data.network, '127.0.0.*');
   });
 
   it('API: quét vào ca → đang làm; vào lần nữa 409; tan ca → CLOSED; tan ca lần nữa 409', async () => {

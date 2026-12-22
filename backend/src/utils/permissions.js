@@ -48,9 +48,11 @@ const BOSS_ONLY = [
   'settings.manage',
   'integration.manage',
   'dataRequest.handle',
+  // Quản lý ca + chấm công: xếp ca, bảng công, duyệt công, đổi máy chấm công, HIỆN MÃ QR chấm công (chủ quán, quản lý)
   'shift.manage',
-  // Hiện mã QR chấm công trên máy của quán: chỉ có hiệu lực với chủ quán + loại tài khoản "Máy chấm công" (tự có)
-  'attendance.kiosk',
+  // Quản lý tài khoản nhân viên trong phạm vi hẹp (23/12/2026, quản lý): không đụng chủ quán / quản lý khác / chính mình,
+  // không sửa ma trận quyền (user.manage đầy đủ vẫn chỉ chủ quán)
+  'staff.manage',
 ];
 
 // Quyền của Admin hệ thống: quản lý quán (store.manage) và tài khoản chủ quán (user.manage, phạm vi role BOSS)
@@ -67,30 +69,27 @@ export const ROLE_PERMISSIONS = Object.freeze({
 // Loại tài khoản nhân viên (users.staffType, 22/12/2026), chủ quán chọn khi tạo / sửa tài khoản:
 // - COUNTER  "Tài khoản quầy": máy đặt ở quầy, làm việc quầy (quét voucher / OTP, hội viên, trao quà, giao dịch điểm…)
 // - EMPLOYEE "Nhân viên": tài khoản riêng từng người (chấm công, lịch làm việc), KHÔNG làm được việc quầy.
-// - KIOSK    "Máy chấm công": máy đặt ở quán, CHỈ hiện mã QR chấm công (22/12/2026).
 // Chưa đặt (tài khoản cũ) = EMPLOYEE. Chỉ áp dụng cho role STAFF.
-// Hiện mã QR chấm công (attendance.kiosk) chỉ còn ở chủ quán + Máy chấm công: nhân viên tự hiện mã trên máy của mình
-// ở nhà rồi tự quét thì kiểm tra "cùng mạng với máy của quán" vô nghĩa.
-export const STAFF_TYPES = Object.freeze(['COUNTER', 'EMPLOYEE', 'KIOSK']);
+// 23/12/2026: bỏ loại "Máy chấm công" (KIOSK): quản lý (shift.manage) là người hiện mã QR chấm công cho nhân viên quét.
+// Giá trị KIOSK cũ (nếu còn) được coi như EMPLOYEE.
+export const STAFF_TYPES = Object.freeze(['COUNTER', 'EMPLOYEE']);
 const TYPE_KEEP = {
-  EMPLOYEE: ['shift.manage'], // quyền quản lý ca nếu được cấp (Quản lý sảnh); mọi quyền quầy bị bỏ
-  KIOSK: ['attendance.kiosk'], // chỉ hiện mã
+  // Quản lý sảnh: quản lý ca + tài khoản nhân viên nếu được cấp; mọi quyền quầy bị bỏ
+  EMPLOYEE: ['shift.manage', 'staff.manage'],
 };
-export const staffTypeOf = (user) =>
-  user?.role === ROLES.STAFF ? (['COUNTER', 'KIOSK'].includes(user.staffType) ? user.staffType : 'EMPLOYEE') : null;
+export const staffTypeOf = (user) => (user?.role === ROLES.STAFF ? (user.staffType === 'COUNTER' ? 'COUNTER' : 'EMPLOYEE') : null);
 
 // Quyền thực tế của một người dùng = quyền mặc định theo role + quyền được cấp thêm − quyền bị thu hồi.
 // revokedPermissions chỉ có tác dụng với quyền mặc định của role (M32: Boss tắt bớt quyền của Staff).
-// staffType EMPLOYEE: bỏ mọi quyền nghiệp vụ quầy (chặn ở máy chủ, không chỉ ẩn menu); KIOSK: chỉ attendance.kiosk;
-// COUNTER: không hiện mã chấm công.
+// staffType EMPLOYEE: bỏ mọi quyền nghiệp vụ quầy (chặn ở máy chủ, không chỉ ẩn menu);
+// COUNTER (máy dùng chung ở quầy): không quản lý tài khoản nhân viên.
 export function resolvePermissions(role, extraPermissions = [], revokedPermissions = [], staffType = null) {
   const set = new Set([...(ROLE_PERMISSIONS[role] || []), ...(extraPermissions || [])]);
   for (const p of revokedPermissions || []) set.delete(p);
   if (role === ROLES.STAFF && TYPE_KEEP[staffType]) {
     for (const p of [...set]) if (!TYPE_KEEP[staffType].includes(p)) set.delete(p);
   }
-  if (staffType === 'KIOSK') set.add('attendance.kiosk');
-  if (staffType === 'COUNTER') set.delete('attendance.kiosk');
+  if (role === ROLES.STAFF && staffType === 'COUNTER') set.delete('staff.manage');
   return set;
 }
 
@@ -107,7 +106,7 @@ export const ROLE_TEMPLATES = Object.freeze({
   MANAGER: {
     role: ROLES.STAFF,
     label: 'Quản lý sảnh',
-    permissions: [...STAFF_DEFAULT, 'point.adjust', 'point.view', 'shift.manage', 'attendance.kiosk', 'customer.viewFullPhone'],
+    permissions: [...STAFF_DEFAULT, 'point.adjust', 'point.view', 'shift.manage', 'staff.manage', 'customer.viewFullPhone'],
   },
 });
 export const TEMPLATE_KEYS = Object.keys(ROLE_TEMPLATES);
@@ -171,8 +170,8 @@ export const PERMISSION_GROUPS = Object.freeze([
     key: 'system',
     label: 'Hệ thống',
     permissions: [
-      { key: 'shift.manage', label: 'Tạo ca, phân công nhân viên' },
-      { key: 'attendance.kiosk', label: 'Hiện mã QR chấm công (chỉ loại tài khoản Máy chấm công)' },
+      { key: 'shift.manage', label: 'Xếp ca, bảng công, duyệt công, hiện mã QR chấm công' },
+      { key: 'staff.manage', label: 'Quản lý tài khoản nhân viên (trừ chủ quán, quản lý khác và chính mình)', flag: 'SENSITIVE' },
       { key: 'dataRequest.handle', label: 'Xử lý yêu cầu dữ liệu cá nhân' },
       { key: 'user.manage', label: 'Quản lý tài khoản nhân viên', flag: 'BOSS_ONLY' },
       { key: 'settings.manage', label: 'Cấu hình hệ thống', flag: 'BOSS_ONLY' },

@@ -10,16 +10,20 @@ import { Banner } from '../admin/adminUi'
 import { fmtTime, greeting, vnDateKey } from '../customer/format'
 import { CorrectionDialog } from './AttendanceRequests'
 import ClockDialog from './ClockDialog'
+import ManagerToday from './ManagerToday'
 import StaffLayout from './StaffLayout'
+import { isShiftManager } from './workspace'
 import { addDays, addMonths, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, weekdayOf } from './workFormat'
 
 // Dashboard Nhân viên (22/12/2026), tách riêng khỏi Dashboard Quầy: chấm công + lịch làm việc của chính mình.
 // 3 màn dùng chung file: employeeDashboard (tổng quan), myAttendance (lịch sử theo tháng), mySchedule (lịch theo tuần).
+// 23/12/2026: quản lý (quyền shift.manage) → Dashboard quản lý: thêm Ca hôm nay / Nhân viên hôm nay / Đơn chờ duyệt
+// (ManagerToday) ở trên, phần "Công của tôi" chuyển xuống dưới.
 
 type Page = 'employeeDashboard' | 'myAttendance' | 'mySchedule'
 type Props = {
   page: Page
-  user: { id: string; fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null; canManageShifts?: boolean }
+  user: { id: string; fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null; staffType?: 'COUNTER' | 'EMPLOYEE' | null; canManageShifts?: boolean; canManageStaff?: boolean }
   onLogout: () => void
   onNavigate: (page: AdminPage) => void
 }
@@ -37,6 +41,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
   const pendingFix = new Set((requests.data ?? []).filter((r) => r.type === 'CORRECTION' && r.status === 'PENDING').map((r) => r.attendance?.id))
   const [fixing, setFixing] = useState<Attendance | null>(null)
   const records = { pendingFix, onFix: setFixing }
+  const manager = isShiftManager(user)
 
   const done = (a: Attendance) => {
     setNotice(
@@ -53,7 +58,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
 
   return (
     <StaffLayout page={page} user={user} onNavigate={onNavigate} onLogout={onLogout}>
-      {page !== 'mySchedule' && <ClockHero name={user.fullName} today={today.data} onClock={setClock} />}
+      {page !== 'mySchedule' && <ClockHero name={user.fullName} today={today.data} onClock={setClock} manager={manager} />}
       {notice && (
         <div role="status" className="animate-slide-down flex items-center justify-between gap-space-sm rounded-xl bg-emerald-500/15 px-space-md py-2.5 text-body-sm text-on-surface">
           {notice}
@@ -66,6 +71,12 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
 
       {page === 'employeeDashboard' && (
         <>
+          {manager && (
+            <>
+              <ManagerToday meId={user.id} onLogout={onLogout} onOpenBoard={() => onNavigate('shiftBoard')} />
+              <h2 className="pt-space-sm text-headline-sm text-on-surface">Công của tôi</h2>
+            </>
+          )}
           <MonthKpis data={history.data} />
           <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-2">
             <WeekSchedule userId={user.id} onLogout={onLogout} />
@@ -107,7 +118,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
 
 // ---------------- Khối chấm công ----------------
 
-function ClockHero({ name, today, onClock }: { name: string; today: MyToday | null; onClock: (a: 'IN' | 'OUT') => void }) {
+function ClockHero({ name, today, onClock, manager = false }: { name: string; today: MyToday | null; onClock: (a: 'IN' | 'OUT') => void; manager?: boolean }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 30_000)
@@ -122,6 +133,11 @@ function ClockHero({ name, today, onClock }: { name: string; today: MyToday | nu
       <div aria-hidden="true" className="pointer-events-none absolute -top-20 -right-16 h-80 w-80 rounded-full bg-white/10 blur-3xl" />
       <div className="relative z-10 flex flex-col gap-space-lg md:flex-row md:items-center md:justify-between">
         <div className="space-y-space-xs">
+          {manager && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-caption font-semibold text-white">
+              <Icon name="manage_history" size={14} /> Quản lý ca
+            </span>
+          )}
           <h1 className="text-headline-xl-mobile tracking-tight text-white lg:text-headline-xl">
             {greeting(new Date(now))}, {name.trim().split(/\s+/).pop()}
           </h1>

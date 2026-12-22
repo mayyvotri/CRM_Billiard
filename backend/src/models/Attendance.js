@@ -7,7 +7,8 @@ import { tenantPlugin } from './plugins/tenant.plugin.js';
 export const ATTENDANCE_STATUS = ['OPEN', 'CLOSED', 'MISSING_OUT'];
 // Cờ cho chủ quán xem lại (22/12/2026):
 // OFF_SCHEDULE làm ngoài lịch · OVERTIME_PENDING / OVERTIME_APPROVED / OVERTIME_REJECTED tăng ca · CORRECTED đã sửa công
-export const ATTENDANCE_FLAGS = ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'OVERTIME_APPROVED', 'OVERTIME_REJECTED', 'CORRECTED'];
+// SELF_QR (23/12/2026): quét bằng mã do chính mình hiện (quản lý), không có máy hiện mã nào khác cùng mạng
+export const ATTENDANCE_FLAGS = ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'OVERTIME_APPROVED', 'OVERTIME_REJECTED', 'CORRECTED', 'SELF_QR'];
 
 const minutes = { type: Number, default: 0, min: 0, validate: Number.isInteger };
 

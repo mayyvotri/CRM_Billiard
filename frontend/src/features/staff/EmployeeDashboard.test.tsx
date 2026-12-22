@@ -156,10 +156,10 @@ describe('Màn mã QR chấm công', () => {
     expect(await screen.findByTestId('attendance-qr')).toHaveAttribute('data-token', 'T1')
     await waitFor(() => expect(screen.getByTestId('attendance-qr')).toHaveAttribute('data-token', 'T2'))
   })
-  it('tài khoản không phải chủ quán / Máy chấm công → báo chỉ 2 loại này hiện được mã', async () => {
+  it('tài khoản không phải chủ quán / quản lý → báo chỉ 2 loại này hiện được mã', async () => {
     server.use(http.get('/api/v1/attendance/qr', () => err(403, 'FORBIDDEN', 'x')))
     render(<AttendanceQr user={USER} onNavigate={vi.fn()} onLogout={vi.fn()} />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('Máy chấm công')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Chỉ chủ quán hoặc quản lý')
     expect(screen.queryByTestId('attendance-qr')).not.toBeInTheDocument()
   })
 })

@@ -6,13 +6,18 @@ info:
     M32 – Quản lý tài khoản nhân viên & phân quyền (UC-08), khóa / mở khóa (UC-09).
     Quy ước chung (định dạng response/lỗi, X-Request-Id): xem `docs-api/customers.yaml`.
 
-    **Quyền cần có cho mọi endpoint:** `user.manage` (chủ quán hoặc Admin; không cấp được cho Staff).
+    **Quyền cần có cho mọi endpoint:** `user.manage` (chủ quán hoặc Admin; không cấp được cho Staff)
+    hoặc `staff.manage` (quản lý, phạm vi hẹp – xem dưới). `PATCH /users/{id}/permissions` chỉ `user.manage`.
 
     ## Phạm vi theo vai trò (nhiều quán, 14/12/2026)
     - **Chủ quán (BOSS)**: chỉ thấy / thao tác tài khoản BOSS + STAFF **trong quán của mình**; tài khoản quán khác → `404`.
       Tạo được mẫu `STAFF`, `MANAGER`; mẫu `BOSS` → `400` (`body.template`): chủ quán chỉ do Admin tạo khi mở quán.
     - **ADMIN**: chỉ thấy / thao tác tài khoản **chủ quán (BOSS) của mọi quán** (khóa, mở khóa, cấp mật khẩu tạm, nhật ký đăng nhập);
       `POST /users` → `409 USE_STORE_API` (tạo chủ quán bằng `POST /stores`, xem stores.yaml).
+    - **Quản lý** (STAFF loại Nhân viên có `staff.manage`, mẫu QUẢN LÝ, 23/12/2026): chỉ tài khoản **STAFF thường** trong quán
+      (cả tài khoản quầy); chủ quán, quản lý khác (có `shift.manage` / `staff.manage` / `user.manage`) và chính mình → `404`.
+      Tạo chỉ mẫu `STAFF` với quyền nằm trong bộ mặc định (mẫu `MANAGER` hoặc cấp thêm quyền → `403`); sửa hồ sơ, đổi loại tài khoản,
+      khoá / mở khoá, cấp mật khẩu tạm, xem / thu hồi phiên, xuất Excel được; ma trận quyền → `403`.
     - Mỗi dòng có thêm `store: { id, code, name, status } | null`.
     - `PATCH /users/security-policy` (2FA bắt buộc chủ quán, áp dụng mọi quán) chỉ Admin (`store.manage`); chủ quán chỉ xem.
 
@@ -330,7 +335,7 @@ paths:
                 fullName: { type: string, minLength: 2, maxLength: 100 }
                 phone: { type: string }
                 position: { type: [string, 'null'], maxLength: 60 }
-                staffType: { type: string, enum: [COUNTER, EMPLOYEE, KIOSK], description: 'Chỉ tài khoản nhân viên (chủ quán → 400). Đổi loại → đăng xuất mọi phiên của nhân viên đó' }
+                staffType: { type: string, enum: [COUNTER, EMPLOYEE], description: 'Chỉ tài khoản nhân viên (chủ quán → 400). Đổi loại → đăng xuất mọi phiên của nhân viên đó' }
             example: { fullName: Lê Thị Mai, position: Thu ngân ca tối }
       responses:
         '200':
@@ -534,7 +539,7 @@ components:
         template: { type: string, enum: [BOSS, STAFF, MANAGER] }
         templateLabel: { type: string, example: Thu ngân / Staff }
         position: { type: [string, 'null'] }
-        staffType: { type: [string, 'null'], enum: [COUNTER, EMPLOYEE, KIOSK, null], description: 'Chỉ nhân viên (STAFF): COUNTER = tài khoản quầy (Dashboard Quầy, việc quầy), EMPLOYEE = nhân viên (Dashboard Nhân viên, chấm công; máy chủ chặn API quầy → 403). KIOSK = Máy chấm công (chỉ hiện mã QR chấm công, quyền attendance.kiosk). Tài khoản cũ chưa đặt = EMPLOYEE. Chủ quán: null' }
+        staffType: { type: [string, 'null'], enum: [COUNTER, EMPLOYEE, null], description: 'Chỉ nhân viên (STAFF): COUNTER = tài khoản quầy (Dashboard Quầy, việc quầy), EMPLOYEE = nhân viên (Dashboard Nhân viên, chấm công; máy chủ chặn API quầy → 403). Loại KIOSK (Máy chấm công) đã bỏ 23/12/2026. Tài khoản cũ chưa đặt = EMPLOYEE. Chủ quán: null' }
         attendanceDevice: { type: ['object', 'null'], description: 'Máy chấm công đã gắn (null = chưa gắn; đổi máy: DELETE /attendance/devices/{id})', properties: { label: { type: [string, 'null'], example: 'iPhone · Safari' }, boundAt: { type: [string, 'null'], format: date-time } } }
         permissions: { type: array, items: { type: string }, description: Quyền thực tế (đã sắp xếp) }
         extraPermissions: { type: array, items: { type: string } }
@@ -576,7 +581,7 @@ components:
         email: { type: string, format: email, description: Email công việc (dùng để đăng nhập) }
         template: { type: string, enum: [BOSS, STAFF, MANAGER], default: STAFF }
         position: { type: string, maxLength: 60 }
-        staffType: { type: string, enum: [COUNTER, EMPLOYEE, KIOSK], default: EMPLOYEE, description: 'Loại tài khoản (bỏ qua với chủ quán)' }
+        staffType: { type: string, enum: [COUNTER, EMPLOYEE], default: EMPLOYEE, description: 'Loại tài khoản (bỏ qua với chủ quán)' }
         permissions: { type: array, items: { type: string } }
         tempPassword: { type: string, description: 'Theo quy tắc mật khẩu; bỏ trống để server tự sinh' }
         requirePasswordChange: { type: boolean, default: true }

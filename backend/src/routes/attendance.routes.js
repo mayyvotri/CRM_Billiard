@@ -17,14 +17,14 @@ import {
 } from '../validators/attendance.validator.js';
 
 // Nhóm /attendance: chấm công.
-// - Máy của quán hiện mã QR (attendance.kiosk: chủ quán, hoặc tài khoản loại "Máy chấm công").
+// - Quản lý / chủ quán (shift.manage) hiện mã QR cho nhân viên quét (23/12/2026: bỏ tài khoản "Máy chấm công").
 // - Nhân viên (loại "Nhân viên") chấm, xem công, gửi sửa công của chính mình (service kiểm tra).
 // - Chủ quán + quản lý (shift.manage) xem bảng công, duyệt sửa công / tăng ca, đổi máy chấm công cho nhân viên
 //   (không tự duyệt đơn / tự đổi máy của mình: service kiểm tra).
 // /qr và /scan: production gọi THẲNG Render để biết địa chỉ mạng thật (utils/clientIp.js).
 const router = Router();
 
-router.get('/qr', authenticate, authorize('attendance.kiosk'), asyncHandler(c.qr));
+router.get('/qr', authenticate, authorize('shift.manage'), asyncHandler(c.qr));
 router.post('/scan', authenticate, validate({ body: scanSchema }), asyncHandler(c.scan));
 router.get('/me/today', authenticate, asyncHandler(c.myToday));
 router.get('/me', authenticate, validate({ query: myMonthQuerySchema }), asyncHandler(c.myMonth));

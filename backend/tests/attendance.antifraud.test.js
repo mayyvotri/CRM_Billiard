@@ -14,7 +14,7 @@ import { toAuthUserDTO } from '../src/services/auth.service.js';
 import { networkOf } from '../src/utils/clientIp.js';
 
 // Chống chấm công gian lận (22/12/2026): cùng mạng với máy của quán, gắn 1 máy, giờ công trong khung ca,
-// tăng ca + sửa công do chủ quán duyệt, loại tài khoản Máy chấm công.
+// tăng ca + sửa công do chủ quán duyệt. 23/12/2026: bỏ Máy chấm công, quản lý hiện mã; tự quét mã của mình → SELF_QR.
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const STORE_IP = '203.0.113.7';
@@ -77,22 +77,10 @@ describe('Chấm công: chống gian lận', () => {
     assert.equal((await request(app).delete(`/api/v1/attendance/devices/${staff._id}`).set('Authorization', auth(staff))).status, 403);
   });
 
-  it('chỉ tài khoản "Nhân viên" chấm công: tài khoản quầy / Máy chấm công → 403', async () => {
-    for (const staffType of ['COUNTER', 'KIOSK']) {
-      const u = await User.create({ fullName: staffType, email: `${staffType}@t.vn`, role: 'STAFF', staffType, status: 'ACTIVE' });
-      await assert.rejects(clock(u, 'IN', START), (e) => e.code === 'FORBIDDEN');
-    }
-  });
-
-  it('Máy chấm công: chỉ hiện mã, gắn với 1 máy (máy khác bị chặn); không làm việc quầy', async () => {
-    const k = await User.create({ fullName: 'Máy quầy', email: 'kiosk@t.vn', role: 'STAFF', staffType: 'KIOSK', status: 'ACTIVE' });
-    const qr = (deviceId) => request(app).get('/api/v1/attendance/qr').set('Authorization', auth(k)).set('X-Device-Id', deviceId);
-    assert.equal((await qr('may-tinh-bang-quay-01')).status, 200);
-    const other = await qr('dien-thoai-o-nha-0001');
-    assert.equal(other.status, 409);
-    assert.equal(other.body.error.details[0].reason, 'DEVICE_NOT_REGISTERED');
-    assert.equal((await request(app).get('/api/v1/customers').set('Authorization', auth(k))).status, 403);
-    assert.equal((await request(app).get('/api/v1/staff/dashboard').set('Authorization', auth(k))).status, 403);
+  it('chỉ tài khoản "Nhân viên" chấm công: tài khoản quầy → 403; loại "Máy chấm công" không còn', async () => {
+    const u = await User.create({ fullName: 'Quầy', email: 'quay@t.vn', role: 'STAFF', staffType: 'COUNTER', status: 'ACTIVE' });
+    await assert.rejects(clock(u, 'IN', START), (e) => e.code === 'FORBIDDEN');
+    await assert.rejects(User.create({ fullName: 'Máy', email: 'kiosk@t.vn', role: 'STAFF', staffType: 'KIOSK', status: 'ACTIVE' }), /staffType/);
   });
 
   it('giờ công chỉ trong khung ca (đến sớm / về muộn không tự cộng); ngoài khung ≥ 15 phút → yêu cầu tăng ca + báo chủ quán', async () => {
@@ -258,6 +246,37 @@ describe('Chấm công: chống gian lận', () => {
       const self = await request(app).post(`/api/v1/attendance/requests/${own._id}/approve`).set('Authorization', MGR()).send({});
       assert.equal(self.status, 403);
       assert.match(self.body.error.message, /chủ quán hoặc quản lý khác/);
+    });
+
+    it('hiện mã QR: quản lý được (ghi mạng của máy quản lý), nhân viên thường 403; nhân viên quét cùng mạng → không cờ', async () => {
+      const qr = (u, perms) => request(app).get('/api/v1/attendance/qr').set('Authorization', auth(u, perms));
+      const res = await qr(manager, ['shift.manage']);
+      assert.equal(res.status, 200);
+      assert.equal(res.body.data.network, '127.0.0.*');
+      assert.equal((await User.findById(manager._id)).kioskNetworks.length, 1);
+      assert.equal((await qr(staff)).status, 403);
+      await getQr(START, { actor: actor(manager), ip: STORE_IP });
+      const a = await clock(staff, 'IN', START);
+      assert.deepEqual(a.flags, ['OFF_SCHEDULE']);
+    });
+
+    it('quản lý tự quét mã do chính mình hiện (không máy nào khác cùng mạng) → ghi nhận + cờ SELF_QR; có chủ quán cùng mạng → không cờ', async () => {
+      const MPHONE = 'iphone-cua-quan-0001';
+      await getQr(START, { actor: actor(manager), ip: HOME_IP });
+      const a = await clock(manager, 'IN', START, { ip: HOME_IP, deviceId: MPHONE });
+      assert.ok(a.flags.includes('SELF_QR'));
+      const tOut = new Date(START.getTime() + 2 * HOUR);
+      await getQr(tOut, { actor: actor(manager), ip: STORE_IP });
+      await kiosk(tOut); // chủ quán cũng đang hiện mã ở quán
+      const out = await clock(manager, 'OUT', tOut, { deviceId: MPHONE });
+      assert.deepEqual(out.flags, ['OFF_SCHEDULE', 'SELF_QR']); // giữ cờ của lượt vào ca
+      const board = await request(app).get('/api/v1/attendance').query({ date: a.workDate }).set('Authorization', auth(boss));
+      assert.equal(board.body.data.summary.review, 1);
+      // Lần sau quét khi chủ quán cũng hiện mã cùng mạng → không gắn cờ
+      const t2 = new Date(START.getTime() + 3 * HOUR);
+      await getQr(t2, { actor: actor(manager), ip: STORE_IP });
+      await kiosk(t2);
+      assert.deepEqual((await clock(manager, 'IN', t2, { deviceId: MPHONE })).flags, ['OFF_SCHEDULE']);
     });
 
     it('đổi máy chấm công cho nhân viên được; tự đổi máy của mình / đổi cho chủ quán thì không', async () => {

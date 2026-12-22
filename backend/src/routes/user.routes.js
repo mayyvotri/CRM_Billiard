@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../middlewares/authenticate.js';
-import { authorize } from '../middlewares/authorize.js';
+import { authorize, authorizeAny } from '../middlewares/authorize.js';
 import { validate } from '../middlewares/validate.js';
 import { asyncHandler } from '../middlewares/errorHandler.js';
 import {
@@ -17,10 +17,11 @@ import {
 } from '../validators/user.validator.js';
 import * as userController from '../controllers/user.controller.js';
 
-// M32 – Tài khoản nhân viên (UC-08, UC-09). Toàn bộ cần quyền user.manage (Boss).
+// M32 – Tài khoản nhân viên (UC-08, UC-09). Cần quyền user.manage (Boss) hoặc staff.manage (quản lý, 23/12/2026:
+// phạm vi hẹp do user.service quyết định – chỉ nhân viên thường, không sửa ma trận quyền).
 // Thứ tự middleware (mục 8.3): authenticate -> authorize -> validate -> controller
 const router = Router();
-router.use(authenticate, authorize('user.manage'));
+router.use(authenticate, authorizeAny('user.manage', 'staff.manage'));
 
 // Đường dẫn cố định khai báo TRƯỚC /:id
 router.get('/permission-catalog', asyncHandler(userController.getPermissionCatalog));
@@ -35,7 +36,8 @@ router.post('/', validate({ body: createUserSchema }), asyncHandler(userControll
 const params = { params: userIdParamsSchema };
 router.get('/:id', validate(params), asyncHandler(userController.getUser));
 router.patch('/:id', validate({ ...params, body: updateUserSchema }), asyncHandler(userController.updateUser));
-router.patch('/:id/permissions', validate({ ...params, body: updatePermissionsSchema }), asyncHandler(userController.updatePermissions));
+// Ma trận quyền: chỉ chủ quán (quản lý không tự nâng quyền cho người khác)
+router.patch('/:id/permissions', authorize('user.manage'), validate({ ...params, body: updatePermissionsSchema }), asyncHandler(userController.updatePermissions));
 router.patch('/:id/status', validate({ ...params, body: updateStatusSchema }), asyncHandler(userController.updateStatus));
 router.post('/:id/reset-password', validate({ ...params, body: resetPasswordSchema }), asyncHandler(userController.resetPassword));
 router.get('/:id/sessions', validate(params), asyncHandler(userController.listSessions));

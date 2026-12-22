@@ -449,7 +449,7 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     await waitFor(() => expect(patches).toEqual([{ staffType: 'COUNTER' }]))
   })
 
-  it('có 3 loại tài khoản (thêm Máy chấm công); "Đổi máy chấm công" gọi DELETE và báo máy cũ đã bỏ', async () => {
+  it('có 2 loại tài khoản (bỏ Máy chấm công); "Đổi máy chấm công" gọi DELETE và báo máy cũ đã bỏ', async () => {
     const withDevice = { ...mai, staffType: 'EMPLOYEE', attendanceDevice: { label: 'iPhone · Safari', boundAt: '2026-12-01T03:00:00.000Z' } }
     useApi({ list: () => ok([withDevice], { page: 1, limit: 10, total: 1, summary: SUMMARY, securityPolicy: { bossTwoFactorRequired: true } }) })
     let deleted = ''
@@ -459,8 +459,8 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     await user.click(screen.getByRole('button', { name: 'Chỉnh sửa Lê Thị Mai' }))
     const drawer = screen.getByRole('dialog', { name: 'Chỉnh Sửa Nhân Viên & Phân Quyền' })
     const kind = within(drawer).getByRole('radiogroup', { name: 'Loại tài khoản' })
-    expect(within(kind).getAllByRole('radio')).toHaveLength(3)
-    expect(within(kind).getByRole('radio', { name: /^Máy chấm công/ })).toBeInTheDocument()
+    expect(within(kind).getAllByRole('radio')).toHaveLength(2)
+    expect(within(kind).queryByRole('radio', { name: /^Máy chấm công/ })).not.toBeInTheDocument()
     const box = within(drawer).getByLabelText('Máy chấm công')
     expect(box).toHaveTextContent('iPhone · Safari')
     await user.click(within(box).getByRole('button', { name: 'Đổi máy chấm công' }))
@@ -649,5 +649,30 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     await user.click(screen.getByRole('button', { name: 'Nhật ký truy cập' }))
     expect(await screen.findByText('Nhân viên chưa đăng nhập lần nào.')).toBeInTheDocument()
     expect(url).toMatch(/\/users\/1\/sessions$/)
+  })
+
+  // ---------------- Quản lý (staff.manage, 23/12/2026) ----------------
+  it('quản lý: không có lọc theo mẫu quyền; ngăn kéo không có vai trò / ma trận quyền; tạo gửi loại tài khoản, không gửi quyền', async () => {
+    useApi({ list: () => ok([mai, phat], { page: 1, limit: 10, total: 2, summary: { ...SUMMARY, total: 2 }, securityPolicy: { bossTwoFactorRequired: true } }) })
+    let body: Record<string, unknown> = {}
+    server.use(http.post(API, async ({ request }) => ((body = (await request.json()) as Record<string, unknown>), ok({ user: staff('9', { fullName: 'Ngô Bảo' }), tempPassword: 'Tam@12345' }, { credentialsSent: true }, 201))))
+    localStorage.setItem('accessToken', 'token-ql')
+    const user = userEvent.setup()
+    render(<StaffAccounts user={{ fullName: 'Nguyễn Quân', role: 'STAFF', canManageStaff: true }} onLogout={vi.fn()} />)
+    await screen.findByText('Lê Thị Mai')
+    const chips = screen.getByRole('group', { name: 'Lọc nhanh' })
+    expect(within(chips).queryByText('Quản lý sảnh')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Thêm nhân viên mới/ }))
+    const drawer = screen.getByRole('dialog', { name: 'Thêm Nhân Viên' })
+    expect(within(drawer).queryByRole('radiogroup', { name: 'Vai trò chính' })).not.toBeInTheDocument()
+    expect(within(drawer).queryByText(/Ma trận quyền/)).not.toBeInTheDocument()
+    await user.type(within(drawer).getByLabelText(/Họ và tên nhân viên/), 'Ngô Bảo')
+    await user.type(within(drawer).getByLabelText(/Số điện thoại liên hệ/), '0912345678')
+    await user.type(within(drawer).getByLabelText(/Email công việc/), 'bao@diemhen.vn')
+    await user.click(within(drawer).getByRole('radio', { name: /^Tài khoản quầy/ }))
+    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Gửi thông tin' }))
+    await waitFor(() => expect(body.template).toBe('STAFF'))
+    expect(body.staffType).toBe('COUNTER')
+    expect(body).not.toHaveProperty('permissions')
   })
 })

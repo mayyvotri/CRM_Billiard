@@ -10,22 +10,23 @@ info:
     thời gian ISO 8601 UTC, `workDate` là ngày giờ VN; header `X-Request-Id`.
 
     **Quyền:**
-    - `attendance.kiosk` (Boss, hoặc tài khoản loại **Máy chấm công** `staffType = KIOSK`): hiện mã QR.
-      Nhân viên / tài khoản quầy không hiện mã (kể cả được cấp quyền) để không tự hiện mã ở nhà rồi tự quét.
+    - `shift.manage` (chủ quán, **quản lý**): hiện mã QR cho nhân viên quét (23/12/2026: bỏ tài khoản Máy chấm công,
+      quyền `attendance.kiosk`). Nhân viên thường / tài khoản quầy → 403.
     - Role STAFF loại **Nhân viên** (`staffType = EMPLOYEE`): quét mã, xem công, gửi sửa công của chính mình.
-      Tài khoản quầy / Máy chấm công / Boss / Customer → 403.
+      Tài khoản quầy / Boss / Customer → 403.
     - `shift.manage` (chủ quán, **quản lý** = tài khoản Nhân viên có mẫu quyền QUẢN LÝ): xếp ca, xem bảng công cả quán,
       duyệt sửa công / tăng ca, đổi máy chấm công cho nhân viên, nhận thông báo đơn mới.
-      Không tự duyệt đơn của mình, không tự đổi máy của mình (403). Quản lý không hiện mã QR.
+      Không tự duyệt đơn của mình, không tự đổi máy của mình (403).
 
     **Chống chấm công gian lận (22/12/2026):**
     - **Cùng mạng**: mỗi lần lấy mã, máy hiện mã ghi lại mạng Internet của quán (IPv4 cả địa chỉ, IPv6 64 bit đầu).
       Quét chỉ được khi điện thoại dùng cùng mạng đó và máy hiện mã đã lấy mã trong 5 phút gần nhất,
-      ngược lại 409 `NOT_STORE_NETWORK`. Production: `/attendance/qr` và `/attendance/scan` phải gọi **thẳng Render**
+      ngược lại 409 `NOT_STORE_NETWORK`. **Tự chấm**: nếu mạng chỉ khớp máy hiện mã của chính người quét (vd quản lý mở mã ở nhà
+      rồi tự quét) → vẫn ghi nhận nhưng gắn cờ `SELF_QR` cho chủ quán xem lại (tính vào `summary.review`). Production: `/attendance/qr` và `/attendance/scan` phải gọi **thẳng Render**
       (`VITE_BACKEND_URL`), không qua Vercel, để máy chủ thấy địa chỉ thật (`CF-Connecting-IP`).
     - **Gắn máy**: header `X-Device-Id` (16–100 ký tự, trình duyệt tự sinh và giữ trong localStorage). Lần đầu gắn máy đó
-      (chỉ lưu sha256); máy khác → 409 `DEVICE_NOT_REGISTERED` (`details[0].registeredDevice`). Áp dụng cho nhân viên khi quét
-      và Máy chấm công khi lấy mã. Chủ quán `DELETE /attendance/devices/{userId}` để gắn máy mới.
+      (chỉ lưu sha256); máy khác → 409 `DEVICE_NOT_REGISTERED` (`details[0].registeredDevice`). Áp dụng cho nhân viên khi quét.
+      Chủ quán / quản lý `DELETE /attendance/devices/{userId}` để gắn máy mới.
     - **Giờ công trong khung ca**: chỉ tính từ giờ bắt đầu ca tới giờ kết thúc + 15 phút. Phần ngoài khung (đến sớm, về muộn)
       ≥ 15 phút → `overtimeMinutes` + yêu cầu `OVERTIME` chờ chủ quán duyệt; duyệt mới cộng vào `workedMinutes`.
       Làm ngoài lịch: tính hết, cờ `OFF_SCHEDULE`.
@@ -48,7 +49,7 @@ paths:
     get:
       tags: [Attendance]
       operationId: getAttendanceQr
-      summary: Mã QR đang hiệu lực (quyền attendance.kiosk)
+      summary: Mã QR đang hiệu lực (quyền shift.manage – chủ quán, quản lý)
       security: [{ BearerAuth: [] }]
       responses:
         '200':
@@ -68,9 +69,6 @@ paths:
               example: { success: true, data: { token: DHCC.6740f1c2a9b3e5d4c2a10001.59370001.chuky, refreshInMs: 18250, network: 116.99.28.* } }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
-        '409':
-          description: "Máy chấm công dùng máy khác máy đã gắn: `INVALID_STATE`, `details[0].reason = DEVICE_NOT_REGISTERED`"
-          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
   /attendance/scan:
     post:
       tags: [Attendance]
@@ -283,7 +281,7 @@ paths:
       tags: [Attendance]
       operationId: resetAttendanceDevice
       summary: Đổi máy chấm công – bỏ máy đã gắn (quyền shift.manage)
-      description: Lần quét (nhân viên) / lấy mã (Máy chấm công) sau đó sẽ gắn máy mới. Ghi audit `ATTENDANCE_DEVICE_RESET`.
+      description: Lần quét sau đó của nhân viên sẽ gắn máy mới. Ghi audit `ATTENDANCE_DEVICE_RESET`.
       security: [{ BearerAuth: [] }]
       parameters: [{ name: userId, in: path, required: true, schema: { type: string } }]
       responses:
@@ -297,7 +295,7 @@ paths:
       tags: [Attendance]
       operationId: listClockStaff
       summary: Nhân viên chấm công của quán + máy đã gắn (quyền shift.manage)
-      description: Chỉ tài khoản loại Nhân viên đang hoạt động (không gồm tài khoản quầy / Máy chấm công), sắp theo tên. Dùng cho xếp ca và tab Máy chấm công.
+      description: Chỉ tài khoản loại Nhân viên đang hoạt động (không gồm tài khoản quầy), sắp theo tên. Dùng cho xếp ca và tab Điện thoại chấm công.
       security: [{ BearerAuth: [] }]
       responses:
         '200':
@@ -351,7 +349,7 @@ components:
         earlyMinutes: { type: integer }
         workedMinutes: { type: integer, description: Giờ công được tính (trong khung ca + tăng ca đã duyệt) }
         overtimeMinutes: { type: integer, description: Phút ngoài khung ca (≥ 15) }
-        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED] } }
+        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED, SELF_QR] } }
         status: { type: string, enum: [OPEN, CLOSED, MISSING_OUT] }
     AttendanceRequest:
       type: object

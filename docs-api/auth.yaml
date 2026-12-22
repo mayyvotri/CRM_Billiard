@@ -830,8 +830,9 @@ components:
         phone: { type: [string, 'null'] }
         role: { type: string, enum: [ADMIN, BOSS, STAFF, CUSTOMER], description: 'ADMIN = quản trị hệ thống; BOSS = chủ quán' }
         avatarUrl: { type: [string, 'null'], description: 'Ảnh đại diện (Cloudinary), đổi ở /me/profile/avatar' }
-        staffType: { type: [string, 'null'], enum: [COUNTER, EMPLOYEE, KIOSK, null], description: 'Chỉ nhân viên (STAFF): COUNTER = tài khoản quầy (Dashboard Quầy, việc quầy), EMPLOYEE = nhân viên (Dashboard Nhân viên, chấm công; máy chủ chặn API quầy → 403). KIOSK = Máy chấm công (chỉ hiện mã QR chấm công, quyền attendance.kiosk). Tài khoản cũ chưa đặt = EMPLOYEE. Chủ quán: null' }
-        canManageShifts: { type: boolean, description: 'Có quyền shift.manage (chủ quán, nhân viên mẫu QUẢN LÝ): frontend hiện màn Lịch & Chấm công. Máy chủ vẫn kiểm tra quyền mỗi request' }
+        staffType: { type: [string, 'null'], enum: [COUNTER, EMPLOYEE, null], description: 'Chỉ nhân viên (STAFF): COUNTER = tài khoản quầy (Dashboard Quầy, việc quầy), EMPLOYEE = nhân viên (Dashboard Nhân viên, chấm công; máy chủ chặn API quầy → 403). Tài khoản cũ chưa đặt = EMPLOYEE. Chủ quán: null' }
+        canManageShifts: { type: boolean, description: 'Có quyền shift.manage (chủ quán, nhân viên mẫu QUẢN LÝ): frontend hiện màn Lịch & Chấm công + Mã QR chấm công. Máy chủ vẫn kiểm tra quyền mỗi request' }
+        canManageStaff: { type: boolean, description: 'Có quyền staff.manage (quản lý): frontend hiện màn Tài khoản nhân viên (chỉ nhân viên thường). Chủ quán dùng user.manage nên luôn false' }
         customerId: { type: [string, 'null'], description: 'Chỉ có với CUSTOMER: thẻ hội viên ở quán đang chọn' }
         customerCode: { type: [string, 'null'], examples: [KH000001] }
         store:

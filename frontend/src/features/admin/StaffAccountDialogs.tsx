@@ -77,11 +77,10 @@ const sectionTitle = 'text-caption font-bold tracking-wider text-primary upperca
 
 // ---------------------------------------------------------------- Ngăn kéo thêm / sửa
 
-// Loại tài khoản nhân viên (22/12/2026): mỗi loại 1 dashboard, không chuyển qua lại được
+// Loại tài khoản nhân viên (22/12/2026): mỗi loại 1 dashboard, không chuyển qua lại được. 23/12/2026: bỏ "Máy chấm công"
 const STAFF_TYPE_CARDS: { key: StaffType; icon: string; hint: string }[] = [
   { key: 'EMPLOYEE', icon: 'badge', hint: 'Tài khoản riêng: chấm công, lịch làm việc' },
   { key: 'COUNTER', icon: 'point_of_sale', hint: 'Máy ở quầy: quét voucher, hội viên, trao quà' },
-  { key: 'KIOSK', icon: 'qr_code_2', hint: 'Máy tính bảng ở quán: chỉ hiện mã QR chấm công' },
 ]
 
 type DrawerMode = { kind: 'create' } | { kind: 'edit'; user: StaffUser }
@@ -92,7 +91,8 @@ export type DrawerResult =
   | { kind: 'created'; user: StaffUser; tempPassword: string; credentialsSent: boolean }
   | { kind: 'updated'; user: StaffUser; changed: boolean }
 
-export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onClose: () => void; onSaved: (r: DrawerResult) => void }) {
+// limited: người mở là quản lý (staff.manage) → chỉ hồ sơ + loại tài khoản, không chọn mẫu quyền / ma trận quyền (máy chủ cũng chặn)
+export function StaffDrawer({ mode, onClose, onSaved, limited = false }: { mode: DrawerMode; onClose: () => void; onSaved: (r: DrawerResult) => void; limited?: boolean }) {
   const editing = mode.kind === 'edit' ? mode.user : null
   const [catalog, setCatalog] = useState<PermissionCatalog | null>(null)
   const [catalogError, setCatalogError] = useState<string | null>(null)
@@ -203,7 +203,7 @@ export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onCl
           email: email.trim(),
           template,
           ...(position.trim() ? { position: position.trim() } : {}),
-          ...(isBossTarget ? {} : { permissions, staffType }),
+          ...(isBossTarget ? {} : limited ? { staffType } : { permissions, staffType }),
           tempPassword,
           requirePasswordChange: requireChange,
           sendCredentials: true,
@@ -225,7 +225,7 @@ export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onCl
         changed ||= r.changed
       }
       const permsChanged = permissions.join() !== [...editing.permissions].sort().join() || template !== editing.template
-      if (!bossLocked && permsChanged) {
+      if (!bossLocked && !limited && permsChanged) {
         const r = await updateUserPermissions(editing.id, {
           permissions,
           ...(template === 'STAFF' || template === 'MANAGER' ? { template } : {}),
@@ -241,7 +241,7 @@ export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onCl
     }
   }
 
-  const title = editing ? 'Chỉnh Sửa Nhân Viên & Phân Quyền' : 'Thêm Nhân Viên & Phân Quyền'
+  const title = limited ? (editing ? 'Chỉnh Sửa Nhân Viên' : 'Thêm Nhân Viên') : editing ? 'Chỉnh Sửa Nhân Viên & Phân Quyền' : 'Thêm Nhân Viên & Phân Quyền'
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
       <div aria-hidden="true" className="animate-backdrop-in absolute inset-0 bg-[#0f172a]/45 backdrop-blur-sm" onClick={onClose} />
@@ -312,7 +312,7 @@ export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onCl
                 <span id="staff-type-label" className="text-body-sm font-semibold text-on-surface">
                   Loại tài khoản
                 </span>
-                <div role="radiogroup" aria-labelledby="staff-type-label" className="grid grid-cols-1 gap-space-sm sm:grid-cols-3">
+                <div role="radiogroup" aria-labelledby="staff-type-label" className="grid grid-cols-1 gap-space-sm sm:grid-cols-2">
                   {STAFF_TYPE_CARDS.map((c) => {
                     const active = staffType === c.key
                     return (
@@ -347,6 +347,9 @@ export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onCl
 
           {/* 2. Vai trò chính */}
           <section className="space-y-space-sm">
+            {/* Quản lý (staff.manage): chỉ tạo nhân viên thường → không chọn mẫu quyền */}
+            {!limited && (
+              <>
             <div className="flex items-center justify-between">
               <span className={sectionTitle}>2. Vai trò chính (Role Template)</span>
               <span className="text-caption text-on-surface-variant">Chọn mẫu quyền gợi ý</span>
@@ -382,6 +385,8 @@ export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onCl
               })}
             </div>
 
+              </>
+            )}
             {!editing && (
               <div className="space-y-space-xs rounded-xl bg-surface-container-low p-space-sm">
                 <div className="flex items-center justify-between">
@@ -426,7 +431,8 @@ export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onCl
             )}
           </section>
 
-          {/* 3. Ma trận quyền */}
+          {/* 3. Ma trận quyền (chỉ chủ quán) */}
+          {!limited && (
           <section className="space-y-space-sm">
             <div className="flex items-center justify-between">
               <span className={sectionTitle}>3. Ma trận quyền hạn chi tiết</span>
@@ -483,6 +489,7 @@ export function StaffDrawer({ mode, onClose, onSaved }: { mode: DrawerMode; onCl
                 )
               })}
           </section>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-space-sm border-t border-surface-container bg-surface-container-lowest px-space-lg py-space-md">
@@ -857,7 +864,7 @@ export function SessionsDialog({ user, onClose }: { user: StaffUser; onClose: ()
 
 // ---------------------------------------------------------------- Máy chấm công đã gắn
 
-// Mỗi nhân viên (và mỗi Máy chấm công) chỉ chấm công / hiện mã trên 1 máy. Đổi điện thoại, xoá dữ liệu trình duyệt…
+// Mỗi nhân viên chỉ chấm công trên 1 máy. Đổi điện thoại, xoá dữ liệu trình duyệt…
 // → chủ quán bấm "Đổi máy chấm công": bỏ máy cũ, lần chấm công sau gắn máy mới.
 function AttendanceDeviceBox({ user }: { user: StaffUser }) {
   const [device, setDevice] = useState(user.attendanceDevice ?? null)

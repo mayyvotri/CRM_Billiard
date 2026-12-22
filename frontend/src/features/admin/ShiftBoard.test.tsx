@@ -87,14 +87,14 @@ describe('Lịch & Chấm công (chủ quán)', () => {
     expect(onNavigate).toHaveBeenCalledWith('attendanceQr')
   })
 
-  it('quản lý: không có nút mở mã QR; tab Máy chấm công đổi máy cho nhân viên, máy của mình thì không', async () => {
+  it('quản lý: có nút mở mã QR; tab Điện thoại chấm công đổi máy cho nhân viên, máy của mình thì không', async () => {
     let deleted = ''
     server.use(http.delete('/api/v1/attendance/devices/:id', ({ params }) => ((deleted = String(params.id)), ok({ reset: true }))))
     const user = userEvent.setup()
     render(<ShiftBoard user={{ id: 'm1', fullName: 'Nguyễn Quân', role: 'STAFF', canManageShifts: true }} onNavigate={vi.fn()} onLogout={vi.fn()} />)
     expect(await screen.findByRole('tab', { name: 'Xếp ca' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Mở mã QR chấm công/ })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('tab', { name: 'Máy chấm công' }))
+    expect(screen.getByRole('button', { name: /Mở mã QR chấm công/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Điện thoại chấm công' }))
     const me = await screen.findByRole('listitem', { name: 'Nguyễn Quân' })
     expect(me).toHaveTextContent('Máy của bạn: nhờ chủ quán đổi')
     expect(within(me).queryByRole('button')).not.toBeInTheDocument()

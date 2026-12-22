@@ -5,8 +5,8 @@ import { API_BASE, ApiError, apiRequest, getAccessToken } from './client'
 export type StaffTemplate = 'BOSS' | 'STAFF' | 'MANAGER'
 export type StaffPresence = 'LOCKED' | 'ON_SHIFT' | 'ONLINE' | 'OFFLINE'
 // Loại tài khoản nhân viên: COUNTER = tài khoản quầy (việc quầy), EMPLOYEE = nhân viên (chấm công, lịch làm việc)
-export type StaffType = 'COUNTER' | 'EMPLOYEE' | 'KIOSK'
-export const STAFF_TYPE_LABEL: Record<StaffType, string> = { COUNTER: 'Tài khoản quầy', EMPLOYEE: 'Nhân viên', KIOSK: 'Máy chấm công' }
+export type StaffType = 'COUNTER' | 'EMPLOYEE'
+export const STAFF_TYPE_LABEL: Record<StaffType, string> = { COUNTER: 'Tài khoản quầy', EMPLOYEE: 'Nhân viên' }
 
 // components.schemas.StaffUser
 export type StaffUser = {

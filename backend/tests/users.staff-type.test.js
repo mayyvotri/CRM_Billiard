@@ -78,12 +78,14 @@ describe('Loại tài khoản nhân viên: tài khoản quầy / nhân viên', (
     assert.equal(me.body.data.user.staffType, null);
   });
 
-  it('Máy chấm công (KIOSK): chỉ có quyền hiện mã chấm công', async () => {
+  it('bỏ loại Máy chấm công (23/12/2026): KIOSK → 400; giá trị KIOSK cũ được coi như Nhân viên', async () => {
     const res = await create({ staffType: 'KIOSK' });
-    assert.equal(res.status, 201);
-    assert.equal(res.body.data.user.staffType, 'KIOSK');
-    const u = await User.findById(res.body.data.user.id);
-    assert.deepEqual([...resolvePermissions(u.role, u.permissions, u.revokedPermissions, staffTypeOf(u))], ['attendance.kiosk']);
+    assert.equal(res.status, 400);
+    assert.equal(res.body.error.details[0].field, 'body.staffType');
+    assert.equal(staffTypeOf({ role: 'STAFF', staffType: 'KIOSK' }), 'EMPLOYEE');
+    // Quản lý sảnh (Nhân viên + quyền quản lý) giữ shift.manage + staff.manage; tài khoản quầy không quản lý nhân viên
+    assert.deepEqual([...resolvePermissions('STAFF', ['shift.manage', 'staff.manage'], [], 'EMPLOYEE')].sort(), ['shift.manage', 'staff.manage']);
+    assert.ok(!resolvePermissions('STAFF', ['staff.manage'], [], 'COUNTER').has('staff.manage'));
   });
 
   it('400 staffType sai', async () => {

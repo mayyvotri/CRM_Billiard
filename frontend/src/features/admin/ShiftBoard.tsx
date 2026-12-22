@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { FLAG_LABEL, getClockStaff, getDayBoard, resetAttendanceDevice } from '../../api/attendance'
-import type { ClockStaff, DayRowStatus } from '../../api/attendance'
+import type { ClockStaff } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
 import { cancelShift, listShifts, scheduleShift } from '../../api/shifts'
 import type { Shift } from '../../api/shifts'
@@ -10,7 +10,7 @@ import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { AttendanceReview } from '../staff/AttendanceRequests'
 import { vnDateKey, fmtTime } from '../customer/format'
-import { addDays, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, vnToIso, weekdayOf } from '../staff/workFormat'
+import { addDays, DAY_STATUS, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, vnToIso, weekdayOf } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
 import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
@@ -25,21 +25,12 @@ type Props = {
   onNavigate: (page: AdminPage) => void
 }
 
-const STATUS: Record<DayRowStatus, { label: string; cls: string }> = {
-  WORKING: { label: 'Đang làm', cls: 'bg-emerald-500/15 text-emerald-300' },
-  CLOSED: { label: 'Đã tan ca', cls: 'bg-surface-container-high text-on-surface' },
-  MISSING_OUT: { label: 'Quên tan ca', cls: 'bg-error-container text-on-error-container' },
-  UPCOMING: { label: 'Chưa tới giờ', cls: 'bg-surface-container-high text-on-surface-variant' },
-  NOT_IN: { label: 'Chưa vào ca', cls: 'bg-tertiary-fixed text-on-tertiary-fixed-variant' },
-  ABSENT: { label: 'Vắng', cls: 'bg-error-container text-on-error-container' },
-}
 const primaryBtn = 'flex cursor-pointer items-center justify-center gap-space-xs rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary disabled:cursor-not-allowed disabled:opacity-60'
 const stepBtn = 'flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high'
 
 export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
   const [tab, setTab] = useState<'schedule' | 'attendance' | 'devices'>('schedule')
-  // Chủ quán hoặc quản lý (nhân viên có quyền shift.manage). Quản lý không hiện mã QR (chống chấm hộ từ xa)
-  const isBoss = user.role === 'BOSS'
+  // Chủ quán hoặc quản lý (nhân viên có quyền shift.manage): cả hai đều mở được mã QR chấm công (23/12/2026)
   return (
     <AdminLayout page="shiftBoard" user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
@@ -48,18 +39,16 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
             <h1 className="text-headline-lg tracking-tight text-on-surface">Lịch &amp; Chấm công</h1>
             <p className="mt-1 text-body-sm text-on-surface-variant">Xếp ca cho nhân viên và theo dõi giờ vào ca, tan ca.</p>
           </div>
-          {isBoss && (
-            <button type="button" onClick={() => onNavigate('attendanceQr')} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-4 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
-              <Icon name="qr_code_2" size={18} /> Mở mã QR chấm công
-            </button>
-          )}
+          <button type="button" onClick={() => onNavigate('attendanceQr')} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-4 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
+            <Icon name="qr_code_2" size={18} /> Mở mã QR chấm công
+          </button>
         </div>
         <div role="tablist" aria-label="Lịch và chấm công" className="flex gap-space-sm border-b border-surface-container">
           {(
             [
               ['schedule', 'Xếp ca'],
               ['attendance', 'Bảng công'],
-              ['devices', 'Máy chấm công'],
+              ['devices', 'Điện thoại chấm công'],
             ] as const
           ).map(([value, label]) => (
             <button
@@ -207,7 +196,7 @@ function ShiftForm({ day, onClose, onDone, onLogout }: DialogProps & { day: stri
   const [f, setF] = useState({ name: 'Ca sáng', day, start: '08:00', end: '16:00' })
   const [picked, setPicked] = useState<string[]>([])
   const [invalid, setInvalid] = useState<{ name?: string; time?: string; staff?: string }>({})
-  // Chỉ tài khoản loại Nhân viên (tài khoản quầy / Máy chấm công không chấm công)
+  // Chỉ tài khoản loại Nhân viên (tài khoản quầy không chấm công)
   const staff = useLoad('staff', getClockStaff, onLogout)
   const { busy, error, run } = useSubmit(onLogout)
   const overnight = f.end < f.start
@@ -386,7 +375,7 @@ function DayAttendance({ onLogout }: { onLogout: () => void }) {
                   </td>
                   <td className="px-space-md py-space-sm">{r.workedMinutes ? fmtDuration(r.workedMinutes) : '–'}</td>
                   <td className="px-space-md py-space-sm">
-                    <span className={`rounded-full px-2 py-0.5 text-caption font-semibold whitespace-nowrap ${STATUS[r.status].cls}`}>{STATUS[r.status].label}</span>
+                    <span className={`rounded-full px-2 py-0.5 text-caption font-semibold whitespace-nowrap ${DAY_STATUS[r.status].cls}`}>{DAY_STATUS[r.status].label}</span>
                     {(r.flags ?? []).map((f) => (
                       <p key={f} className="mt-1 text-caption whitespace-nowrap text-on-tertiary-fixed-variant">
                         {f === 'OVERTIME_PENDING' ? `Tăng ca ${fmtOvertime(r.overtimeMinutes)} chờ duyệt` : FLAG_LABEL[f]}
@@ -403,7 +392,7 @@ function DayAttendance({ onLogout }: { onLogout: () => void }) {
   )
 }
 
-// ---------------- Máy chấm công ----------------
+// ---------------- Điện thoại chấm công ----------------
 
 // Mỗi nhân viên chỉ chấm công trên 1 máy. Đổi điện thoại / xoá dữ liệu trình duyệt → "Đổi máy" để lần chấm sau gắn máy mới.
 // Không tự đổi máy của mình (máy chủ chặn): quản lý nhờ chủ quán.
@@ -432,7 +421,7 @@ function Devices({ meId, onLogout }: { meId?: string; onLogout: () => void }) {
   }
 
   return (
-    <section aria-label="Máy chấm công" className="space-y-space-md">
+    <section aria-label="Điện thoại chấm công" className="space-y-space-md">
       <p className="text-body-sm text-on-surface-variant">Mỗi nhân viên chỉ chấm công được trên máy đã gắn. Khi nhân viên đổi điện thoại, bấm "Đổi máy" để lần chấm công sau gắn máy mới.</p>
       <Banner msg={error} />
       {msg && (

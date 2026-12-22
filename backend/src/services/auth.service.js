@@ -74,6 +74,8 @@ export function toAuthUserDTO(user, customer, store = null) {
     staffType: staffTypeOf(user),
     // Quản lý chấm công / xếp ca (quyền shift.manage: chủ quán, nhân viên mẫu QUẢN LÝ) → frontend hiện menu Lịch & Chấm công
     canManageShifts: resolvePermissions(user.role, user.permissions, user.revokedPermissions, staffTypeOf(user)).has('shift.manage'),
+    // Quản lý tài khoản nhân viên trong phạm vi hẹp (quyền staff.manage, quản lý) → menu Tài khoản nhân viên
+    canManageStaff: resolvePermissions(user.role, user.permissions, user.revokedPermissions, staffTypeOf(user)).has('staff.manage'),
     customerId: customer ? customer._id.toString() : null,
     customerCode: customer ? customer.customerCode : null,
     store: store ? { id: store._id.toString(), code: store.code, name: store.name, logoUrl: store.logoUrl ?? null } : null,

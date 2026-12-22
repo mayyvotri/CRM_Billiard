@@ -22,13 +22,14 @@ export type Attendance = {
   status: AttendanceStatus
 }
 
-export type AttendanceFlag = 'OFF_SCHEDULE' | 'OVERTIME_PENDING' | 'OVERTIME_APPROVED' | 'OVERTIME_REJECTED' | 'CORRECTED'
+export type AttendanceFlag = 'OFF_SCHEDULE' | 'OVERTIME_PENDING' | 'OVERTIME_APPROVED' | 'OVERTIME_REJECTED' | 'CORRECTED' | 'SELF_QR'
 export const FLAG_LABEL: Record<AttendanceFlag, string> = {
   OFF_SCHEDULE: 'Làm ngoài lịch',
   OVERTIME_PENDING: 'Tăng ca chờ duyệt',
   OVERTIME_APPROVED: 'Tăng ca đã duyệt',
   OVERTIME_REJECTED: 'Tăng ca bị từ chối',
   CORRECTED: 'Đã sửa công',
+  SELF_QR: 'Tự chấm bằng mã của mình',
 }
 
 export type AttendanceRequestType = 'CORRECTION' | 'OVERTIME'
@@ -98,7 +99,7 @@ export function attendanceDeviceId() {
 }
 const clockHeaders = () => ({ 'X-Device-Id': attendanceDeviceId() })
 
-// Quyền attendance.kiosk (chủ quán, Máy chấm công). Lỗi: 403; 409 DEVICE_NOT_REGISTERED (Máy chấm công dùng máy khác)
+// Quyền shift.manage (chủ quán, quản lý). Lỗi: 403
 export async function getAttendanceQr(signal?: AbortSignal) {
   return (await apiRequest<{ token: string; refreshInMs: number; network?: string | null }>('/attendance/qr', { signal, base: CLOCK_BASE, headers: clockHeaders() })).body.data
 }

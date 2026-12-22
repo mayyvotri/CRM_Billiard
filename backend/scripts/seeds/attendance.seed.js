@@ -8,7 +8,7 @@ import { DEMO_EMAIL_DOMAIN } from './users.seed.js';
 
 // Dữ liệu mẫu cho Dashboard nhân viên (chấm công, lịch làm việc) và màn "Lịch & Chấm công" của chủ quán.
 // Nhân viên mẫu (module users, loại "Nhân viên"): Huy (huy@demo.diemhen.vn / Demo@12345), Quân.
-// Máy chấm công: kiosk@demo.diemhen.vn (chỉ hiện mã QR). Thu ngân (Mai, Lan…) là tài khoản quầy, không chấm công.
+// Quân là quản lý: hiện mã QR chấm công cho nhân viên quét. Thu ngân (Mai, Lan…) là tài khoản quầy, không chấm công.
 // Đủ trạng thái hiển thị:
 //   - Huy: 8 ngày công đã qua (đúng giờ / trễ / về sớm / quên tan ca có đơn sửa công chờ duyệt / quên tan ca chưa gửi đơn /
 //     tăng ca chờ duyệt / tăng ca đã duyệt / làm ngoài lịch) + ca hôm nay CHƯA tới giờ → thử được nút chấm công, + ca 2 ngày tới.
