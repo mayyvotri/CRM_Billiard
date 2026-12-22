@@ -10,9 +10,10 @@ import { genericError } from '../admin/adminUiUtils'
 // Màn "Mã QR chấm công": quản lý (hoặc chủ quán) mở trên máy của mình cho nhân viên quét (23/12/2026: bỏ tài khoản
 // "Máy chấm công"). Mã tự đổi mỗi 30 giây (backend quyết định).
 // Lỗi mạng → ẩn mã cũ (đã hết hạn) và tự thử lại sau 5 giây.
-// Chống gian lận: mỗi lần lấy mã máy chủ ghi lại mạng Internet của quán (máy này đang dùng) → nhân viên phải dùng cùng
-// Wi-Fi mới quét được. Vì vậy máy hiện mã phải luôn nối Wi-Fi của quán (không dùng 4G). Quản lý tự quét mã của chính mình
-// khi không có máy nào khác hiện mã cùng mạng → lượt chấm bị gắn nhãn "Tự chấm bằng mã của mình" cho chủ quán xem lại.
+// Chống gian lận:
+// - Quán đã lưu "Wi-Fi của quán" (Lịch & Chấm công): điện thoại nhân viên chỉ cần nối Wi-Fi đó, máy hiện mã dùng mạng nào cũng được.
+// - Chưa lưu: mỗi lần lấy mã máy chủ ghi lại mạng máy này đang dùng → nhân viên phải dùng cùng mạng, máy này phải nối Wi-Fi quán.
+//   Quản lý tự quét mã của mình khi không có máy nào khác hiện mã cùng mạng → nhãn "Tự chấm bằng mã của mình".
 
 const RETRY_MS = 5000
 
@@ -25,6 +26,7 @@ type Props = {
 export default function AttendanceQr({ user, onLogout, onNavigate }: Props) {
   const [token, setToken] = useState<string | null>(null)
   const [network, setNetwork] = useState<string | null>(null)
+  const [fixedWifi, setFixedWifi] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const onLogoutRef = useRef(onLogout)
   useEffect(() => {
@@ -40,6 +42,7 @@ export default function AttendanceQr({ user, onLogout, onNavigate }: Props) {
         if (ctrl.signal.aborted) return
         setToken(qr.token)
         setNetwork(qr.network ?? null)
+        setFixedWifi(qr.fixedWifi ?? [])
         setError(null)
         timer = window.setTimeout(load, qr.refreshInMs + 200)
       } catch (err) {
@@ -91,10 +94,16 @@ export default function AttendanceQr({ user, onLogout, onNavigate }: Props) {
         <p className="flex items-center gap-space-xs text-caption text-on-surface-variant">
           <Icon name="autorenew" size={16} /> Mã tự đổi mỗi 30 giây, ảnh chụp mã cũ không dùng được.
         </p>
-        <p className="flex items-center gap-space-xs text-caption text-on-surface-variant">
-          <Icon name="wifi" size={16} /> Điện thoại nhân viên phải dùng cùng Wi-Fi với máy này{network ? ` (mạng ${network})` : ''}.
-        </p>
-        {user.role === 'STAFF' && (
+        {fixedWifi.length > 0 ? (
+          <p className="flex items-center gap-space-xs text-caption text-on-surface-variant">
+            <Icon name="wifi" size={16} /> Điện thoại nhân viên phải nối Wi-Fi của quán ({fixedWifi.join(', ')}). Máy này dùng mạng nào cũng được.
+          </p>
+        ) : (
+          <p className="flex items-center gap-space-xs text-caption text-on-surface-variant">
+            <Icon name="wifi" size={16} /> Điện thoại nhân viên phải dùng cùng Wi-Fi với máy này{network ? ` (mạng ${network})` : ''}. Lưu "Wi-Fi của quán" trong Lịch &amp; Chấm công để không phụ thuộc máy này.
+          </p>
+        )}
+        {user.role === 'STAFF' && fixedWifi.length === 0 && (
           <p className="flex items-center gap-space-xs text-caption text-on-surface-variant">
             <Icon name="info" size={16} /> Bạn tự quét mã của chính mình thì lượt chấm được gắn nhãn để chủ quán xem lại.
           </p>

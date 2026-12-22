@@ -5,6 +5,8 @@ import { sendSuccess } from '../utils/response.js';
 // Chấm công nhân viên. ctx: địa chỉ mạng thật (kiểm tra cùng Wi-Fi với máy của quán) + mã máy (X-Device-Id)
 const clockCtx = (req) => ({ actor: req.user, ip: clientIp(req), deviceId: req.get('X-Device-Id') ?? null, userAgent: req.get('User-Agent') ?? '' });
 const ctx = (req) => ({ actor: req.user, requestId: req.id });
+// Wi-Fi của quán: cần địa chỉ mạng thật của máy quản lý (gọi thẳng Render như /qr)
+const wifiCtx = (req) => ({ actor: req.user, requestId: req.id, ip: clientIp(req) });
 
 export async function qr(req, res) {
   res.set('Cache-Control', 'no-store');
@@ -40,6 +42,16 @@ export async function reject(req, res) {
 }
 export async function clockStaff(req, res) {
   return sendSuccess(res, await attendanceService.listClockStaff());
+}
+export async function listWifi(req, res) {
+  res.set('Cache-Control', 'no-store');
+  return sendSuccess(res, await attendanceService.listStoreWifi(wifiCtx(req)));
+}
+export async function addWifi(req, res) {
+  return sendSuccess(res, await attendanceService.addStoreWifi(req.validated.body, wifiCtx(req)), { status: 201 });
+}
+export async function removeWifi(req, res) {
+  return sendSuccess(res, await attendanceService.removeStoreWifi(req.validated.params.id, wifiCtx(req)));
 }
 export async function resetDevice(req, res) {
   return sendSuccess(res, await attendanceService.resetDevice(req.validated.params.userId, ctx(req)));

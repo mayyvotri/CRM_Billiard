@@ -19,10 +19,13 @@ info:
       Không tự duyệt đơn của mình, không tự đổi máy của mình (403).
 
     **Chống chấm công gian lận (22/12/2026):**
-    - **Cùng mạng**: mỗi lần lấy mã, máy hiện mã ghi lại mạng Internet của quán (IPv4 cả địa chỉ, IPv6 64 bit đầu).
+    - **Wi-Fi cố định (23/12/2026)**: quản lý / chủ quán lưu sẵn mạng của quán (`/attendance/wifi`, tối đa 5). Đã lưu ít nhất
+      1 mạng → quét chỉ cần điện thoại dùng 1 mạng đã lưu, máy hiện mã dùng mạng nào cũng được, không còn cờ `SELF_QR`;
+      sai mạng → 409 `NOT_STORE_NETWORK` với `details[0].mode = FIXED_WIFI`. Chưa lưu mạng nào → như mục dưới.
+    - **Cùng mạng** (khi quán chưa lưu Wi-Fi): mỗi lần lấy mã, máy hiện mã ghi lại mạng Internet của quán (IPv4 cả địa chỉ, IPv6 64 bit đầu).
       Quét chỉ được khi điện thoại dùng cùng mạng đó và máy hiện mã đã lấy mã trong 5 phút gần nhất,
       ngược lại 409 `NOT_STORE_NETWORK`. **Tự chấm**: nếu mạng chỉ khớp máy hiện mã của chính người quét (vd quản lý mở mã ở nhà
-      rồi tự quét) → vẫn ghi nhận nhưng gắn cờ `SELF_QR` cho chủ quán xem lại (tính vào `summary.review`). Production: `/attendance/qr` và `/attendance/scan` phải gọi **thẳng Render**
+      rồi tự quét) → vẫn ghi nhận nhưng gắn cờ `SELF_QR` cho chủ quán xem lại (tính vào `summary.review`). Production: `/attendance/qr`, `/attendance/scan` và `/attendance/wifi` phải gọi **thẳng Render**
       (`VITE_BACKEND_URL`), không qua Vercel, để máy chủ thấy địa chỉ thật (`CF-Connecting-IP`).
     - **Gắn máy**: header `X-Device-Id` (16–100 ký tự, trình duyệt tự sinh và giữ trong localStorage). Lần đầu gắn máy đó
       (chỉ lưu sha256); máy khác → 409 `DEVICE_NOT_REGISTERED` (`details[0].registeredDevice`). Áp dụng cho nhân viên khi quét.
@@ -66,7 +69,8 @@ paths:
                       token: { type: string }
                       refreshInMs: { type: integer, maximum: 30000 }
                       network: { type: [string, 'null'], description: Mạng của quán đã ghi nhận (che bớt), hiện cho chủ quán kiểm tra }
-              example: { success: true, data: { token: DHCC.6740f1c2a9b3e5d4c2a10001.59370001.chuky, refreshInMs: 18250, network: 116.99.28.* } }
+                      fixedWifi: { type: array, items: { type: string }, description: 'Tên các Wi-Fi cố định đã lưu; rỗng = điện thoại phải cùng mạng với máy hiện mã' }
+              example: { success: true, data: { token: DHCC.6740f1c2a9b3e5d4c2a10001.59370001.chuky, refreshInMs: 18250, network: 116.99.28.*, fixedWifi: ['Wi-Fi tầng 1'] } }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
   /attendance/scan:
@@ -276,6 +280,66 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+  /attendance/wifi:
+    get:
+      tags: [Attendance]
+      operationId: listStoreWifi
+      summary: Wi-Fi cố định của quán + mạng máy đang gọi (quyền shift.manage)
+      description: >-
+        Gọi thẳng backend (production: Render, không qua Vercel) vì cần địa chỉ mạng thật của máy.
+        Đã lưu ít nhất 1 mạng → lượt quét chỉ cần điện thoại dùng 1 mạng đã lưu (máy hiện mã dùng mạng nào cũng được);
+        chưa lưu → điện thoại phải cùng mạng với máy đang hiện mã (lấy mã trong 5 phút gần nhất).
+        Trang web không đọc được tên Wi-Fi: "mạng" = địa chỉ Internet (IPv4 cả địa chỉ, IPv6 tiền tố /64), chỉ trả dạng che bớt.
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StoreWifiList' }
+              example:
+                success: true
+                data:
+                  items: [{ id: 3f9a1c0b7d2e, label: Wi-Fi tầng 1, network: 203.0.113.*, addedAt: '2026-12-23T03:00:00.000Z', isCurrent: true }]
+                  current: { network: 203.0.113.*, saved: true }
+                  max: 5
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [Attendance]
+      operationId: addStoreWifi
+      summary: Lưu mạng máy đang dùng làm Wi-Fi của quán (quyền shift.manage)
+      description: Mạng lấy từ địa chỉ của request (CF-Connecting-IP / socket), không nhận từ client. Tối đa 5 mạng. Ghi audit `STORE_WIFI_ADD` (địa chỉ đã che bớt).
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label]
+              additionalProperties: false
+              properties: { label: { type: string, minLength: 1, maxLength: 40, example: Wi-Fi tầng 1 } }
+      responses:
+        '201':
+          description: Danh sách sau khi lưu (cùng dạng GET)
+          content: { application/json: { schema: { $ref: '#/components/schemas/StoreWifiList' } } }
+        '400': { description: 'VALIDATION_ERROR (thiếu tên; NETWORK_UNKNOWN: không xác định được mạng)', $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { description: 'DUPLICATE (WIFI_EXISTS: mạng này đã lưu) | INVALID_STATE (WIFI_LIMIT: đã đủ 5 mạng)', $ref: '#/components/responses/Error' }
+  /attendance/wifi/{id}:
+    delete:
+      tags: [Attendance]
+      operationId: removeStoreWifi
+      summary: Xoá 1 Wi-Fi đã lưu (quyền shift.manage)
+      description: Xoá hết → quay về cách cũ (cùng mạng với máy hiện mã). Ghi audit `STORE_WIFI_REMOVE`.
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{12}$' } }]
+      responses:
+        '200':
+          description: Danh sách sau khi xoá (cùng dạng GET)
+          content: { application/json: { schema: { $ref: '#/components/schemas/StoreWifiList' } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /attendance/devices/{userId}:
     delete:
       tags: [Attendance]
@@ -327,6 +391,29 @@ components:
       description: Lỗi chuẩn (VALIDATION_ERROR / UNAUTHENTICATED / FORBIDDEN)
       content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
   schemas:
+    StoreWifiList:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string, description: 12 ký tự hex (băm của mạng) }
+                  label: { type: string }
+                  network: { type: string, description: Đã che bớt, vd 203.0.113.* }
+                  addedAt: { type: string, format: date-time }
+                  isCurrent: { type: boolean, description: Máy đang gọi dùng mạng này }
+            current:
+              type: object
+              properties:
+                network: { type: [string, 'null'] }
+                saved: { type: boolean }
+            max: { type: integer, example: 5 }
     ErrorBody:
       type: object
       properties:

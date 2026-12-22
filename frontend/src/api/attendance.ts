@@ -101,12 +101,25 @@ const clockHeaders = () => ({ 'X-Device-Id': attendanceDeviceId() })
 
 // Quyền shift.manage (chủ quán, quản lý). Lỗi: 403
 export async function getAttendanceQr(signal?: AbortSignal) {
-  return (await apiRequest<{ token: string; refreshInMs: number; network?: string | null }>('/attendance/qr', { signal, base: CLOCK_BASE, headers: clockHeaders() })).body.data
+  return (await apiRequest<{ token: string; refreshInMs: number; network?: string | null; fixedWifi?: string[] }>('/attendance/qr', { signal, base: CLOCK_BASE, headers: clockHeaders() })).body.data
 }
 // 400 QR_INVALID / QR_OTHER_STORE / DEVICE_REQUIRED;
 // 409 QR_EXPIRED / NOT_STORE_NETWORK / DEVICE_NOT_REGISTERED / ALREADY_CHECKED_IN / NOT_CHECKED_IN / MISSING_OUT
 export async function scanAttendance(token: string, action: 'IN' | 'OUT') {
   return (await apiRequest<Attendance>('/attendance/scan', { method: 'POST', body: { token, action }, base: CLOCK_BASE, headers: clockHeaders() })).body.data
+}
+// ---- Wi-Fi cố định của quán (shift.manage). Gọi THẲNG backend: máy chủ cần địa chỉ mạng thật của máy quản lý ----
+export type StoreWifi = { id: string; label: string; network: string; addedAt: string; isCurrent: boolean }
+export type StoreWifiList = { items: StoreWifi[]; current: { network: string | null; saved: boolean }; max: number }
+export async function getStoreWifi(signal?: AbortSignal) {
+  return (await apiRequest<StoreWifiList>('/attendance/wifi', { signal, base: CLOCK_BASE })).body.data
+}
+// Lưu mạng máy đang dùng. 409 WIFI_EXISTS (DUPLICATE) / WIFI_LIMIT; 400 NETWORK_UNKNOWN
+export async function addStoreWifi(label: string) {
+  return (await apiRequest<StoreWifiList>('/attendance/wifi', { method: 'POST', body: { label }, base: CLOCK_BASE })).body.data
+}
+export async function removeStoreWifi(id: string) {
+  return (await apiRequest<StoreWifiList>(`/attendance/wifi/${id}`, { method: 'DELETE', base: CLOCK_BASE })).body.data
 }
 export async function getMyToday(signal?: AbortSignal) {
   return (await apiRequest<MyToday>('/attendance/me/today', { signal })).body.data

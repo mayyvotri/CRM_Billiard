@@ -8,7 +8,7 @@ import { genericError } from '../admin/adminUiUtils'
 import CameraScanner from './CameraScanner'
 
 // Hộp thoại vào ca / tan ca: quét mã QR đang hiện trên máy của quán.
-// Máy chủ chỉ nhận khi điện thoại dùng cùng Wi-Fi với máy hiện mã và là máy đã gắn với tài khoản (api/attendance.ts).
+// Máy chủ chỉ nhận khi điện thoại dùng Wi-Fi của quán (mạng đã lưu, hoặc cùng mạng với máy hiện mã khi quán chưa lưu) và là máy đã gắn với tài khoản (api/attendance.ts).
 export default function ClockDialog({ action, onClose, onDone, onLogout }: { action: 'IN' | 'OUT'; onClose: () => void; onDone: (a: Attendance) => void; onLogout: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)

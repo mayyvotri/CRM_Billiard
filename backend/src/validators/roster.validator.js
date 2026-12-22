@@ -1,0 +1,36 @@
+import { z } from 'zod';
+
+// Thiết lập lịch tuần (23/12/2026): vị trí làm việc, ca mẫu, định biên theo từng thứ.
+const objectIdRe = /^[a-fA-F0-9]{24}$/;
+const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+const name = (what) => z.string({ error: `Vui lòng nhập tên ${what}` }).trim().min(1, `Vui lòng nhập tên ${what}`).max(40, `Tên ${what} tối đa 40 ký tự`);
+const time = (what) => z.string({ error: `Giờ ${what} có dạng HH:mm` }).regex(timeRe, `Giờ ${what} có dạng HH:mm, vd 08:00`);
+
+export const idParamsSchema = z.object({ id: z.string().regex(objectIdRe, 'Mã không hợp lệ') });
+
+export const positionSchema = z.object({ name: name('vị trí') }).strict();
+
+// endTime null = làm tới hết khách
+export const createTemplateSchema = z
+  .object({ name: name('ca'), startTime: time('bắt đầu'), endTime: time('kết thúc').nullable() })
+  .strict()
+  .refine((v) => v.endTime !== v.startTime, { path: ['endTime'], message: 'Giờ kết thúc phải khác giờ bắt đầu' });
+
+export const updateTemplateSchema = z
+  .object({ name: name('ca').optional(), startTime: time('bắt đầu').optional(), endTime: time('kết thúc').nullable().optional() })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: 'Không có gì để cập nhật' });
+
+export const staffingSchema = z
+  .object({
+    staffing: z
+      .array(
+        z.object({
+          weekday: z.number({ error: 'weekday từ 1 (thứ 2) đến 7 (chủ nhật)' }).int().min(1, 'weekday từ 1 (thứ 2) đến 7 (chủ nhật)').max(7, 'weekday từ 1 (thứ 2) đến 7 (chủ nhật)'),
+          positionId: z.string().regex(objectIdRe, 'Mã vị trí không hợp lệ'),
+          count: z.number({ error: 'Số người là số nguyên từ 0 đến 20' }).int('Số người là số nguyên').min(0, 'Số người từ 0 đến 20').max(20, 'Mỗi vị trí tối đa 20 người / ca'),
+        }),
+      )
+      .max(500, 'Quá nhiều dòng định biên'),
+  })
+  .strict();

@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { Attendance } from '../models/Attendance.js';
 import { AttendanceRequest } from '../models/AttendanceRequest.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { Setting } from '../models/Setting.js';
 import { Shift } from '../models/Shift.js';
 import { StaffProfile } from '../models/StaffProfile.js';
 import { User } from '../models/User.js';
@@ -11,7 +12,7 @@ import { AppError } from '../utils/AppError.js';
 import { resolvePermissions, staffTypeOf } from '../utils/permissions.js';
 import { maskNetwork, networkOf } from '../utils/clientIp.js';
 import { notifySafe } from './notification.service.js';
-import { currentStoreId, storeFilter } from '../utils/tenant.js';
+import { currentStoreId, storeFilter, storeSettingKey } from '../utils/tenant.js';
 
 // Chấm công bằng mã QR đổi liên tục trên máy của quán.
 // - Quản lý / chủ quán (quyền shift.manage, 23/12/2026) hiện mã trên máy của mình; nhân viên quét bằng tài khoản của mình → vào ca / tan ca.
@@ -21,7 +22,10 @@ import { currentStoreId, storeFilter } from '../utils/tenant.js';
 // - Cùng mạng: máy hiện mã ghi lại mạng Internet của quán mỗi lần lấy mã; nhân viên chỉ quét được khi điện thoại dùng
 //   cùng mạng đó (trong 5 phút gần nhất) → ở nhà / đi đường không chấm được (utils/clientIp.js).
 // - Gắn máy: mỗi nhân viên chỉ quét trên 1 máy; máy khác bị chặn tới khi quản lý / chủ quán "Đổi máy chấm công".
-// - Tự chấm: lượt quét chỉ khớp mạng với máy hiện mã của CHÍNH người quét (vd quản lý mở mã ở nhà rồi tự quét)
+// - Wi-Fi cố định (23/12/2026): quản lý / chủ quán lưu sẵn mạng Internet của quán ("Wi-Fi của quán", settings theo quán).
+//   Đã lưu ít nhất 1 mạng → điện thoại chỉ cần dùng 1 mạng đã lưu, máy hiện mã dùng mạng nào cũng được (vd 4G của quản lý).
+//   Chưa lưu mạng nào → như cũ: điện thoại phải cùng mạng với máy đang hiện mã.
+// - Tự chấm (chỉ khi chưa lưu Wi-Fi): lượt quét chỉ khớp mạng với máy hiện mã của CHÍNH người quét (vd quản lý mở mã ở nhà rồi tự quét)
 //   → vẫn ghi nhận nhưng gắn cờ SELF_QR để chủ quán xem lại.
 // - Giờ công chỉ tính trong khung ca (bắt đầu → kết thúc + 15 phút); phần ngoài ≥ 15 phút thành yêu cầu tăng ca chờ duyệt.
 // - Quên tan ca → nhân viên gửi "Sửa công", chủ quán duyệt mới tính công.
@@ -67,7 +71,8 @@ export async function getQr(now = new Date(), ctx = null) {
   if (!ctx) return currentQr(now);
   const net = networkOf(ctx.ip);
   if (ctx.actor && net) await recordKioskNetwork(ctx.actor.id, net, now);
-  return { ...currentQr(now), network: maskNetwork(net) };
+  const wifi = await loadStoreWifi();
+  return { ...currentQr(now), network: maskNetwork(net), fixedWifi: wifi.map((w) => w.label) };
 }
 
 // ---------------- Cùng mạng + gắn máy ----------------
@@ -78,9 +83,90 @@ async function recordKioskNetwork(userId, net, now) {
   await User.updateOne({ _id: userId }, { $set: { kioskNetworks: [{ net, seenAt: now }, ...keep].slice(0, 4) } });
 }
 
-/** Mạng của điện thoại phải trùng mạng của 1 máy đang hiện mã. Trả selfOnly = chỉ máy hiện mã của chính người quét. */
+// ---------------- Wi-Fi cố định của quán ----------------
+// Lưu ở settings "<storeId>:attendanceWifi" = [{ net, label, addedAt, addedBy }]. net = mạng (utils/clientIp.js networkOf),
+// chỉ trả ra dạng đã che bớt. Trang web không đọc được tên Wi-Fi: "lưu Wi-Fi" = lưu địa chỉ Internet máy quản lý đang dùng.
+export const STORE_WIFI_KEY = 'attendanceWifi';
+export const MAX_STORE_WIFI = 5;
+const wifiId = (net) => crypto.createHash('sha256').update(`store-wifi:${net}`).digest('hex').slice(0, 12);
+
+async function loadStoreWifi() {
+  const doc = await Setting.findById(storeSettingKey(STORE_WIFI_KEY)).lean();
+  return Array.isArray(doc?.value) ? doc.value : [];
+}
+
+/** GET /attendance/wifi (shift.manage): các mạng đã lưu + mạng máy đang gọi (để biết đang ở Wi-Fi quán hay chưa). */
+export async function listStoreWifi(ctx = {}) {
+  const items = await loadStoreWifi();
+  const cur = networkOf(ctx.ip);
+  return {
+    items: items.map((w) => ({ id: wifiId(w.net), label: w.label, network: maskNetwork(w.net), addedAt: w.addedAt, isCurrent: w.net === cur })),
+    current: { network: maskNetwork(cur), saved: !!cur && items.some((w) => w.net === cur) },
+    max: MAX_STORE_WIFI,
+  };
+}
+
+/** POST /attendance/wifi (shift.manage): lưu mạng máy đang dùng làm Wi-Fi của quán. */
+export async function addStoreWifi({ label }, ctx, now = new Date()) {
+  const net = networkOf(ctx.ip);
+  if (!net) throw new AppError('VALIDATION_ERROR', 'Không xác định được mạng đang dùng, hãy tải lại trang rồi thử lại', [{ reason: 'NETWORK_UNKNOWN' }]);
+  const key = storeSettingKey(STORE_WIFI_KEY);
+  await Setting.updateOne({ _id: key }, { $setOnInsert: { value: [] } }, { upsert: true });
+  // Có điều kiện: chưa có mạng này + chưa đủ số mạng tối đa (2 người bấm cùng lúc không lưu trùng)
+  const res = await Setting.updateOne(
+    { _id: key, 'value.net': { $ne: net }, [`value.${MAX_STORE_WIFI - 1}`]: { $exists: false } },
+    { $push: { value: { net, label, addedAt: now, addedBy: new mongoose.Types.ObjectId(ctx.actor.id) } }, $set: { updatedBy: ctx.actor.id } },
+  );
+  if (!res.modifiedCount) {
+    const items = await loadStoreWifi();
+    const same = items.find((w) => w.net === net);
+    if (same) throw new AppError('DUPLICATE', `Mạng này đã được lưu với tên "${same.label}"`, [{ reason: 'WIFI_EXISTS' }]);
+    throw new AppError('INVALID_STATE', `Đã lưu đủ ${MAX_STORE_WIFI} mạng, hãy xoá bớt mạng không dùng nữa`, [{ reason: 'WIFI_LIMIT' }]);
+  }
+  await AuditLog.create({
+    actorId: ctx.actor.id,
+    action: 'STORE_WIFI_ADD',
+    entityType: 'Setting',
+    entityId: new mongoose.Types.ObjectId(ctx.actor.id), // như các thao tác cài đặt khác: settings không có ObjectId
+    before: null,
+    after: { label, network: maskNetwork(net) },
+    requestId: ctx.requestId,
+  });
+  return listStoreWifi(ctx);
+}
+
+/** DELETE /attendance/wifi/:id (shift.manage): bỏ 1 mạng đã lưu. Xoá hết → quay về cách cũ (cùng mạng với máy hiện mã). */
+export async function removeStoreWifi(id, ctx) {
+  const w = (await loadStoreWifi()).find((x) => wifiId(x.net) === id);
+  if (!w) throw new AppError('NOT_FOUND', 'Không tìm thấy mạng Wi-Fi này');
+  await Setting.updateOne({ _id: storeSettingKey(STORE_WIFI_KEY) }, { $pull: { value: { net: w.net } }, $set: { updatedBy: ctx.actor.id } });
+  await AuditLog.create({
+    actorId: ctx.actor.id,
+    action: 'STORE_WIFI_REMOVE',
+    entityType: 'Setting',
+    entityId: new mongoose.Types.ObjectId(ctx.actor.id), // như các thao tác cài đặt khác: settings không có ObjectId
+    before: { label: w.label, network: maskNetwork(w.net) },
+    after: null,
+    requestId: ctx.requestId,
+  });
+  return listStoreWifi(ctx);
+}
+
+/**
+ * Điện thoại phải dùng Wi-Fi của quán: 1 mạng đã lưu (Wi-Fi cố định), hoặc khi chưa lưu mạng nào thì cùng mạng với
+ * 1 máy đang hiện mã. Trả selfOnly = chỉ khớp máy hiện mã của chính người quét (chỉ ở cách cũ).
+ */
 async function assertStoreNetwork(ip, now, scannerId) {
   const net = networkOf(ip);
+  const wifi = await loadStoreWifi();
+  if (wifi.length) {
+    if (net && wifi.some((w) => w.net === net)) return { selfOnly: false };
+    throw new AppError(
+      'INVALID_STATE',
+      'Điện thoại chưa dùng Wi-Fi của quán. Hãy nối Wi-Fi của quán rồi quét lại. Nếu đã nối mà vẫn báo lỗi, có thể nhà mạng vừa đổi địa chỉ: nhờ quản lý mở "Wi-Fi của quán" và lưu lại mạng.',
+      [{ reason: 'NOT_STORE_NETWORK', mode: 'FIXED_WIFI' }],
+    );
+  }
   const holders = net
     ? await User.find({ ...storeFilter(), kioskNetworks: { $elemMatch: { net, seenAt: { $gte: new Date(now - KIOSK_FRESH_MS) } } } }, { _id: 1 }).lean()
     : [];

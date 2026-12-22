@@ -155,6 +155,14 @@ describe('Màn mã QR chấm công', () => {
     render(<AttendanceQr user={USER} onNavigate={vi.fn()} onLogout={vi.fn()} />)
     expect(await screen.findByTestId('attendance-qr')).toHaveAttribute('data-token', 'T1')
     await waitFor(() => expect(screen.getByTestId('attendance-qr')).toHaveAttribute('data-token', 'T2'))
+    // Chưa lưu Wi-Fi của quán → phải cùng mạng với máy này
+    expect(screen.getByText(/phải dùng cùng Wi-Fi với máy này/)).toBeInTheDocument()
+  })
+  it('quán đã lưu Wi-Fi → nhắc nhân viên nối Wi-Fi quán, máy hiện mã dùng mạng nào cũng được', async () => {
+    server.use(http.get('/api/v1/attendance/qr', () => ok({ token: 'T1', refreshInMs: 30000, network: '100.64.9.*', fixedWifi: ['Wi-Fi tầng 1', 'Wi-Fi tầng 2'] })))
+    render(<AttendanceQr user={USER} onNavigate={vi.fn()} onLogout={vi.fn()} />)
+    expect(await screen.findByText(/phải nối Wi-Fi của quán \(Wi-Fi tầng 1, Wi-Fi tầng 2\)\. Máy này dùng mạng nào cũng được/)).toBeInTheDocument()
+    expect(screen.queryByText(/cùng Wi-Fi với máy này/)).not.toBeInTheDocument()
   })
   it('tài khoản không phải chủ quán / quản lý → báo chỉ 2 loại này hiện được mã', async () => {
     server.use(http.get('/api/v1/attendance/qr', () => err(403, 'FORBIDDEN', 'x')))

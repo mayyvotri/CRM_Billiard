@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { FLAG_LABEL, getClockStaff, getDayBoard, resetAttendanceDevice } from '../../api/attendance'
-import type { ClockStaff } from '../../api/attendance'
+import { addStoreWifi, FLAG_LABEL, getClockStaff, getDayBoard, getStoreWifi, removeStoreWifi, resetAttendanceDevice } from '../../api/attendance'
+import type { ClockStaff, StoreWifi, StoreWifiList } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
 import { cancelShift, listShifts, scheduleShift } from '../../api/shifts'
 import type { Shift } from '../../api/shifts'
@@ -29,7 +29,7 @@ const primaryBtn = 'flex cursor-pointer items-center justify-center gap-space-xs
 const stepBtn = 'flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high'
 
 export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
-  const [tab, setTab] = useState<'schedule' | 'attendance' | 'devices'>('schedule')
+  const [tab, setTab] = useState<'schedule' | 'attendance' | 'wifi' | 'devices'>('schedule')
   // Chủ quán hoặc quản lý (nhân viên có quyền shift.manage): cả hai đều mở được mã QR chấm công (23/12/2026)
   return (
     <AdminLayout page="shiftBoard" user={user} onNavigate={onNavigate} onLogout={onLogout}>
@@ -43,11 +43,12 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
             <Icon name="qr_code_2" size={18} /> Mở mã QR chấm công
           </button>
         </div>
-        <div role="tablist" aria-label="Lịch và chấm công" className="flex gap-space-sm border-b border-surface-container">
+        <div role="tablist" aria-label="Lịch và chấm công" className="flex gap-space-sm overflow-x-auto border-b border-surface-container">
           {(
             [
               ['schedule', 'Xếp ca'],
               ['attendance', 'Bảng công'],
+              ['wifi', 'Wi-Fi của quán'],
               ['devices', 'Điện thoại chấm công'],
             ] as const
           ).map(([value, label]) => (
@@ -57,7 +58,7 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
               role="tab"
               aria-selected={tab === value}
               onClick={() => setTab(value)}
-              className={`-mb-px cursor-pointer border-b-2 px-space-md py-space-sm text-body-sm font-semibold ${tab === value ? 'border-primary text-primary' : 'border-transparent text-on-surface-variant hover:text-on-surface'}`}
+              className={`-mb-px shrink-0 cursor-pointer whitespace-nowrap border-b-2 px-space-md py-space-sm text-body-sm font-semibold ${tab === value ? 'border-primary text-primary' : 'border-transparent text-on-surface-variant hover:text-on-surface'}`}
             >
               {label}
             </button>
@@ -70,6 +71,7 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
             <DayAttendance onLogout={onLogout} />
           </>
         )}
+        {tab === 'wifi' && <WifiSettings onLogout={onLogout} />}
         {tab === 'devices' && <Devices meId={user.id} onLogout={onLogout} />}
       </div>
     </AdminLayout>
@@ -472,3 +474,164 @@ function Devices({ meId, onLogout }: { meId?: string; onLogout: () => void }) {
 }
 
 const fmtDayMonth = (iso: string) => dayMonth(vnDateKey(iso))
+
+// ---------------- Wi-Fi của quán ----------------
+
+// Lưu mạng Internet cố định của quán (23/12/2026): đã lưu → điện thoại nhân viên chỉ cần nối Wi-Fi quán là chấm được,
+// máy hiện mã dùng mạng nào cũng được. Trang web không đọc được tên Wi-Fi → "lưu" = lưu địa chỉ Internet máy này đang dùng,
+// nên phải bấm khi máy đang nối Wi-Fi của quán. Nhà mạng đổi địa chỉ (khởi động lại modem) → lưu lại.
+function WifiSettings({ onLogout }: { onLogout: () => void }) {
+  const { data: loaded, error } = useLoad('storeWifi', getStoreWifi, onLogout)
+  const [fresh, setFresh] = useState<StoreWifiList | null>(null) // kết quả mới nhất sau khi lưu / xoá
+  const data = fresh ?? loaded
+  const [label, setLabel] = useState('')
+  const [busy, setBusy] = useState<string | null>(null) // 'add' | id đang xoá
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null)
+  const [confirm, setConfirm] = useState<StoreWifi | null>(null)
+
+  async function run(key: string, fn: () => Promise<StoreWifiList>, ok: string) {
+    setBusy(key)
+    setMsg(null)
+    try {
+      setFresh(await fn())
+      setMsg({ text: ok })
+      return true
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'UNAUTHENTICATED') {
+        clearTokens()
+        onLogout()
+        return false
+      }
+      setMsg({ text: genericError(err), bad: true })
+      return false
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function add(e: FormEvent) {
+    e.preventDefault()
+    const name = label.trim()
+    if (!name) {
+      setMsg({ text: 'Vui lòng nhập tên Wi-Fi, ví dụ "Wi-Fi tầng 1".', bad: true })
+      return
+    }
+    if (await run('add', () => addStoreWifi(name), `Đã lưu "${name}". Nhân viên nối Wi-Fi này là chấm công được.`)) setLabel('')
+  }
+  async function remove(w: StoreWifi) {
+    setConfirm(null)
+    await run(w.id, () => removeStoreWifi(w.id), `Đã xoá "${w.label}".`)
+  }
+
+  const items = data?.items ?? []
+  const full = !!data && items.length >= data.max
+  return (
+    <section aria-label="Wi-Fi của quán" className="space-y-space-md">
+      <p className="max-w-3xl text-body-sm text-on-surface-variant">
+        Lưu Wi-Fi của quán để nhân viên chỉ cần nối Wi-Fi quán là chấm công được, máy hiện mã QR dùng mạng nào cũng được (kể cả 4G). Chưa lưu Wi-Fi nào thì
+        điện thoại nhân viên phải dùng cùng mạng với máy đang hiện mã.
+      </p>
+      <Banner msg={error} />
+      {msg && (
+        <p role={msg.bad ? 'alert' : 'status'} className={`rounded-xl px-space-md py-2 text-body-sm ${msg.bad ? 'bg-error-container/60 text-on-error-container' : 'bg-emerald-500/15 text-on-surface'}`}>
+          {msg.text}
+        </p>
+      )}
+      {!data && !error && (
+        <p role="status" className="text-body-sm text-on-surface-variant">
+          Đang tải…
+        </p>
+      )}
+      {data && (
+        <>
+          <div aria-label="Mạng máy này đang dùng" className={`flex items-start gap-space-sm rounded-2xl p-space-md text-body-sm ${data.current.saved ? 'bg-emerald-500/15 text-on-surface' : 'bg-surface-container-lowest text-on-surface shadow-sm'}`}>
+            <Icon name={data.current.saved ? 'wifi' : 'wifi_find'} size={20} />
+            <div>
+              <p className="font-semibold">
+                {data.current.saved
+                  ? `Máy này đang dùng Wi-Fi đã lưu "${items.find((w) => w.isCurrent)?.label ?? ''}"`
+                  : `Máy này đang dùng mạng ${data.current.network ?? 'không xác định'} (chưa lưu)`}
+              </p>
+              {!data.current.saved && (
+                <p className="mt-0.5 text-caption text-on-surface-variant">Chỉ lưu khi máy đang nối Wi-Fi của quán. Đang dùng 4G hoặc mạng ở nhà thì đừng lưu.</p>
+              )}
+            </div>
+          </div>
+
+          {!data.current.saved && !full && (
+            <form onSubmit={add} className="flex flex-wrap items-end gap-space-sm rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
+              <div className="flex min-w-[220px] flex-1 flex-col gap-space-xs">
+                <label htmlFor="wifi-label" className="text-body-sm font-semibold text-on-surface">
+                  Tên Wi-Fi
+                </label>
+                <input id="wifi-label" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={40} placeholder="VD: Wi-Fi tầng 1" className={inputCls()} />
+              </div>
+              <button type="submit" disabled={busy === 'add'} className={primaryBtn}>
+                <Icon name="add" size={18} /> {busy === 'add' ? 'Đang lưu…' : 'Lưu mạng đang dùng làm Wi-Fi quán'}
+              </button>
+            </form>
+          )}
+          {full && !data.current.saved && <p className="text-body-sm text-on-surface-variant">Đã lưu đủ {data.max} mạng. Xoá bớt mạng không dùng nữa để lưu mạng mới.</p>}
+
+          {items.length === 0 ? (
+            <p className="rounded-2xl bg-surface-container-lowest p-space-lg text-center text-body-sm text-on-surface-variant">Chưa lưu Wi-Fi nào.</p>
+          ) : (
+            <ul aria-label="Wi-Fi đã lưu" className="divide-y divide-surface-container rounded-2xl bg-surface-container-lowest shadow-sm">
+              {items.map((w) => (
+                <li key={w.id} aria-label={w.label} className="flex flex-wrap items-center justify-between gap-space-sm px-space-md py-space-sm">
+                  <div>
+                    <p className="text-body-sm font-semibold text-on-surface">
+                      {w.label}
+                      {w.isCurrent && <span className="ml-2 rounded-full bg-emerald-500/15 px-2 py-0.5 text-caption text-on-surface">Máy này đang dùng</span>}
+                    </p>
+                    <p className="text-caption text-on-surface-variant">
+                      Mạng {w.network} · lưu ngày {fmtDayMonth(w.addedAt)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy === w.id}
+                    onClick={() => setConfirm(w)}
+                    aria-label={`Xoá Wi-Fi ${w.label}`}
+                    className="cursor-pointer rounded-lg bg-surface-container px-3 py-1.5 text-body-sm font-semibold text-error hover:bg-surface-container-high disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {busy === w.id ? 'Đang xoá…' : 'Xoá'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="flex items-start gap-space-xs text-caption text-on-surface-variant">
+            <Icon name="info" size={16} /> Nhà mạng có thể đổi địa chỉ Internet của quán khi khởi động lại modem. Khi đó nhân viên quét sẽ báo chưa dùng Wi-Fi của quán:
+            ra quán, nối Wi-Fi rồi lưu lại mạng mới (có thể xoá mạng cũ). Muốn không phải lưu lại, hãy đăng ký IP tĩnh với nhà mạng.
+          </p>
+        </>
+      )}
+      {confirm && (
+        <Modal
+          title="Xoá Wi-Fi của quán?"
+          icon="wifi_off"
+          iconCls="bg-error-container text-on-error-container"
+          onClose={() => setConfirm(null)}
+          onSubmit={(e) => {
+            e.preventDefault()
+            void remove(confirm)
+          }}
+          footer={
+            <>
+              <CancelBtn onClose={() => setConfirm(null)} label="Giữ lại" />
+              <button type="submit" className="cursor-pointer rounded-lg bg-error px-4 py-2 text-body-sm font-semibold text-on-error">
+                Xoá
+              </button>
+            </>
+          }
+        >
+          <p className="text-body-sm text-on-surface">
+            Xoá "{confirm.label}"? Nhân viên dùng mạng này sẽ không chấm công được nữa.
+            {items.length === 1 && ' Đây là mạng cuối cùng: sau khi xoá, điện thoại nhân viên phải dùng cùng mạng với máy đang hiện mã.'}
+          </p>
+        </Modal>
+      )}
+    </section>
+  )
+}

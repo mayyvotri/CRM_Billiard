@@ -104,4 +104,60 @@ describe('Lịch & Chấm công (chủ quán)', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Đã bỏ máy cũ của Lê Mai')
     expect(deleted).toBe('s1')
   })
-})
+  it('Wi-Fi của quán: máy đang ở mạng chưa lưu → nhập tên, lưu; mạng đã lưu hiện "Máy này đang dùng"; xoá phải xác nhận', async () => {
+    let list = { items: [] as unknown[], current: { network: '203.0.113.*', saved: false }, max: 5 }
+    const saved = { id: 'abcdef123456', label: 'Wi-Fi tầng 1', network: '203.0.113.*', addedAt: '2026-12-23T03:00:00.000Z', isCurrent: true }
+    let body: unknown
+    let deleted = ''
+    server.use(
+      http.get('/api/v1/attendance/wifi', () => ok(list)),
+      http.post('/api/v1/attendance/wifi', async ({ request }) => {
+        body = await request.json()
+        list = { items: [saved], current: { network: '203.0.113.*', saved: true }, max: 5 }
+        return HttpResponse.json({ success: true, data: list }, { status: 201 })
+      }),
+      http.delete('/api/v1/attendance/wifi/:id', ({ params }) => {
+        deleted = String(params.id)
+        list = { items: [], current: { network: '203.0.113.*', saved: false }, max: 5 }
+        return ok(list)
+      }),
+    )
+    const { user } = renderPage()
+    await user.click(screen.getByRole('tab', { name: 'Wi-Fi của quán' }))
+    expect(await screen.findByText('Máy này đang dùng mạng 203.0.113.* (chưa lưu)')).toBeInTheDocument()
+    expect(screen.getByText('Chưa lưu Wi-Fi nào.')).toBeInTheDocument()
+    // Bỏ trống tên → báo lỗi, không gọi API
+    await user.click(screen.getByRole('button', { name: /Lưu mạng đang dùng làm Wi-Fi quán/ }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Vui lòng nhập tên Wi-Fi')
+    expect(body).toBeUndefined()
+    await user.type(screen.getByLabelText('Tên Wi-Fi'), 'Wi-Fi tầng 1')
+    await user.click(screen.getByRole('button', { name: /Lưu mạng đang dùng làm Wi-Fi quán/ }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Đã lưu "Wi-Fi tầng 1"')
+    expect(body).toEqual({ label: 'Wi-Fi tầng 1' })
+    expect(screen.getByText('Máy này đang dùng Wi-Fi đã lưu "Wi-Fi tầng 1"')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Tên Wi-Fi')).not.toBeInTheDocument() // mạng này đã lưu → ẩn form
+    const row = screen.getByRole('listitem', { name: 'Wi-Fi tầng 1' })
+    expect(row).toHaveTextContent('Máy này đang dùng')
+    expect(row).toHaveTextContent('Mạng 203.0.113.*')
+
+    await user.click(within(row).getByRole('button', { name: 'Xoá Wi-Fi Wi-Fi tầng 1' }))
+    const dlg = screen.getByRole('dialog', { name: 'Xoá Wi-Fi của quán?' })
+    expect(dlg).toHaveTextContent('Đây là mạng cuối cùng')
+    expect(deleted).toBe('')
+    await user.click(within(dlg).getByRole('button', { name: 'Xoá' }))
+    expect(await screen.findByText('Chưa lưu Wi-Fi nào.')).toBeInTheDocument()
+    expect(deleted).toBe('abcdef123456')
+  })
+
+  it('Wi-Fi của quán: lưu trùng / đủ số mạng → hiện lý do từ máy chủ', async () => {
+    server.use(
+      http.get('/api/v1/attendance/wifi', () => ok({ items: [], current: { network: '203.0.113.*', saved: false }, max: 5 })),
+      http.post('/api/v1/attendance/wifi', () => HttpResponse.json({ success: false, error: { code: 'INVALID_STATE', message: 'Đã lưu đủ 5 mạng, hãy xoá bớt mạng không dùng nữa', details: [{ reason: 'WIFI_LIMIT' }] } }, { status: 409 })),
+    )
+    const { user } = renderPage()
+    await user.click(screen.getByRole('tab', { name: 'Wi-Fi của quán' }))
+    await user.type(await screen.findByLabelText('Tên Wi-Fi'), 'Wi-Fi 6')
+    await user.click(screen.getByRole('button', { name: /Lưu mạng đang dùng làm Wi-Fi quán/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Đã lưu đủ 5 mạng')
+  })
+});

@@ -290,4 +290,72 @@ describe('Chấm công: chống gian lận', () => {
       assert.equal((await del(boss._id)).status, 404);
     });
   });
+
+  describe('Wi-Fi cố định của quán', () => {
+    const wifi = (u, perms = ['shift.manage'], ip = STORE_IP) => ({ ip, auth: auth(u, perms) });
+    const addWifi = ({ ip, auth: a }, label = 'Wi-Fi quán') =>
+      request(app).post('/api/v1/attendance/wifi').set('Authorization', a).set('CF-Connecting-IP', ip).send({ label });
+
+    it('chủ quán / quản lý lưu mạng đang dùng: che bớt địa chỉ, có audit; lưu trùng → 409; nhân viên → 403; thiếu tên → 400', async () => {
+      const res = await addWifi(wifi(boss), 'Wi-Fi tầng 1');
+      assert.equal(res.status, 201);
+      assert.equal(res.body.data.items.length, 1);
+      assert.equal(res.body.data.items[0].label, 'Wi-Fi tầng 1');
+      assert.equal(res.body.data.items[0].network, '203.0.113.*');
+      assert.equal(res.body.data.items[0].isCurrent, true);
+      assert.deepEqual(res.body.data.current, { network: '203.0.113.*', saved: true });
+      assert.ok(!JSON.stringify(res.body).includes(STORE_IP), 'không trả địa chỉ đầy đủ');
+      const log = await AuditLog.findOne({ action: 'STORE_WIFI_ADD' }).lean();
+      assert.deepEqual(log.after, { label: 'Wi-Fi tầng 1', network: '203.0.113.*' });
+
+      const dup = await addWifi(wifi(boss), 'Tên khác');
+      assert.equal(dup.status, 409);
+      assert.equal(dup.body.error.details[0].reason, 'WIFI_EXISTS');
+      assert.equal((await addWifi(wifi(staff, []))).status, 403);
+      assert.equal((await addWifi(wifi(boss), '   ')).status, 400);
+
+      // Ở nhà xem danh sách: biết máy đang KHÔNG dùng Wi-Fi quán
+      const home = await request(app).get('/api/v1/attendance/wifi').set('Authorization', auth(boss, ['shift.manage'])).set('CF-Connecting-IP', HOME_IP);
+      assert.equal(home.status, 200);
+      assert.deepEqual(home.body.data.current, { network: '198.51.100.*', saved: false });
+      assert.equal(home.body.data.items[0].isCurrent, false);
+    });
+
+    it('đã lưu Wi-Fi: máy hiện mã dùng 4G vẫn chấm được; điện thoại ở nhà → NOT_STORE_NETWORK (FIXED_WIFI), không gắn máy; không gắn SELF_QR', async () => {
+      await addWifi(wifi(boss));
+      const t = new Date(START.getTime() + 5 * MIN);
+      const qr = await kiosk(t, '100.64.9.9'); // quản lý / chủ quán đang dùng 4G
+      assert.deepEqual(qr.fixedWifi, ['Wi-Fi quán']);
+      await assert.rejects(clock(staff, 'IN', t, { ip: HOME_IP }), (e) => e.details?.[0]?.reason === 'NOT_STORE_NETWORK' && e.details[0].mode === 'FIXED_WIFI');
+      assert.equal((await User.findById(staff._id)).attendanceDevice.hash, null);
+      // Không cần máy hiện mã cùng mạng, cũng không cần lấy mã trong 5 phút gần nhất
+      const a = await clock(staff, 'IN', new Date(t.getTime() + 20 * MIN));
+      assert.equal(a.status, 'OPEN');
+      assert.ok(!a.flags.includes('SELF_QR'));
+    });
+
+    it('tối đa 5 mạng; xoá hết → quay về cách cũ (cùng mạng với máy hiện mã); xoá mã lạ → 404', async () => {
+      for (let i = 1; i <= 5; i += 1) assert.equal((await addWifi(wifi(boss, ['shift.manage'], `203.0.113.${i}`), `Wi-Fi ${i}`)).status, 201);
+      const full = await addWifi(wifi(boss, ['shift.manage'], '203.0.113.6'), 'Wi-Fi 6');
+      assert.equal(full.status, 409);
+      assert.equal(full.body.error.details[0].reason, 'WIFI_LIMIT');
+
+      const list = await request(app).get('/api/v1/attendance/wifi').set('Authorization', auth(boss, ['shift.manage'])).set('CF-Connecting-IP', '203.0.113.2');
+      assert.equal(list.body.data.items.length, 5);
+      assert.equal(list.body.data.items.find((w) => w.isCurrent).label, 'Wi-Fi 2');
+      for (const w of list.body.data.items) {
+        const del = await request(app).delete(`/api/v1/attendance/wifi/${w.id}`).set('Authorization', auth(boss, ['shift.manage']));
+        assert.equal(del.status, 200);
+      }
+      assert.ok(await AuditLog.exists({ action: 'STORE_WIFI_REMOVE' }));
+      assert.equal((await request(app).delete('/api/v1/attendance/wifi/abcdef123456').set('Authorization', auth(boss, ['shift.manage']))).status, 404);
+      assert.equal((await request(app).delete('/api/v1/attendance/wifi/khong-hop-le').set('Authorization', auth(boss, ['shift.manage']))).status, 400);
+
+      // Cách cũ: chưa có máy hiện mã trên mạng này → chặn; máy quán lấy mã → chấm được
+      const t = new Date(START.getTime() + 5 * MIN);
+      await assert.rejects(clock(staff, 'IN', t), reasonIs('NOT_STORE_NETWORK'));
+      await kiosk(t);
+      assert.equal((await clock(staff, 'IN', t)).status, 'OPEN');
+    });
+  });
 });

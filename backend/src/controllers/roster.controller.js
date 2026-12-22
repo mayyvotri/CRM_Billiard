@@ -1,0 +1,31 @@
+import * as rosterService from '../services/roster.service.js';
+import { sendSuccess } from '../utils/response.js';
+
+// Thiết lập lịch tuần: mọi thao tác trả lại toàn bộ thiết lập (ca mẫu + vị trí) để màn hình vẽ lại.
+const ctx = (req) => ({ actor: req.user, requestId: req.id });
+const id = (req) => req.validated.params.id;
+
+export async function setup(req, res) {
+  return sendSuccess(res, await rosterService.getSetup(req.user));
+}
+export async function createPosition(req, res) {
+  return sendSuccess(res, await rosterService.createPosition(req.validated.body, ctx(req)), { status: 201 });
+}
+export async function renamePosition(req, res) {
+  return sendSuccess(res, await rosterService.renamePosition(id(req), req.validated.body, ctx(req)));
+}
+export async function archivePosition(req, res) {
+  return sendSuccess(res, await rosterService.archivePosition(id(req), ctx(req)));
+}
+export async function createTemplate(req, res) {
+  return sendSuccess(res, await rosterService.createTemplate(req.validated.body, ctx(req)), { status: 201 });
+}
+export async function updateTemplate(req, res) {
+  return sendSuccess(res, await rosterService.updateTemplate(id(req), req.validated.body, ctx(req)));
+}
+export async function archiveTemplate(req, res) {
+  return sendSuccess(res, await rosterService.archiveTemplate(id(req), ctx(req)));
+}
+export async function setStaffing(req, res) {
+  return sendSuccess(res, await rosterService.setStaffing(id(req), req.validated.body, ctx(req)));
+}

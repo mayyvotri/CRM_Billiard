@@ -411,6 +411,25 @@ describe('Dữ liệu mẫu', () => {
       assert.deepEqual((await User.find()).map((u) => u.email), ['boss@that.vn']);
     });
 
+    it('roster (thiết lập ca): 2 vị trí, 4 ca mẫu đủ trạng thái; định biên khác theo thứ; reset xong lần mở sau có lại 3 ca mặc định', async () => {
+      await runSeeds({ only: ['roster'] });
+      const boss = await User.create({ fullName: 'Chủ quán', email: 'boss-roster@t.vn', role: 'BOSS', status: 'ACTIVE' });
+      const get = () => request(app).get('/api/v1/roster/setup').set('Authorization', `Bearer ${signToken({ role: 'BOSS', userId: boss._id, permissions: ['shift.manage'] })}`);
+      const d = (await get()).body.data;
+      assert.deepEqual(d.positions.map((p) => p.name), ['DEMO-Quầy', 'DEMO-Chạy khu']);
+      const t = Object.fromEntries(d.templates.map((x) => [x.name, x]));
+      assert.equal(t['DEMO-Ca khuya'].untilClose, true);
+      assert.equal(t['DEMO-Ca đêm cuối tuần'].overnight, true);
+      assert.deepEqual(t['DEMO-Ca đêm cuối tuần'].staffing, []);
+      const khu = d.positions[1].id;
+      const toi = (wd) => t['DEMO-Ca tối'].staffing.find((s) => s.weekday === wd && s.positionId === khu).count;
+      assert.equal(toi(1), 3);
+      assert.equal(toi(7), 5);
+      assert.deepEqual([...new Set(t['DEMO-Ca khuya'].staffing.map((s) => s.weekday))], [5, 6, 7]);
+      await runReset({ only: ['roster'] });
+      assert.deepEqual((await get()).body.data.templates.map((x) => x.name), ['Ca sáng', 'Ca tối', 'Ca khuya']);
+    });
+
     it('staff (M36): dashboard của NV-9002 đủ KPI, biểu đồ, 4 loại việc, hoạt động; không đụng điểm khách; reset trả createdBy', async () => {
       await runSeeds({ only: ['staff'] });
       const mai = await User.findOne({ email: 'mai@demo.diemhen.vn' });

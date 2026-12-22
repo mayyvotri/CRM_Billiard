@@ -23,6 +23,12 @@ export const correctionSchema = z
   .strict();
 
 export const requestIdParamsSchema = z.object({ id: z.string().regex(objectIdRe, 'Mã yêu cầu không hợp lệ') });
+// Wi-Fi cố định của quán: tên gợi nhớ (vd "Wi-Fi tầng 1"); mạng lấy từ địa chỉ của máy đang gọi, không nhận từ client
+export const storeWifiSchema = z
+  .object({ label: z.string({ error: 'Vui lòng nhập tên Wi-Fi' }).trim().min(1, 'Vui lòng nhập tên Wi-Fi').max(40, 'Tên Wi-Fi tối đa 40 ký tự') })
+  .strict();
+export const storeWifiParamsSchema = z.object({ id: z.string().regex(/^[a-f0-9]{12}$/, 'Mã Wi-Fi không hợp lệ') });
+
 export const deviceUserParamsSchema = z.object({ userId: z.string().regex(objectIdRe, 'Mã nhân viên không hợp lệ') });
 
 export const listRequestsQuerySchema = z.object({

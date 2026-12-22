@@ -96,6 +96,7 @@ function managerNav(staffAccounts: boolean) {
     items: [
       { label: 'Quản lý chấm công', icon: 'manage_history', page: 'shiftBoard' },
       { label: 'Mã QR chấm công', icon: 'qr_code_2', page: 'attendanceQr' },
+      { label: 'Thiết lập ca', icon: 'tune', page: 'rosterSetup' },
       ...(staffAccounts ? [{ label: 'Tài khoản nhân viên', icon: 'manage_accounts', page: 'staff' as const }] : []),
     ],
   }

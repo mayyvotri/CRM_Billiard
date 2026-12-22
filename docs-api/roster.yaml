@@ -1,0 +1,203 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Lịch tuần (thiết lập ca)
+  version: 1.0.0
+  description: |
+    Lịch làm việc theo tuần (23/12/2026). **Đợt 2: thiết lập** – chủ quán / quản lý (quyền `shift.manage`) đặt:
+    - **Vị trí làm việc** (vd Quầy, Chạy khu), tối đa 20.
+    - **Ca mẫu**: giờ VN dạng `HH:mm`; `endTime = null` = làm tới hết khách (tính công theo giờ tan ca thực tế, không có tăng ca);
+      `endTime < startTime` = ca qua đêm. Tối đa 10. Quán chưa có ca mẫu nào → lần mở đầu tự tạo 3 ca mặc định:
+      Ca sáng 08:00–16:00, Ca tối 16:00–23:00, Ca khuya 22:00–hết khách (không tạo trùng khi 2 người mở cùng lúc).
+    - **Định biên**: mỗi ca mẫu, mỗi thứ (`weekday` 1 = thứ 2 … 7 = chủ nhật) cần bao nhiêu người ở từng vị trí.
+      Vd thứ 2 ca tối: 1 Quầy + 3 Chạy khu.
+
+    Mọi thao tác ghi trả lại toàn bộ thiết lập (`RosterSetup`) để màn hình vẽ lại. Xoá = lưu trữ (không xoá hẳn);
+    xoá vị trí thì bỏ vị trí đó khỏi định biên mọi ca. Mỗi thay đổi ghi audit `ROSTER_*`. Mỗi quán thiết lập riêng.
+    Sắp tới: Đợt 3 nhân viên đăng ký ca tuần sau vào thứ 7 (đăng ký = lịch chính thức, theo chỗ của định biên);
+    Đợt 4 chủ nhật quản lý xếp chỗ còn trống.
+servers:
+  - url: /api/v1
+tags:
+  - name: Roster
+security: [{ BearerAuth: [] }]
+paths:
+  /roster/setup:
+    get:
+      tags: [Roster]
+      operationId: getRosterSetup
+      summary: Ca mẫu + vị trí + định biên của quán (shift.manage)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RosterSetupResponse' }
+              example:
+                success: true
+                data:
+                  positions: [{ id: 6740f1c2a9b3e5d4c2a10001, name: Quầy, sortOrder: 1 }, { id: 6740f1c2a9b3e5d4c2a10002, name: Chạy khu, sortOrder: 2 }]
+                  templates:
+                    - { id: 6740f1c2a9b3e5d4c2a20001, name: Ca tối, startTime: '16:00', endTime: '23:00', untilClose: false, overnight: false, durationMinutes: 420, staffing: [{ weekday: 1, positionId: 6740f1c2a9b3e5d4c2a10001, count: 1 }, { weekday: 1, positionId: 6740f1c2a9b3e5d4c2a10002, count: 3 }] }
+                    - { id: 6740f1c2a9b3e5d4c2a20002, name: Ca khuya, startTime: '22:00', endTime: null, untilClose: true, overnight: false, durationMinutes: null, staffing: [] }
+                  limits: { positions: 20, templates: 10 }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /roster/positions:
+    post:
+      tags: [Roster]
+      operationId: createWorkPosition
+      summary: Thêm vị trí
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PositionInput' } } }
+      responses:
+        '201': { description: Thiết lập sau khi thêm, content: { application/json: { schema: { $ref: '#/components/schemas/RosterSetupResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { description: 'DUPLICATE (POSITION_EXISTS, so tên không phân biệt hoa thường) | INVALID_STATE (POSITION_LIMIT)', $ref: '#/components/responses/Error' }
+  /roster/positions/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      tags: [Roster]
+      operationId: renameWorkPosition
+      summary: Đổi tên vị trí
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PositionInput' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/RosterSetupResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { description: DUPLICATE (POSITION_EXISTS), $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Roster]
+      operationId: archiveWorkPosition
+      summary: Xoá (lưu trữ) vị trí, bỏ khỏi định biên mọi ca
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/RosterSetupResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /roster/templates:
+    post:
+      tags: [Roster]
+      operationId: createShiftTemplate
+      summary: Thêm ca mẫu
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, startTime, endTime]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 40 }
+                startTime: { type: string, pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', example: '20:00' }
+                endTime: { type: [string, 'null'], description: 'null = tới hết khách; nhỏ hơn startTime = qua đêm; khác startTime', example: '02:00' }
+      responses:
+        '201': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/RosterSetupResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { description: 'DUPLICATE (TEMPLATE_EXISTS) | INVALID_STATE (TEMPLATE_LIMIT)', $ref: '#/components/responses/Error' }
+  /roster/templates/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      tags: [Roster]
+      operationId: updateShiftTemplate
+      summary: Đổi tên / giờ ca mẫu (gửi trường nào đổi trường đó)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name: { type: string, minLength: 1, maxLength: 40 }
+                startTime: { type: string }
+                endTime: { type: [string, 'null'] }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/RosterSetupResponse' } } } }
+        '400': { description: 'VALIDATION_ERROR (SAME_TIME: giờ bắt đầu = giờ kết thúc sau khi đổi)', $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { description: DUPLICATE (TEMPLATE_EXISTS), $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Roster]
+      operationId: archiveShiftTemplate
+      summary: Xoá (lưu trữ) ca mẫu
+      description: Xoá hết ca mẫu cũng không tự tạo lại 3 ca mặc định.
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/RosterSetupResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /roster/templates/{id}/staffing:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    put:
+      tags: [Roster]
+      operationId: setShiftStaffing
+      summary: Thay toàn bộ định biên của 1 ca mẫu
+      description: Dòng `count = 0` bị bỏ. Trùng (thứ, vị trí) → 400 DUPLICATE_ROW; vị trí đã xoá / của quán khác → 400 POSITION_NOT_FOUND.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [staffing]
+              additionalProperties: false
+              properties:
+                staffing: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/StaffingRow' } }
+            example: { staffing: [{ weekday: 1, positionId: 6740f1c2a9b3e5d4c2a10001, count: 1 }, { weekday: 1, positionId: 6740f1c2a9b3e5d4c2a10002, count: 3 }] }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/RosterSetupResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' } }
+  responses:
+    Error:
+      description: Lỗi chuẩn (VALIDATION_ERROR / UNAUTHENTICATED / FORBIDDEN / NOT_FOUND / DUPLICATE / INVALID_STATE)
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
+  schemas:
+    ErrorBody:
+      type: object
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          properties: { code: { type: string }, message: { type: string }, details: { type: array, items: { type: object } } }
+    PositionInput:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties: { name: { type: string, minLength: 1, maxLength: 40, example: Quầy } }
+    StaffingRow:
+      type: object
+      required: [weekday, positionId, count]
+      properties:
+        weekday: { type: integer, minimum: 1, maximum: 7, description: 1 = thứ 2 … 7 = chủ nhật }
+        positionId: { type: string }
+        count: { type: integer, minimum: 0, maximum: 20 }
+    RosterSetupResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            positions:
+              type: array
+              items: { type: object, properties: { id: { type: string }, name: { type: string }, sortOrder: { type: integer } } }
+            templates:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+                  startTime: { type: string }
+                  endTime: { type: [string, 'null'] }
+                  untilClose: { type: boolean, description: Tới hết khách }
+                  overnight: { type: boolean, description: Kết thúc hôm sau }
+                  durationMinutes: { type: [integer, 'null'] }
+                  staffing: { type: array, items: { $ref: '#/components/schemas/StaffingRow' } }
+            limits: { type: object, properties: { positions: { type: integer }, templates: { type: integer } } }
