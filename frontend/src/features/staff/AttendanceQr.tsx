@@ -68,6 +68,13 @@ export default function AttendanceQr({ user, onLogout, onNavigate }: Props) {
           <h1 className="text-headline-lg tracking-tight text-on-surface">Mã QR chấm công</h1>
           <p className="mt-1 text-body-sm text-on-surface-variant">Nhân viên mở Dashboard nhân viên trên điện thoại, bấm "Vào ca" hoặc "Tan ca" rồi quét mã này.</p>
         </div>
+        {import.meta.env.DEV && (
+          // Bản chạy thử (npm run dev): mã ký bằng khoá của máy chủ thử → điện thoại dùng trang web chính thức quét sẽ bị từ chối
+          <p role="note" className="rounded-xl bg-tertiary-fixed px-space-md py-2 text-left text-caption text-on-tertiary-fixed-variant">
+            Đây là bản chạy thử trên máy tính. Điện thoại mở trang web chính thức sẽ không quét được mã này. Muốn chấm công thật, hãy mở
+            Mã QR chấm công trên trang web chính thức.
+          </p>
+        )}
         {token ? (
           <div className="w-full max-w-[340px] rounded-2xl bg-white p-4" data-testid="attendance-qr" data-token={token}>
             <QRCodeSVG value={token} size={320} level="M" marginSize={1} className="h-auto w-full" title="Mã QR chấm công" />

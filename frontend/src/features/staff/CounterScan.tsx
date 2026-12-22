@@ -14,7 +14,7 @@ import { DEFAULT_ERROR, fmtDate, fmtDateTime, fmtPhone, fmtPoints } from '../cus
 // Màn "Quét QR / OTP" tại quầy (Boss + Staff), 21/12/2026.
 // - Quét QR bằng camera (thư viện qr-scanner, tải khi bấm "Bật camera") hoặc gõ tay mã.
 // - Tự nhận loại mã: 6 chữ số → OTP voucher (GET /vouchers/by-otp); "RED-…" → mã nhận quà (GET /rewards/redemptions/by-code);
-//   còn lại → mã voucher (GET /vouchers/by-code).
+//   "DHCC.…" (mã chấm công) → chỉ báo quét ở hộp thoại Vào ca / Tan ca, không gọi API; còn lại → mã voucher (GET /vouchers/by-code).
 // - Voucher còn dùng được → "Xác nhận đã dùng" (POST /vouchers/{id}/redeem, Idempotency-Key): mã bị vô hiệu ngay.
 //   Voucher có "HĐ tối thiểu" → bắt buộc nhập số tiền hoá đơn (backend kiểm + tính tiền giảm).
 // - Mã nhận quà đang chờ → "Xác nhận trao quà" (POST /rewards/redemptions/{id}/verify).
@@ -28,6 +28,10 @@ type Props = {
 type Found = { kind: 'voucher'; data: CustomerVoucherLookup; done?: { discountAmount: number | null } } | { kind: 'reward'; data: AdminRedemption; done?: boolean }
 
 const OTP_RE = /^\d{6}$/
+// Mã QR chấm công (DHCC.<quán>.<khung giờ>.<chữ ký>): không quét ở đây, nhân viên quét trong hộp thoại Vào ca / Tan ca
+const ATTENDANCE_RE = /^DHCC\./i
+export const ATTENDANCE_QR_HINT =
+  'Đây là mã QR chấm công, không quét ở màn này. Nhân viên đăng nhập tài khoản Nhân viên của mình, mở Dashboard nhân viên, bấm "Vào ca" hoặc "Tan ca" rồi quét mã.'
 const REWARD_RE = /^RED-/i
 const fmtVnd = (n: number) => `${fmtPoints(n)}đ`
 
@@ -76,6 +80,12 @@ export default function CounterScan({ user, onLogout, onNavigate }: Props) {
   async function lookup(raw: string) {
     const q = raw.trim().replace(/^#/, '')
     if (!q) return
+    if (ATTENDANCE_RE.test(q)) {
+      setCode('')
+      setFound(null)
+      setError(ATTENDANCE_QR_HINT)
+      return
+    }
     setCode(q)
     setBusy(true)
     setError(null)

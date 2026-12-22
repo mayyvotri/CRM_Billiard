@@ -60,6 +60,18 @@ describe('Chấm công bằng mã QR', () => {
     assert.equal(m.body.data.network, '127.0.0.*');
   });
 
+  it('mã đúng dạng nhưng do máy chủ khác tạo (khác khoá ký) → 400 QR_WRONG_SERVER, báo mở mã trên cùng trang web', async () => {
+    const parts = currentQr().token.split('.');
+    parts[3] = 'A'.repeat(parts[3].length); // chữ ký của máy chủ khác
+    const res = await post(staff, { token: parts.join('.'), action: 'IN' });
+    assert.equal(res.status, 400);
+    assert.equal(res.body.error.details[0].reason, 'QR_WRONG_SERVER');
+    assert.match(res.body.error.message, /cùng trang web/);
+    // Không phải mã chấm công
+    const bad = await post(staff, { token: 'https://example.com', action: 'IN' });
+    assert.equal(bad.body.error.details[0].reason, 'QR_INVALID');
+  });
+
   it('API: quét vào ca → đang làm; vào lần nữa 409; tan ca → CLOSED; tan ca lần nữa 409', async () => {
     const token = () => currentQr().token;
     const inRes = await post(staff, { token: token(), action: 'IN' });
@@ -91,9 +103,10 @@ describe('Chấm công bằng mã QR', () => {
       return scan(actor(staff), { token: tk, action: 'IN' }, now, { ip: IP, deviceId: dev(staff) });
     };
     await assert.rejects(go('VOUCHER-123'), reasonIs('QR_INVALID'));
-    await assert.rejects(go(`${token}x`), reasonIs('QR_INVALID'));
+    // Đúng dạng nhưng sai chữ ký (bị sửa / máy chủ khác tạo)
+    await assert.rejects(go(`${token}x`), reasonIs('QR_WRONG_SERVER'));
     const [p, s, w, sig] = token.split('.');
-    await assert.rejects(go([p, s, Number(w) + 1, sig].join('.')), reasonIs('QR_INVALID'));
+    await assert.rejects(go([p, s, Number(w) + 1, sig].join('.')), reasonIs('QR_WRONG_SERVER'));
     await assert.rejects(go(token, new Date(t.getTime() + 60_000)), reasonIs('QR_EXPIRED'));
     await assert.rejects(go(token, new Date(t.getTime() - 60_000)), reasonIs('QR_EXPIRED'));
     const store = await Store.create({ code: 'CH009', name: 'Quán khác' });

@@ -160,6 +160,8 @@ describe('Màn mã QR chấm công', () => {
     server.use(http.get('/api/v1/attendance/qr', () => err(403, 'FORBIDDEN', 'x')))
     render(<AttendanceQr user={USER} onNavigate={vi.fn()} onLogout={vi.fn()} />)
     expect(await screen.findByRole('alert')).toHaveTextContent('Chỉ chủ quán hoặc quản lý')
+    // Bản chạy thử (vitest = DEV): nhắc mã này không quét được từ trang web chính thức
+    expect(screen.getByRole('note')).toHaveTextContent('bản chạy thử trên máy tính')
     expect(screen.queryByTestId('attendance-qr')).not.toBeInTheDocument()
   })
 })

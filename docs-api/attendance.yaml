@@ -92,7 +92,7 @@ paths:
           description: Lượt chấm công sau khi cập nhật
           content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/Attendance' } } } } }
         '400':
-          description: '`VALIDATION_ERROR`; `details[0].reason` = QR_INVALID | QR_OTHER_STORE | DEVICE_REQUIRED'
+          description: '`VALIDATION_ERROR`; `details[0].reason` = QR_INVALID (không phải mã chấm công) | QR_WRONG_SERVER (đúng dạng nhưng sai chữ ký: mã bị sửa hoặc do máy chủ khác tạo, vd bản chạy thử trên máy tính) | QR_OTHER_STORE | DEVICE_REQUIRED'
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }

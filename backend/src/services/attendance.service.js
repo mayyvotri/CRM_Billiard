@@ -149,7 +149,12 @@ function assertQr(token, now) {
   const given = Buffer.from(sig);
   const expected = Buffer.from(signWindow(store, win));
   if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
-    throw new AppError('VALIDATION_ERROR', 'Đây không phải mã chấm công', [{ reason: 'QR_INVALID' }]);
+    // Đúng dạng mã nhưng sai chữ ký: thường do mã mở từ máy chủ khác (bản chạy thử trên máy tính ↔ trang web chính thức)
+    throw new AppError(
+      'VALIDATION_ERROR',
+      'Mã QR này không do máy chủ đang dùng tạo ra (thường do mở mã trên bản chạy thử ở máy tính). Hãy mở "Mã QR chấm công" trên cùng trang web với điện thoại rồi quét lại.',
+      [{ reason: 'QR_WRONG_SERVER' }],
+    );
   }
   if (store !== (currentStoreId() ?? 'none')) throw new AppError('VALIDATION_ERROR', 'Mã chấm công này của quán khác', [{ reason: 'QR_OTHER_STORE' }]);
   const age = Math.floor(now.getTime() / QR_WINDOW_MS) - Number(win);
