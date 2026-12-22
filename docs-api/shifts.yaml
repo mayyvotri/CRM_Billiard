@@ -10,6 +10,7 @@ info:
     tiền số nguyên VND; thời gian ISO 8601 UTC (hiển thị giờ VN); header `X-Request-Id`.
 
     **Quyền:** nhân viên quầy (`invoice.create` – Boss + Staff): mở ca, xem ca hiện tại, xem / kết ca mình tham gia, lịch tuần.
+    Lịch tuần `my-week`: mọi tài khoản STAFF / BOSS, kèm tên người cùng ca. `plannedStartAt` = giờ Boss xếp (giữ nguyên khi mở ca).
     Boss (`shift.manage`): xếp ca, xem mọi ca, huỷ ca chưa mở, kết ca hộ. Customer → 403.
 
     **Quy tắc:**
@@ -81,7 +82,7 @@ paths:
                   weekEnd: '2026-11-29'
                   totalMinutes: 2280
                   days:
-                    - { date: '2026-11-23', isToday: true, shifts: [{ id: 6740f1c2a9b3e5d4c2a60001, code: CA-20261123-02, name: Ca tối, shiftDate: '2026-11-23', status: OPEN, startAt: '2026-11-23T09:00:00.000Z', plannedEndAt: '2026-11-23T19:00:00.000Z', endAt: null, staff: [{ id: 6740f1c2a9b3e5d4c2a20001, fullName: null }], closingSummary: null }] }
+                    - { date: '2026-11-23', isToday: true, shifts: [{ id: 6740f1c2a9b3e5d4c2a60001, code: CA-20261123-02, name: Ca tối, shiftDate: '2026-11-23', status: OPEN, startAt: '2026-11-23T09:00:00.000Z', plannedEndAt: '2026-11-23T19:00:00.000Z', endAt: null, staff: [{ id: 6740f1c2a9b3e5d4c2a20001, fullName: Nhân viên 1 }], closingSummary: null }] }
                     - { date: '2026-11-24', isToday: false, shifts: [] }
         '400': { $ref: '#/components/responses/ValidationError' }
         '403': { $ref: '#/components/responses/Forbidden' }

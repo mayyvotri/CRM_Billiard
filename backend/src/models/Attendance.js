@@ -1,0 +1,38 @@
+import mongoose from 'mongoose';
+import { tenantPlugin } from './plugins/tenant.plugin.js';
+
+// Collection attendances: chấm công nhân viên, mỗi bản ghi = 1 lượt vào ca → tan ca.
+// OPEN: đang làm · CLOSED: đã tan ca · MISSING_OUT: quên chấm tan ca (không tính giờ công, chờ sửa công).
+// Khác với shifts OPEN/CLOSED (thu ngân mở ca & bàn giao tiền): chấm công chỉ ghi giờ làm của từng người.
+export const ATTENDANCE_STATUS = ['OPEN', 'CLOSED', 'MISSING_OUT'];
+
+const minutes = { type: Number, default: 0, min: 0, validate: Number.isInteger };
+
+const attendanceSchema = new mongoose.Schema(
+  {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    workDate: { type: String, required: true }, // YYYY-MM-DD giờ VN; có ca thì theo ngày của ca (ca đêm qua 0h vẫn 1 ngày công)
+    // Ca được xếp khớp với lượt chấm (null = làm ngoài lịch). Chép tên + giờ dự kiến tại lúc chấm
+    shiftId: { type: mongoose.Schema.Types.ObjectId, ref: 'Shift', default: null },
+    shiftName: { type: String, default: null },
+    plannedStartAt: { type: Date, default: null },
+    plannedEndAt: { type: Date, default: null },
+    checkInAt: { type: Date, required: true },
+    checkOutAt: { type: Date, default: null },
+    lateMinutes: minutes,
+    earlyMinutes: minutes,
+    workedMinutes: minutes,
+    status: { type: String, enum: ATTENDANCE_STATUS, default: 'OPEN' },
+  },
+  { timestamps: true, collection: 'attendances' },
+);
+
+// Mỗi người tối đa 1 lượt đang mở: quét 2 lần cùng lúc chỉ 1 lần thành công
+attendanceSchema.index({ userId: 1 }, { unique: true, partialFilterExpression: { status: 'OPEN' }, name: 'one_open_per_user' });
+attendanceSchema.index({ userId: 1, workDate: -1 });
+attendanceSchema.index({ workDate: 1, shiftId: 1 });
+
+// Nhiều quán: gắn storeId + tự lọc theo quán đang làm việc
+attendanceSchema.plugin(tenantPlugin);
+
+export const Attendance = mongoose.model('Attendance', attendanceSchema);

@@ -38,6 +38,7 @@ export function toShiftDTO(s, staffById = new Map()) {
     shiftDate: s.shiftDate,
     status: s.status,
     startAt: iso(s.startAt),
+    plannedStartAt: iso(s.plannedStartAt),
     plannedEndAt: iso(s.plannedEndAt),
     endAt: iso(s.endAt),
     staff: (s.staffIds ?? []).map((id) => ({ id: id.toString(), fullName: staffById.get(id.toString()) ?? null })),
@@ -181,15 +182,17 @@ function weekStartOf(dateStr) {
   return new Date(d.getTime() - dow * DAY - VN_OFFSET_MS);
 }
 
-/** GET /shifts/my-week?date=: lịch ca của tôi trong tuần (Thứ 2 → CN, giờ VN). */
+/** GET /shifts/my-week?date=: lịch ca của tôi trong tuần (Thứ 2 → CN, giờ VN), kèm tên người làm cùng ca. */
 export async function getMyWeek(actor, { date }, now = new Date()) {
+  if (!['STAFF', 'BOSS'].includes(actor.role)) throw new AppError('FORBIDDEN', 'Chức năng này chỉ dành cho nhân viên');
   const from = weekStartOf(date ?? vnDate(now));
   const to = new Date(from.getTime() + 7 * DAY);
   const shifts = await Shift.find({ staffIds: new mongoose.Types.ObjectId(actor.id), startAt: { $gte: from, $lt: to } }).sort({ startAt: 1 }).lean();
+  const names = await staffNames(shifts);
   const days = Array.from({ length: 7 }, (_, i) => {
     const day = vnDate(new Date(from.getTime() + i * DAY));
     const list = shifts.filter((s) => vnDate(s.startAt) === day);
-    return { date: day, isToday: day === vnDate(now), shifts: list.map((s) => toShiftDTO(s)) };
+    return { date: day, isToday: day === vnDate(now), shifts: list.map((s) => toShiftDTO(s, names)) };
   });
   // Tổng giờ: ca đã kết theo giờ thực; ca đang mở / đã xếp theo giờ dự kiến
   const minutes = shifts.reduce((m, s) => {
@@ -223,6 +226,7 @@ export async function scheduleShift({ name, startAt, plannedEndAt, staffIds }, {
     shiftDate: vnDate(start),
     name,
     startAt: start,
+    plannedStartAt: start,
     plannedEndAt: end,
     staffIds,
     scheduledBy: actor.id,

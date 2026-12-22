@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
 import { findRedemptionByCode, verifyRedemption } from '../../api/rewards'
@@ -6,6 +6,7 @@ import type { AdminRedemption } from '../../api/rewards'
 import { findCustomerVoucherByCode, findCustomerVoucherByOtp, redeemCustomerVoucher, VOUCHER_STATUS_LABEL } from '../../api/vouchers'
 import type { CustomerVoucherLookup } from '../../api/vouchers'
 import { Icon } from '../../components/Icon'
+import CameraScanner from './CameraScanner'
 import AdminLayout from '../admin/AdminLayout'
 import type { AdminPage } from '../admin/AdminLayout'
 import { DEFAULT_ERROR, fmtDate, fmtDateTime, fmtPhone, fmtPoints } from '../customer/format'
@@ -125,7 +126,7 @@ export default function CounterScan({ user, onLogout, onNavigate }: Props) {
 
         <div className="grid grid-cols-1 items-start gap-space-lg lg:grid-cols-2">
           <section aria-label="Quét hoặc nhập mã" className="flex flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
-            <CameraScanner key={scanKey} disabled={busy} onResult={(text) => void lookup(text)} />
+            <CameraScanner key={scanKey} hint="Hướng camera vào mã QR trên điện thoại khách" fallback="hãy nhập mã bên dưới" disabled={busy} onResult={(text) => void lookup(text)} />
             <form onSubmit={submit} className="flex flex-col gap-space-xs">
               <label htmlFor="counter-code" className="text-body-sm font-semibold text-on-surface">
                 Hoặc nhập mã
@@ -191,106 +192,6 @@ export default function CounterScan({ user, onLogout, onNavigate }: Props) {
         </div>
       </div>
     </AdminLayout>
-  )
-}
-
-// ---------------- Camera ----------------
-
-type Scanner = { start: () => Promise<void>; stop: () => void; destroy: () => void }
-
-function cameraError(err: unknown) {
-  const name = err instanceof Error ? err.name : ''
-  const text = typeof err === 'string' ? err : err instanceof Error ? err.message : ''
-  if (name === 'NotAllowedError' || /permission|denied/i.test(text)) return 'Chưa được phép dùng camera. Cho phép camera trong cài đặt trình duyệt rồi thử lại, hoặc nhập mã bên dưới.'
-  if (name === 'NotFoundError' || /not found|no camera/i.test(text)) return 'Không tìm thấy camera trên thiết bị này. Hãy nhập mã bên dưới.'
-  if (name === 'NotReadableError') return 'Camera đang được ứng dụng khác dùng. Đóng ứng dụng đó rồi thử lại.'
-  return 'Không bật được camera. Hãy nhập mã bên dưới.'
-}
-
-function CameraScanner({ disabled, onResult }: { disabled: boolean; onResult: (text: string) => void }) {
-  const videoRef = useRef<HTMLVideoElement>(null)
-  const scannerRef = useRef<Scanner | null>(null)
-  const onResultRef = useRef(onResult)
-  useEffect(() => {
-    onResultRef.current = onResult
-  })
-  const [state, setState] = useState<'idle' | 'starting' | 'on'>('idle')
-  const [error, setError] = useState<string | null>(null)
-
-  // Rời màn / quét mã khác → tắt camera
-  useEffect(
-    () => () => {
-      scannerRef.current?.destroy()
-      scannerRef.current = null
-    },
-    [],
-  )
-
-  async function start() {
-    if (!videoRef.current) return
-    setState('starting')
-    setError(null)
-    try {
-      // Tải thư viện khi cần (không làm nặng các màn khác)
-      const { default: QrScanner } = await import('qr-scanner')
-      if (!scannerRef.current) {
-        scannerRef.current = new QrScanner(
-          videoRef.current,
-          (r) => {
-            // Đọc được 1 mã → dừng camera rồi tra cứu (tránh tra lặp)
-            scannerRef.current?.stop()
-            setState('idle')
-            onResultRef.current(r.data)
-          },
-          { returnDetailedScanResult: true, highlightScanRegion: true, highlightCodeOutline: true, preferredCamera: 'environment', maxScansPerSecond: 5 },
-        )
-      }
-      await scannerRef.current.start()
-      setState('on')
-    } catch (err) {
-      setState('idle')
-      setError(cameraError(err))
-    }
-  }
-  const stop = () => {
-    scannerRef.current?.stop()
-    setState('idle')
-  }
-
-  return (
-    <div className="flex flex-col gap-space-sm">
-      <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl bg-black/60">
-        {/* KHÔNG ẩn video bằng visibility/display: qr-scanner sẽ ghi đè thành opacity 0 (tránh Safari dừng phát) → hình camera đen mãi.
-            Chưa bật camera thì phủ lớp nền lên trên. */}
-        <video ref={videoRef} data-testid="scan-video" muted playsInline className="h-full w-full object-cover" />
-        {state !== 'on' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-space-sm bg-[#0b0b0f] p-space-md text-center text-body-sm text-white/80">
-            <Icon name="qr_code_scanner" size={48} className="text-white/60" />
-            {state === 'starting' ? 'Đang bật camera…' : 'Hướng camera vào mã QR trên điện thoại khách'}
-          </div>
-        )}
-      </div>
-      {error && (
-        <p role="alert" className="rounded-xl bg-error-container/60 px-space-md py-2 text-body-sm text-on-error-container">
-          {error}
-        </p>
-      )}
-      {state === 'on' ? (
-        <button type="button" onClick={stop} className="h-11 cursor-pointer rounded-xl bg-surface-container-high text-body-sm font-semibold text-on-surface hover:bg-surface-container-highest">
-          Tắt camera
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={() => void start()}
-          disabled={disabled || state === 'starting'}
-          className="flex h-11 cursor-pointer items-center justify-center gap-space-sm rounded-xl bg-primary-container text-body-sm font-semibold text-on-primary transition-colors hover:bg-primary disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Icon name="photo_camera" size={20} />
-          Bật camera quét QR
-        </button>
-      )}
-    </div>
   )
 }
 

@@ -1,0 +1,270 @@
+import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import { getMyMonth, getMyToday } from '../../api/attendance'
+import type { Attendance, MyMonth, MyToday } from '../../api/attendance'
+import { getMyWeek } from '../../api/shifts'
+import { Icon } from '../../components/Icon'
+import { useLoad } from '../../hooks/useLoad'
+import type { AdminPage } from '../admin/AdminLayout'
+import { Banner } from '../admin/adminUi'
+import { fmtTime, greeting, vnDateKey } from '../customer/format'
+import ClockDialog from './ClockDialog'
+import StaffLayout from './StaffLayout'
+import { addDays, addMonths, dayMonth, fmtDuration, fmtRange, mondayOf, weekdayOf } from './workFormat'
+
+// Dashboard Nhân viên (22/12/2026), tách riêng khỏi Dashboard Quầy: chấm công + lịch làm việc của chính mình.
+// 3 màn dùng chung file: employeeDashboard (tổng quan), myAttendance (lịch sử theo tháng), mySchedule (lịch theo tuần).
+
+type Page = 'employeeDashboard' | 'myAttendance' | 'mySchedule'
+type Props = {
+  page: Page
+  user: { id: string; fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null }
+  onLogout: () => void
+  onNavigate: (page: AdminPage) => void
+}
+
+const cardCls = 'rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm'
+
+export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: Props) {
+  const [clock, setClock] = useState<'IN' | 'OUT' | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [month, setMonth] = useState(() => vnDateKey(new Date()).slice(0, 7))
+  const today = useLoad('today', getMyToday, onLogout)
+  const history = useLoad(month, (s) => getMyMonth(month, s), onLogout)
+
+  const done = (a: Attendance) => {
+    setNotice(
+      a.status === 'OPEN'
+        ? `Đã vào ca lúc ${fmtTime(a.checkInAt)}${a.lateMinutes ? `, trễ ${a.lateMinutes} phút` : ''}.`
+        : `Đã tan ca lúc ${fmtTime(a.checkOutAt ?? '')}, làm được ${fmtDuration(a.workedMinutes)}.`,
+    )
+    setClock(null)
+    today.reload()
+    history.reload()
+  }
+
+  return (
+    <StaffLayout page={page} user={user} onNavigate={onNavigate} onLogout={onLogout}>
+      {page !== 'mySchedule' && <ClockHero name={user.fullName} today={today.data} onClock={setClock} />}
+      {notice && (
+        <div role="status" className="animate-slide-down flex items-center justify-between gap-space-sm rounded-xl bg-emerald-500/15 px-space-md py-2.5 text-body-sm text-on-surface">
+          {notice}
+          <button type="button" aria-label="Đóng thông báo" onClick={() => setNotice(null)} className="cursor-pointer rounded p-1 text-on-surface-variant hover:bg-surface-container">
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+      )}
+      {page !== 'mySchedule' && <Banner msg={today.error ?? history.error} />}
+
+      {page === 'employeeDashboard' && (
+        <>
+          <MonthKpis data={history.data} />
+          <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-2">
+            <WeekSchedule userId={user.id} onLogout={onLogout} />
+            <section aria-label="Chấm công gần đây" className={cardCls}>
+              <CardHead title="Chấm công gần đây" action="Xem tất cả" onAction={() => onNavigate('myAttendance')} />
+              <Records items={history.data?.items.slice(0, 5) ?? null} failed={!!history.error} />
+            </section>
+          </div>
+        </>
+      )}
+      {page === 'myAttendance' && (
+        <>
+          <Stepper label={`Tháng ${month.slice(5)}/${month.slice(0, 4)}`} unit="tháng" onStep={(n) => setMonth((m) => addMonths(m, n))} />
+          <MonthKpis data={history.data} />
+          <section aria-label="Lịch sử chấm công" className={cardCls}>
+            <CardHead title="Lịch sử chấm công" />
+            <Records items={history.data?.items ?? null} failed={!!history.error} />
+          </section>
+        </>
+      )}
+      {page === 'mySchedule' && <WeekSchedule userId={user.id} onLogout={onLogout} heading />}
+
+      {clock && <ClockDialog action={clock} onClose={() => setClock(null)} onDone={done} onLogout={onLogout} />}
+    </StaffLayout>
+  )
+}
+
+// ---------------- Khối chấm công ----------------
+
+function ClockHero({ name, today, onClock }: { name: string; today: MyToday | null; onClock: (a: 'IN' | 'OUT') => void }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(t)
+  }, [])
+  const current = today?.current ?? null
+  const next = today?.nextShift ?? null
+  const worked = current ? Math.max(0, Math.floor((now - Date.parse(current.checkInAt)) / 60_000)) : 0
+  const nextDay = next ? vnDateKey(next.startAt) : null
+  return (
+    <section aria-label="Chấm công hôm nay" className="relative overflow-hidden rounded-[24px] bg-gradient-to-r from-[#4f46e5] via-[#6366f1] to-[#8b5cf6] p-space-lg text-white shadow-lg lg:p-space-xl">
+      <div aria-hidden="true" className="pointer-events-none absolute -top-20 -right-16 h-80 w-80 rounded-full bg-white/10 blur-3xl" />
+      <div className="relative z-10 flex flex-col gap-space-lg md:flex-row md:items-center md:justify-between">
+        <div className="space-y-space-xs">
+          <h1 className="text-headline-xl-mobile tracking-tight text-white lg:text-headline-xl">
+            {greeting(new Date(now))}, {name.trim().split(/\s+/).pop()}
+          </h1>
+          <p className="text-body-regular text-white/90">
+            {!today
+              ? 'Đang tải…'
+              : current
+                ? `Đang làm từ ${fmtTime(current.checkInAt)}${current.shiftName ? ` · ${current.shiftName}` : ' · Ngoài lịch'} · đã được ${fmtDuration(worked)}`
+                : next && nextDay
+                  ? `Ca sắp tới: ${next.name}, ${nextDay === vnDateKey(new Date(now)) ? 'hôm nay' : `${weekdayOf(nextDay)} ${dayMonth(nextDay)}`} ${fmtRange(next.startAt, next.endAt)}`
+                  : 'Chưa vào ca. Bạn chưa có ca nào được xếp sắp tới.'}
+          </p>
+        </div>
+        {today && (
+          <button
+            type="button"
+            onClick={() => onClock(current ? 'OUT' : 'IN')}
+            className="flex shrink-0 cursor-pointer items-center justify-center gap-space-sm rounded-xl bg-white px-space-xl py-3.5 text-body-semibold text-[#4338ca] shadow-lg transition-transform hover:scale-[1.02]"
+          >
+            <Icon name={current ? 'logout' : 'login'} size={22} />
+            {current ? 'Tan ca' : 'Vào ca'}
+          </button>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function MonthKpis({ data }: { data: MyMonth | null }) {
+  const s = data?.summary
+  const cards: [string, string, string, string][] = [
+    ['Ngày công', 'event_available', s ? String(s.workDays) : '–', 'ngày'],
+    ['Tổng giờ làm', 'schedule', s ? fmtDuration(s.workedMinutes) : '–', ''],
+    ['Đi trễ', 'running_with_errors', s ? String(s.lateCount) : '–', s?.lateMinutes ? `lần · ${s.lateMinutes} phút` : 'lần'],
+    ['Quên chấm tan ca', 'notification_important', s ? String(s.missingCount) : '–', 'lần'],
+  ]
+  return (
+    <section aria-label="Tổng hợp công trong tháng" className="stagger grid grid-cols-2 gap-space-md xl:grid-cols-4">
+      {cards.map(([label, icon, value, unit]) => (
+        <div key={label} aria-label={label} className="card-hover rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
+          <div className="flex items-start justify-between gap-space-xs">
+            <span className="text-body-sm font-medium text-on-surface-variant">{label}</span>
+            <Icon name={icon} size={22} className="text-primary" />
+          </div>
+          <p className="pt-space-sm">
+            <span className="text-kpi-number text-on-surface">{value}</span> <span className="text-body-sm text-on-surface-variant">{unit}</span>
+          </p>
+        </div>
+      ))}
+    </section>
+  )
+}
+
+function CardHead({ title, action, onAction }: { title: string; action?: string; onAction?: () => void }) {
+  return (
+    <div className="mb-space-md flex items-center justify-between gap-space-sm">
+      <h2 className="text-headline-sm text-on-surface">{title}</h2>
+      {action && (
+        <button type="button" onClick={onAction} className="cursor-pointer text-body-sm font-semibold text-primary hover:underline">
+          {action}
+        </button>
+      )}
+    </div>
+  )
+}
+
+const Tag = ({ tone, children }: { tone: 'ok' | 'warn' | 'bad'; children: ReactNode }) => (
+  <span
+    className={`rounded-full px-2 py-0.5 text-caption font-semibold ${
+      tone === 'ok' ? 'bg-emerald-500/15 text-emerald-300' : tone === 'warn' ? 'bg-tertiary-fixed text-on-tertiary-fixed-variant' : 'bg-error-container text-on-error-container'
+    }`}
+  >
+    {children}
+  </span>
+)
+
+function Records({ items, failed }: { items: Attendance[] | null; failed: boolean }) {
+  if (!items) return <p className="text-body-sm text-on-surface-variant">{failed ? 'Chưa tải được dữ liệu.' : 'Đang tải…'}</p>
+  if (!items.length) return <p className="rounded-xl bg-surface-container-low p-space-md text-center text-body-sm text-on-surface-variant">Chưa có lượt chấm công nào trong tháng.</p>
+  return (
+    <ul className="divide-y divide-surface-container">
+      {items.map((a) => (
+        <li key={a.id} className="flex flex-wrap items-center justify-between gap-space-sm py-space-sm">
+          <div>
+            <p className="text-body-sm font-semibold text-on-surface">
+              {weekdayOf(a.workDate)}, {dayMonth(a.workDate)} · {a.shiftName ?? 'Ngoài lịch'}
+            </p>
+            <p className="text-caption text-on-surface-variant">
+              Vào {fmtTime(a.checkInAt)}
+              {a.checkOutAt ? ` · Ra ${fmtTime(a.checkOutAt)} · ${fmtDuration(a.workedMinutes)}` : ''}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {a.status === 'OPEN' && <Tag tone="ok">Đang làm</Tag>}
+            {a.status === 'MISSING_OUT' && <Tag tone="bad">Quên tan ca</Tag>}
+            {a.lateMinutes > 0 && <Tag tone="warn">Trễ {a.lateMinutes} phút</Tag>}
+            {a.earlyMinutes > 0 && <Tag tone="warn">Về sớm {a.earlyMinutes} phút</Tag>}
+            {a.status === 'CLOSED' && !a.lateMinutes && !a.earlyMinutes && a.shiftId && <Tag tone="ok">Đúng giờ</Tag>}
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Stepper({ label, unit, onStep }: { label: string; unit: string; onStep: (n: number) => void }) {
+  const btn = 'flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high'
+  return (
+    <div className="flex items-center gap-space-sm">
+      <button type="button" aria-label={`Xem ${unit} trước`} onClick={() => onStep(-1)} className={btn}>
+        <Icon name="chevron_left" size={20} />
+      </button>
+      <span className="min-w-32 text-center text-body-sm font-semibold text-on-surface">{label}</span>
+      <button type="button" aria-label={`Xem ${unit} sau`} onClick={() => onStep(1)} className={btn}>
+        <Icon name="chevron_right" size={20} />
+      </button>
+    </div>
+  )
+}
+
+// ---------------- Lịch làm việc ----------------
+
+function WeekSchedule({ userId, onLogout, heading = false }: { userId: string; onLogout: () => void; heading?: boolean }) {
+  const [monday, setMonday] = useState(() => mondayOf(vnDateKey(new Date())))
+  const { data, error } = useLoad(monday, (s) => getMyWeek(monday, s), onLogout)
+  const Title = heading ? 'h1' : 'h2'
+  return (
+    <section aria-label="Lịch làm việc" className={cardCls}>
+      <div className="mb-space-md flex flex-wrap items-center justify-between gap-space-sm">
+        <div>
+          <Title className={heading ? 'text-headline-lg text-on-surface' : 'text-headline-sm text-on-surface'}>Lịch làm việc</Title>
+          {data && <p className="text-caption text-on-surface-variant">Cả tuần: {fmtDuration(data.totalMinutes)}</p>}
+        </div>
+        <Stepper label={`${dayMonth(monday)} – ${dayMonth(addDays(monday, 6))}`} unit="tuần" onStep={(n) => setMonday((m) => addDays(m, n * 7))} />
+      </div>
+      <Banner msg={error} />
+      {!data && !error && <p className="text-body-sm text-on-surface-variant">Đang tải…</p>}
+      {data && (
+        <ul className="space-y-1">
+          {data.days.map((d) => (
+            <li key={d.date} aria-label={`${weekdayOf(d.date)} ${dayMonth(d.date)}`} className={`flex gap-space-md rounded-xl p-space-sm ${d.isToday ? 'bg-primary-container/20' : ''}`}>
+              <div className="w-20 shrink-0">
+                <p className={`text-body-sm font-semibold ${d.isToday ? 'text-primary' : 'text-on-surface'}`}>{d.isToday ? 'Hôm nay' : weekdayOf(d.date)}</p>
+                <p className="text-caption text-on-surface-variant">{dayMonth(d.date)}</p>
+              </div>
+              <div className="min-w-0 flex-1 space-y-space-xs">
+                {d.shifts.length === 0 && <p className="text-body-sm text-on-surface-variant">Nghỉ</p>}
+                {d.shifts.map((s) => {
+                  const mates = s.staff.filter((x) => x.id !== userId && x.fullName).map((x) => x.fullName)
+                  return (
+                    <div key={s.id}>
+                      <p className="text-body-sm font-semibold text-on-surface">
+                        {fmtRange(s.plannedStartAt ?? s.startAt, s.plannedEndAt)} · {s.name}
+                      </p>
+                      <p className="text-caption text-on-surface-variant">{mates.length ? `Cùng ca: ${mates.join(', ')}` : 'Làm một mình'}</p>
+                    </div>
+                  )
+                })}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}

@@ -4,6 +4,7 @@ import type { AuthUser } from './api/auth'
 import { clearTokens, getSavedSession, isAccessTokenFresh, LAST_VIEW_KEY, updateSavedUser } from './api/client'
 import { disconnectRealtime } from './realtime/socket'
 import type { AdminPage } from './features/admin/AdminLayout'
+import { staffHomePage } from './features/staff/workspace'
 import type { DetailTab } from './features/admin/CustomerDetail'
 import { AdminNavContext } from './features/admin/adminUiUtils'
 import type { AdminNav } from './features/admin/adminUiUtils'
@@ -15,6 +16,9 @@ import VerifyEmailForm from './features/auth/VerifyEmailForm'
 // Tách code theo màn: mỗi màn là 1 file JS riêng, chỉ tải khi mở tới (màn đăng nhập tải ngay)
 const AdminNotificationCenter = lazy(() => import('./features/admin/AdminNotificationCenter'))
 const BossDashboard = lazy(() => import('./features/admin/BossDashboard'))
+const EmployeeDashboard = lazy(() => import('./features/staff/EmployeeDashboard'))
+const AttendanceQr = lazy(() => import('./features/staff/AttendanceQr'))
+const ShiftBoard = lazy(() => import('./features/admin/ShiftBoard'))
 const CatalogManager = lazy(() => import('./features/admin/CatalogManager'))
 const CustomerDetail = lazy(() => import('./features/admin/CustomerDetail'))
 const CampaignDetail = lazy(() => import('./features/admin/CampaignDetail'))
@@ -71,7 +75,7 @@ const ROLE_LABEL: Record<AuthUser['role'], string> = {
   CUSTOMER: 'Khách hàng',
 }
 
-// Sau đăng nhập: Customer → Trang chủ; Boss → Dashboard (M30); Staff → Dashboard ca cá nhân (M36, Phần D mục 9 đã chốt);
+// Sau đăng nhập: Customer → Trang chủ; Boss → Dashboard (M30); Staff → Dashboard Quầy (M36) hoặc Dashboard Nhân viên, tuỳ bên dùng gần nhất trên thiết bị;
 // Admin → Quản lý quán (nhiều quán 14/12/2026)
 const homeView = (user: AuthUser): View =>
   user.role === 'ADMIN'
@@ -79,7 +83,7 @@ const homeView = (user: AuthUser): View =>
     : user.role === 'BOSS'
     ? { name: 'admin', user, page: 'dashboard' }
     : user.role === 'STAFF'
-      ? { name: 'admin', user, page: 'staffDashboard' }
+      ? { name: 'admin', user, page: staffHomePage() }
       : { name: 'home', user, page: 'home' }
 
 const STAFF_VIEWS = ['admin', 'campaignWizard', 'campaignDetail', 'customerDetail']
@@ -256,6 +260,10 @@ export default function App() {
       // Dashboard toàn quán chỉ dành cho Boss; M36 dành cho Staff (Boss mở M36 → về M30, TC-M36-23)
       if ((view.page === 'dashboard' || view.page === 'staffDashboard') && user.role === 'BOSS')
         return <BossDashboard user={user} onLogout={goLogin} onNavigate={navigate} />
+      // Dashboard nhân viên: chấm công, lịch làm việc của chính mình
+      if (user.role === 'STAFF' && (view.page === 'employeeDashboard' || view.page === 'myAttendance' || view.page === 'mySchedule'))
+        return <EmployeeDashboard key={view.page} page={view.page} user={user} onLogout={goLogin} onNavigate={navigate} />
+      if (view.page === 'attendanceQr') return <AttendanceQr user={user} onLogout={goLogin} onNavigate={navigate} />
       // Bảng giá & Bàn chơi chỉ dành cho chủ quán: Staff còn nhớ màn này (F5) → về Dashboard ca
       if (view.page === 'staffDashboard' || (view.page === 'catalog' && user.role === 'STAFF'))
         return (
@@ -271,6 +279,7 @@ export default function App() {
         const openCustomer = (customerId: string) => setView({ name: 'customerDetail', user, customerId })
         // Tích & Đổi điểm tại quầy
         if (view.page === 'pointDesk') return <PointDesk user={user} onLogout={goLogin} onNavigate={navigate} onOpenCustomer={openCustomer} />
+        if (view.page === 'shiftBoard') return <ShiftBoard user={user} onLogout={goLogin} onNavigate={navigate} />
         if (view.page === 'pointConfigs') return <PointConfigs user={user} onLogout={goLogin} onNavigate={navigate} />
         // Hạng thành viên: chủ quán đặt ngưỡng điểm, quyền lợi, số ngày tụt hạng
         if (view.page === 'tiers') return <TierSettings user={user} onLogout={goLogin} onNavigate={navigate} />

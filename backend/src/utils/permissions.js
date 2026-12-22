@@ -49,6 +49,8 @@ const BOSS_ONLY = [
   'integration.manage',
   'dataRequest.handle',
   'shift.manage',
+  // Hiện mã QR chấm công trên máy của quán (cấp riêng cho tài khoản đặt tại quầy)
+  'attendance.kiosk',
 ];
 
 // Quyền của Admin hệ thống: quản lý quán (store.manage) và tài khoản chủ quán (user.manage, phạm vi role BOSS)
@@ -83,7 +85,7 @@ export const ROLE_TEMPLATES = Object.freeze({
   MANAGER: {
     role: ROLES.STAFF,
     label: 'Quản lý sảnh',
-    permissions: [...STAFF_DEFAULT, 'point.adjust', 'point.view', 'shift.manage', 'customer.viewFullPhone'],
+    permissions: [...STAFF_DEFAULT, 'point.adjust', 'point.view', 'shift.manage', 'attendance.kiosk', 'customer.viewFullPhone'],
   },
 });
 export const TEMPLATE_KEYS = Object.keys(ROLE_TEMPLATES);
@@ -148,6 +150,7 @@ export const PERMISSION_GROUPS = Object.freeze([
     label: 'Hệ thống',
     permissions: [
       { key: 'shift.manage', label: 'Tạo ca, phân công nhân viên' },
+      { key: 'attendance.kiosk', label: 'Hiện mã QR chấm công trên máy của quán' },
       { key: 'dataRequest.handle', label: 'Xử lý yêu cầu dữ liệu cá nhân' },
       { key: 'user.manage', label: 'Quản lý tài khoản nhân viên', flag: 'BOSS_ONLY' },
       { key: 'settings.manage', label: 'Cấu hình hệ thống', flag: 'BOSS_ONLY' },

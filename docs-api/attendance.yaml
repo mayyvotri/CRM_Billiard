@@ -1,0 +1,202 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Attendance API (chấm công nhân viên)
+  version: 0.1.0
+  description: |
+    Chấm công bằng mã QR đổi liên tục hiện trên máy của quán. Xếp ca và lịch tuần: xem `shifts.yaml`.
+
+    **Quy ước chung:** Base URL `http://localhost:5001/api/v1`; `Authorization: Bearer <accessToken>`;
+    thành công `{ success: true, data }`, lỗi `{ success: false, error: { code, message, details? } }`;
+    thời gian ISO 8601 UTC, `workDate` là ngày giờ VN; header `X-Request-Id`.
+
+    **Quyền:**
+    - `attendance.kiosk` (Boss, Quản lý sảnh, hoặc tài khoản quầy được Boss cấp): hiện mã QR.
+    - Role STAFF: quét mã, xem công của chính mình. Boss / Customer → 403.
+    - `shift.manage`: xem bảng công cả quán.
+
+    **Quy tắc:**
+    - Mã QR gắn với quán, đổi mỗi 30 giây, dùng được tối đa 60 giây. Giờ chấm công lấy từ máy chủ.
+    - Mỗi người tối đa 1 lượt đang mở. Vào ca từ 2 giờ trước giờ bắt đầu tới giờ kết thúc → khớp ca Boss đã xếp; không khớp → làm ngoài lịch (`shiftId = null`).
+    - Trễ / về sớm từ 5 phút trở xuống không tính. Vào lại cùng một ca: không tính trễ lần nữa, bỏ về sớm của lượt trước.
+    - Quá 16 giờ chưa tan ca → `MISSING_OUT` (không tính giờ công).
+    - Ca qua 0h tính công cho ngày của ca.
+    - Realtime: `attendance:changed` `{ workDate }` gửi cho phòng chủ quán + nhân viên của quán.
+servers:
+  - url: http://localhost:5001/api/v1
+tags:
+  - name: Attendance
+paths:
+  /attendance/qr:
+    get:
+      tags: [Attendance]
+      operationId: getAttendanceQr
+      summary: Mã QR đang hiệu lực (quyền attendance.kiosk)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Gọi lại sau `refreshInMs` để lấy mã mới
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object, properties: { token: { type: string }, refreshInMs: { type: integer, maximum: 30000 } } }
+              example: { success: true, data: { token: DHCC.6740f1c2a9b3e5d4c2a10001.59370001.chuky, refreshInMs: 18250 } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /attendance/scan:
+    post:
+      tags: [Attendance]
+      operationId: scanAttendance
+      summary: Vào ca / tan ca bằng mã QR
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, action]
+              properties:
+                token: { type: string, maxLength: 200 }
+                action: { type: string, enum: [IN, OUT] }
+      responses:
+        '200':
+          description: Lượt chấm công sau khi cập nhật
+          content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/Attendance' } } } } }
+        '400':
+          description: '`VALIDATION_ERROR`; `details[0].reason` = QR_INVALID | QR_OTHER_STORE'
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409':
+          description: '`INVALID_STATE`; `details[0].reason` = QR_EXPIRED | ALREADY_CHECKED_IN | NOT_CHECKED_IN | MISSING_OUT'
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
+  /attendance/me/today:
+    get:
+      tags: [Attendance]
+      operationId: getMyAttendanceToday
+      summary: Đang làm hay chưa, các lượt hôm nay, ca sắp tới
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: '`current = null` khi chưa vào ca'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      serverTime: { type: string, format: date-time }
+                      current: { oneOf: [{ $ref: '#/components/schemas/Attendance' }, { type: 'null' }] }
+                      records: { type: array, items: { $ref: '#/components/schemas/Attendance' } }
+                      nextShift:
+                        type: [object, 'null']
+                        properties: { id: { type: string }, name: { type: string }, startAt: { type: string, format: date-time }, endAt: { type: [string, 'null'], format: date-time } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /attendance/me:
+    get:
+      tags: [Attendance]
+      operationId: getMyAttendanceMonth
+      summary: Lịch sử chấm công + tổng hợp tháng của tôi
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: month, in: query, schema: { type: string, example: 2026-12 }, description: Mặc định tháng này }
+      responses:
+        '200':
+          description: Mới nhất trước
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      month: { type: string }
+                      summary:
+                        type: object
+                        properties: { workDays: { type: integer }, workedMinutes: { type: integer }, lateCount: { type: integer }, lateMinutes: { type: integer }, earlyCount: { type: integer }, missingCount: { type: integer } }
+                      items: { type: array, items: { $ref: '#/components/schemas/Attendance' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /attendance:
+    get:
+      tags: [Attendance]
+      operationId: getAttendanceDayBoard
+      summary: Bảng công cả quán trong 1 ngày (quyền shift.manage)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: date, in: query, schema: { type: string, example: '2026-12-22' }, description: Mặc định hôm nay }
+      responses:
+        '200':
+          description: Gồm cả người có ca mà chưa chấm (UPCOMING / NOT_IN / ABSENT)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      date: { type: string }
+                      summary:
+                        type: object
+                        properties: { working: { type: integer }, closed: { type: integer }, late: { type: integer }, notIn: { type: integer, description: NOT_IN + ABSENT }, missingOut: { type: integer } }
+                      rows: { type: array, items: { $ref: '#/components/schemas/DayRow' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Error:
+      description: Lỗi chuẩn (VALIDATION_ERROR / UNAUTHENTICATED / FORBIDDEN)
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
+  schemas:
+    ErrorBody:
+      type: object
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          properties: { code: { type: string }, message: { type: string }, details: { type: array, items: { type: object } } }
+    Attendance:
+      type: object
+      properties:
+        id: { type: string }
+        workDate: { type: string, example: '2026-12-22' }
+        shiftId: { type: [string, 'null'] }
+        shiftName: { type: [string, 'null'] }
+        plannedStartAt: { type: [string, 'null'], format: date-time }
+        plannedEndAt: { type: [string, 'null'], format: date-time }
+        checkInAt: { type: string, format: date-time }
+        checkOutAt: { type: [string, 'null'], format: date-time }
+        lateMinutes: { type: integer }
+        earlyMinutes: { type: integer }
+        workedMinutes: { type: integer }
+        status: { type: string, enum: [OPEN, CLOSED, MISSING_OUT] }
+    DayRow:
+      type: object
+      properties:
+        staff:
+          type: object
+          properties: { id: { type: string }, fullName: { type: [string, 'null'] }, employeeCode: { type: [string, 'null'] }, position: { type: [string, 'null'] } }
+        shiftName: { type: [string, 'null'] }
+        plannedStartAt: { type: [string, 'null'], format: date-time }
+        plannedEndAt: { type: [string, 'null'], format: date-time }
+        checkInAt: { type: [string, 'null'], format: date-time }
+        checkOutAt: { type: [string, 'null'], format: date-time }
+        lateMinutes: { type: integer }
+        earlyMinutes: { type: integer }
+        workedMinutes: { type: integer }
+        status: { type: string, enum: [WORKING, CLOSED, MISSING_OUT, UPCOMING, NOT_IN, ABSENT] }

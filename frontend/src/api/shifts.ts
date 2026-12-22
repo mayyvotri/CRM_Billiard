@@ -25,6 +25,7 @@ export type Shift = {
   shiftDate: string
   status: ShiftStatus
   startAt: string
+  plannedStartAt?: string | null // giờ Boss xếp (startAt đổi thành giờ thực tế khi mở ca)
   plannedEndAt: string | null
   endAt: string | null
   staff: { id: string; fullName: string | null }[]
@@ -52,4 +53,16 @@ export async function closeShift(id: string, input: { countedCash: number; note?
 }
 export async function getMyWeek(date?: string, signal?: AbortSignal) {
   return (await apiRequest<MyWeek>(`/shifts/my-week${toQuery({ date })}`, { signal })).body.data
+}
+
+// ---- Boss (shift.manage): xếp ca ----
+export async function listShifts(query: { from: string; to: string }, signal?: AbortSignal) {
+  return (await apiRequest<Shift[]>(`/shifts${toQuery(query)}`, { signal })).body.data
+}
+export async function scheduleShift(input: { name: string; startAt: string; plannedEndAt: string; staffIds: string[] }) {
+  return (await apiRequest<Shift>('/shifts', { method: 'POST', body: input })).body.data
+}
+// 409 INVALID_STATE (SHIFT_NOT_SCHEDULED) khi ca đã mở
+export async function cancelShift(id: string) {
+  await apiRequest(`/shifts/${id}`, { method: 'DELETE' })
 }

@@ -35,9 +35,10 @@ import { fmtDate, fmtPhone, fmtPoints } from '../customer/format'
 // rewards: M29 quà tặng & lượt đổi (Boss đủ quyền; Staff chỉ trao quà) · reports: M31 báo cáo chuyên sâu (chỉ Boss)
 // staff: M32 tài khoản nhân viên & phân quyền (chỉ Boss, user.manage)
 // staffDashboard: M36 dashboard ca cá nhân (chỉ Staff, quyền report.shift) · catalog: M18 danh mục (chỉ Boss)
+// employeeDashboard / myAttendance / mySchedule: Dashboard nhân viên (chỉ Staff) · attendanceQr: mã QR trên máy của quán · shiftBoard: xếp ca + bảng công (Boss)
 // tiers: hạng thành viên của quán (chủ quán đặt ngưỡng) · stores: quản lý quán + chủ quán (chỉ ADMIN, nhiều quán 14/12/2026)
 // adminDashboard / auditLogs / security: màn của ADMIN (tổng quan hệ thống, nhật ký thao tác, chính sách bảo mật)
-export type AdminPage = 'dashboard' | 'staffDashboard' | 'notifications' | 'catalog' | 'customers' | 'points' | 'pointApprovals' | 'reconciliation' | 'pointConfigs' | 'voucherTemplates' | 'campaigns' | 'rewards' | 'reports' | 'staff' | 'tiers' | 'stores' | 'adminDashboard' | 'auditLogs' | 'security' | 'alerts' | 'profile' | 'pointDesk' | 'counterScan'
+export type AdminPage = 'dashboard' | 'staffDashboard' | 'notifications' | 'catalog' | 'customers' | 'points' | 'pointApprovals' | 'reconciliation' | 'pointConfigs' | 'voucherTemplates' | 'campaigns' | 'rewards' | 'reports' | 'staff' | 'tiers' | 'stores' | 'adminDashboard' | 'auditLogs' | 'security' | 'alerts' | 'profile' | 'pointDesk' | 'counterScan' | 'employeeDashboard' | 'myAttendance' | 'mySchedule' | 'attendanceQr' | 'shiftBoard'
 
 type NavItem = { label: string; icon: string; page?: AdminPage; bossOnly?: boolean; staffOnly?: boolean }
 // icon: icon của nhóm trên menu dọc thu gọn
@@ -102,6 +103,14 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Đối soát sổ cái', icon: 'balance', page: 'reconciliation', bossOnly: true },
       { label: 'Voucher & Chiến dịch', icon: 'confirmation_number', page: 'campaigns', bossOnly: true },
       { label: 'Mẫu voucher', icon: 'local_activity', page: 'voucherTemplates', bossOnly: true },
+    ],
+  },
+  {
+    title: 'Nhân sự',
+    icon: 'badge',
+    items: [
+      { label: 'Lịch & Chấm công', icon: 'calendar_month', page: 'shiftBoard', bossOnly: true },
+      { label: 'Mã QR chấm công', icon: 'qr_code_2', page: 'attendanceQr' },
     ],
   },
   {

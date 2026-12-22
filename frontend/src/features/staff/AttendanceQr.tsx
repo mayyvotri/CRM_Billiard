@@ -1,0 +1,84 @@
+import { useEffect, useRef, useState } from 'react'
+import { QRCodeSVG } from 'qrcode.react'
+import { getAttendanceQr } from '../../api/attendance'
+import { ApiError, clearTokens } from '../../api/client'
+import { Icon } from '../../components/Icon'
+import AdminLayout from '../admin/AdminLayout'
+import type { AdminPage } from '../admin/AdminLayout'
+import { genericError } from '../admin/adminUiUtils'
+
+// Màn "Mã QR chấm công": mở trên máy của quán cho nhân viên quét. Mã tự đổi mỗi 30 giây (backend quyết định).
+// Lỗi mạng → ẩn mã cũ (đã hết hạn) và tự thử lại sau 5 giây.
+
+const RETRY_MS = 5000
+
+type Props = {
+  user: { fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null }
+  onLogout: () => void
+  onNavigate: (page: AdminPage) => void
+}
+
+export default function AttendanceQr({ user, onLogout, onNavigate }: Props) {
+  const [token, setToken] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const onLogoutRef = useRef(onLogout)
+  useEffect(() => {
+    onLogoutRef.current = onLogout
+  })
+
+  useEffect(() => {
+    const ctrl = new AbortController()
+    let timer: number | undefined
+    const load = async () => {
+      try {
+        const qr = await getAttendanceQr(ctrl.signal)
+        if (ctrl.signal.aborted) return
+        setToken(qr.token)
+        setError(null)
+        timer = window.setTimeout(load, qr.refreshInMs + 200)
+      } catch (err) {
+        if (ctrl.signal.aborted) return
+        setToken(null)
+        if (err instanceof ApiError && err.code === 'UNAUTHENTICATED') {
+          clearTokens()
+          onLogoutRef.current()
+          return
+        }
+        setError(genericError(err, 'Tài khoản này chưa được phép hiện mã chấm công. Chủ quán bật quyền "Hiện mã QR chấm công trên máy của quán" ở màn Tài khoản nhân viên.'))
+        if (!(err instanceof ApiError && err.code === 'FORBIDDEN')) timer = window.setTimeout(load, RETRY_MS)
+      }
+    }
+    void load()
+    return () => {
+      ctrl.abort()
+      window.clearTimeout(timer)
+    }
+  }, [])
+
+  return (
+    <AdminLayout page="attendanceQr" user={user} onNavigate={onNavigate} onLogout={onLogout}>
+      <section aria-label="Mã QR chấm công" className="mx-auto flex w-full max-w-xl flex-col items-center gap-space-lg rounded-2xl bg-surface-container-lowest p-space-xl text-center shadow-sm">
+        <div>
+          <h1 className="text-headline-lg tracking-tight text-on-surface">Mã QR chấm công</h1>
+          <p className="mt-1 text-body-sm text-on-surface-variant">Nhân viên mở Dashboard nhân viên trên điện thoại, bấm "Vào ca" hoặc "Tan ca" rồi quét mã này.</p>
+        </div>
+        {token ? (
+          <div className="w-full max-w-[340px] rounded-2xl bg-white p-4" data-testid="attendance-qr" data-token={token}>
+            <QRCodeSVG value={token} size={320} level="M" marginSize={1} className="h-auto w-full" title="Mã QR chấm công" />
+          </div>
+        ) : error ? (
+          <p role="alert" className="rounded-xl bg-error-container/60 p-space-md text-body-sm text-on-error-container">
+            {error}
+          </p>
+        ) : (
+          <p role="status" className="py-space-xl text-body-sm text-on-surface-variant">
+            Đang tạo mã…
+          </p>
+        )}
+        <p className="flex items-center gap-space-xs text-caption text-on-surface-variant">
+          <Icon name="autorenew" size={16} /> Mã tự đổi mỗi 30 giây, ảnh chụp mã cũ không dùng được.
+        </p>
+      </section>
+    </AdminLayout>
+  )
+}

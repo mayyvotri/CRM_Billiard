@@ -32,6 +32,7 @@ const shiftSchema = new mongoose.Schema(
     shiftDate: { type: String, required: true }, // YYYY-MM-DD giờ VN
     name: { type: String, required: true, trim: true }, // vd "Ca sáng", "Ca tối"
     startAt: { type: Date, required: true }, // dự kiến khi SCHEDULED, thực tế khi đã mở
+    plannedStartAt: { type: Date, default: null }, // giờ bắt đầu Boss xếp: giữ nguyên khi mở ca (startAt đổi thành giờ thực tế)
     plannedEndAt: { type: Date, default: null },
     endAt: { type: Date, default: null }, // giờ kết ca thực tế
     staffIds: { type: [mongoose.Schema.Types.ObjectId], ref: 'User', default: [] },

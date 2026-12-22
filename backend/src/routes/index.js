@@ -16,6 +16,7 @@ import invoiceRoutes from './invoice.routes.js';
 import storeRoutes from './store.routes.js';
 import tierRoutes from './tier.routes.js';
 import adminRoutes from './admin.routes.js';
+import attendanceRoutes from './attendance.routes.js';
 
 // Gom route của các module. Được gắn vào /api/v1 trong app.js.
 const router = Router();
@@ -37,5 +38,6 @@ router.use('/invoices', invoiceRoutes);
 router.use('/stores', storeRoutes);
 router.use('/tiers', tierRoutes);
 router.use('/admin', adminRoutes);
+router.use('/attendance', attendanceRoutes);
 
 export default router;

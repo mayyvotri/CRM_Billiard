@@ -15,7 +15,8 @@ const sid = { params: shiftIdParamsSchema };
 
 router.get('/current', ...pos, asyncHandler(c.current));
 router.post('/open', ...pos, validate({ body: openShiftSchema }), asyncHandler(c.open));
-router.get('/my-week', ...pos, validate({ query: myWeekQuerySchema }), asyncHandler(c.myWeek));
+// Lịch của chính mình: mọi nhân viên, kể cả người không có quyền bán hàng (service kiểm tra role)
+router.get('/my-week', authenticate, validate({ query: myWeekQuerySchema }), asyncHandler(c.myWeek));
 router.get('/:id/summary', ...pos, validate(sid), asyncHandler(c.summary));
 router.post('/:id/close', ...pos, validate({ ...sid, body: closeShiftSchema }), asyncHandler(c.close));
 
