@@ -5,6 +5,7 @@ import { Shift } from '../models/Shift.js';
 import { User } from '../models/User.js';
 import { storeFilter } from '../utils/tenant.js';
 import { AppError } from '../utils/AppError.js';
+import { doubleShiftError, sameDayShifts, SELF_DOUBLE_MESSAGE } from './roster.service.js';
 
 // UC-70 Quản lý ca làm việc + UC-B03 Kết ca & bàn giao tiền (M36 nút F4, lịch ca tuần).
 // - Boss (shift.manage) xếp ca SCHEDULED cho nhân viên.
@@ -222,12 +223,17 @@ export async function listShifts({ from, to, status }) {
 }
 
 /** POST /shifts: Boss xếp ca cho nhân viên (UC-70, TC-70-01). */
-export async function scheduleShift({ name, startAt, plannedEndAt, staffIds }, { actor, requestId }) {
+export async function scheduleShift({ name, startAt, plannedEndAt, staffIds, allowDouble = false }, { actor, requestId }) {
   const start = new Date(startAt);
   const end = new Date(plannedEndAt);
   if (end <= start) throw new AppError('VALIDATION_ERROR', 'Giờ kết thúc phải sau giờ bắt đầu', [{ field: 'body.plannedEndAt', message: 'Giờ kết thúc phải sau giờ bắt đầu' }]);
-  const users = await User.find({ _id: { $in: staffIds }, role: { $in: ['STAFF', 'BOSS'] }, ...storeFilter() }, { _id: 1 }).lean();
+  const users = await User.find({ _id: { $in: staffIds }, role: { $in: ['STAFF', 'BOSS'] }, ...storeFilter() }, { role: 1, fullName: 1 }).lean();
   if (users.length !== new Set(staffIds).size) throw new AppError('VALIDATION_ERROR', 'Có nhân viên không hợp lệ', [{ field: 'body.staffIds', message: 'Có nhân viên không tồn tại' }]);
+  // Mỗi nhân viên 1 ca / ngày: xếp ca thứ 2 phải xác nhận; quản lý không tự xếp ca thứ 2 cho mình
+  const doubles = [];
+  for (const u of users) if (u.role === 'STAFF' && (await sameDayShifts(u._id, vnDate(start))).length) doubles.push(u);
+  if (doubles.some((u) => String(u._id) === String(actor.id))) throw new AppError('FORBIDDEN', SELF_DOUBLE_MESSAGE);
+  if (doubles.length && !allowDouble) throw doubleShiftError(`${doubles.map((u) => u.fullName).join(', ')} đã có ca trong ngày này. Xác nhận nếu vẫn muốn xếp ca thứ 2`);
   const s = await Shift.create({
     code: await nextShiftCode(start),
     shiftDate: vnDate(start),
@@ -239,7 +245,7 @@ export async function scheduleShift({ name, startAt, plannedEndAt, staffIds }, {
     scheduledBy: actor.id,
     status: 'SCHEDULED',
   });
-  await AuditLog.create({ actorId: actor.id, action: 'SHIFT_SCHEDULE', entityType: 'Shift', entityId: s._id, after: { code: s.code, name, startAt: iso(start), plannedEndAt: iso(end), staffCount: staffIds.length }, requestId });
+  await AuditLog.create({ actorId: actor.id, action: 'SHIFT_SCHEDULE', entityType: 'Shift', entityId: s._id, after: { code: s.code, name, startAt: iso(start), plannedEndAt: iso(end), staffCount: staffIds.length, ...(doubles.length ? { doubleShift: doubles.length } : {}) }, requestId });
   return toShiftDTO(s, await staffNames([s]));
 }
 

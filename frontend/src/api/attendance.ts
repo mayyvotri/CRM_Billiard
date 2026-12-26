@@ -22,22 +22,24 @@ export type Attendance = {
   status: AttendanceStatus
 }
 
-export type AttendanceFlag = 'OFF_SCHEDULE' | 'OVERTIME_PENDING' | 'OVERTIME_APPROVED' | 'OVERTIME_REJECTED' | 'CORRECTED' | 'SELF_QR'
+export type AttendanceFlag = 'OFF_SCHEDULE' | 'OVERTIME_PENDING' | 'OVERTIME_APPROVED' | 'OVERTIME_REJECTED' | 'CORRECTED' | 'SELF_QR' | 'UNSCHEDULED'
 export const FLAG_LABEL: Record<AttendanceFlag, string> = {
   OFF_SCHEDULE: 'Làm ngoài lịch',
   OVERTIME_PENDING: 'Tăng ca chờ duyệt',
   OVERTIME_APPROVED: 'Tăng ca đã duyệt',
   OVERTIME_REJECTED: 'Tăng ca bị từ chối',
   CORRECTED: 'Đã sửa công',
+  UNSCHEDULED: 'Vào ca đột xuất', // quản lý đã duyệt
   SELF_QR: 'Tự chấm (cách cũ)', // chỉ còn ở lượt chấm thời dùng mã QR
 }
 
-export type AttendanceRequestType = 'CORRECTION' | 'OVERTIME'
+export type AttendanceRequestType = 'CORRECTION' | 'OVERTIME' | 'UNSCHEDULED'
 export type AttendanceRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 export type AttendanceRequest = {
   id: string
   type: AttendanceRequestType
   status: AttendanceRequestStatus
+  requestedCheckInAt?: string | null // UNSCHEDULED: giờ vào ca = lúc gửi
   requestedCheckOutAt: string | null
   minutes: number
   reason: string | null
@@ -52,7 +54,9 @@ export type MyToday = {
   serverTime: string
   current: Attendance | null
   records: Attendance[]
-  nextShift: { id: string; name: string; startAt: string; endAt: string | null } | null
+  canCheckIn: boolean // có ca trong giờ này (từ 30 phút trước giờ bắt đầu)
+  unscheduled: { id: string; requestedAt: string } | null // đơn vào ca đột xuất đang chờ duyệt
+  nextShift: { id: string; name: string; startAt: string; endAt: string | null; checkInFrom: string } | null
 }
 
 export type MyMonth = {
@@ -100,9 +104,13 @@ export function attendanceDeviceId() {
 const clockHeaders = () => ({ 'X-Device-Id': attendanceDeviceId() })
 
 // 409 STORE_WIFI_NOT_SET / NOT_STORE_NETWORK / DEVICE_OF_OTHER / DEVICE_NOT_REGISTERED (2 lỗi máy: đã báo quản lý)
-// / ALREADY_CHECKED_IN / NOT_CHECKED_IN / MISSING_OUT; 400 DEVICE_REQUIRED
+// / TOO_EARLY / NOT_SCHEDULED (không có ca trong lịch) / ALREADY_CHECKED_IN / NOT_CHECKED_IN / MISSING_OUT; 400 DEVICE_REQUIRED
 export async function clockAttendance(action: 'IN' | 'OUT') {
   return (await apiRequest<Attendance>('/attendance/clock', { method: 'POST', body: { action }, base: CLOCK_BASE, headers: clockHeaders() })).body.data
+}
+// Xin vào ca đột xuất (không có ca trong lịch), quản lý duyệt mới tính công. 409 như trên + HAS_SHIFT / REQUEST_PENDING
+export async function requestUnscheduled(reason: string) {
+  return (await apiRequest<AttendanceRequest>('/attendance/unscheduled', { method: 'POST', body: { reason }, base: CLOCK_BASE, headers: clockHeaders() })).body.data
 }
 // ---- Wi-Fi cố định của quán (shift.manage). Gọi THẲNG backend: máy chủ cần địa chỉ mạng thật của máy quản lý ----
 export type StoreWifi = { id: string; label: string; network: string; addedAt: string; isCurrent: boolean }

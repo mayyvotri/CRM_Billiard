@@ -29,6 +29,19 @@ info:
       tự đăng ký); làm được tới trước giờ bắt đầu ca (giữa tuần thay người nghỉ). Cùng luật: đúng vị trí, còn chỗ, không trùng,
       không chồng giờ với bất kỳ ca nào của người đó. Mỗi lần đổi báo cho nhân viên đó (thông báo SYSTEM) + audit.
     - Chốt lịch tuần: báo cho mọi người có ca trong tuần kèm lịch của họ; chốt lại → "đã cập nhật". Không khoá lịch.
+    **Mỗi nhân viên 1 ca / ngày** (27/12/2026, tính theo ngày bắt đầu ca):
+    - Đăng ký ca thứ 2 cùng ngày → 409 `DOUBLE_SHIFT`; gửi lại với `requestDouble: true` → yêu cầu chờ duyệt (`myRequestPositionId`),
+      chưa có lịch, chưa giữ chỗ, rút lại lúc nào cũng được (`DELETE /roster/signup/{shiftId}`).
+    - Chủ quán / quản lý duyệt ở `/roster/double-shifts` tới trước giờ bắt đầu ca (kiểm tra lại còn chỗ, trùng giờ). Không tự duyệt cho mình.
+    - Quản lý xếp ca thứ 2 cho người khác: phải gửi `allowDouble: true` (lịch tuần và `POST /shifts`). Đổi ca làm ai có 2 ca trong ngày
+      → `doubles` ở danh sách chờ duyệt; duyệt đổi ca = duyệt luôn.
+    - Thông báo `referenceType = DOUBLE_SHIFT`; audit `ROSTER_ASSIGN` (after.doubleShift) / `ROSTER_DOUBLE_REJECT`.
+    **Đổi ca giữa 2 nhân viên** (26/12/2026, `/roster/swaps`):
+    - A chọn ca của mình + ca của B → B đồng ý (`WAITING_TARGET` → `WAITING_MANAGER`) → chủ quán / quản lý duyệt → lịch mới đổi (`APPROVED`).
+    - Gửi chậm nhất là ngày hôm trước; duyệt trước giờ vào ca ít nhất 9 tiếng (`deadlineAt`), tính theo ca sớm hơn.
+      Quá hạn → `EXPIRED`: lịch giữ nguyên, cả hai được báo đi làm bình thường (kiểm tra mỗi 5 phút + trước mỗi thao tác).
+    - Không đổi nếu ai đó bị trùng giờ; lúc duyệt kiểm tra lại lịch (`SWAP_STALE` nếu đã đổi người). Người có tên trong lượt đổi không duyệt được.
+    - Thông báo `referenceType = SHIFT_SWAP` (APPROVAL cho người duyệt, SYSTEM cho nhân viên); audit `ROSTER_SWAP_APPROVE` / `ROSTER_SWAP_REJECT`; realtime `roster:changed`.
 servers:
   - url: /api/v1
 tags:
@@ -84,13 +97,17 @@ paths:
               type: object
               required: [shiftId, positionId]
               additionalProperties: false
-              properties: { shiftId: { type: string }, positionId: { type: string } }
+              properties:
+                shiftId: { type: string }
+                positionId: { type: string }
+                requestDouble: { type: boolean, description: 'Đã có ca trong ngày: gửi quản lý duyệt làm ca thứ 2' }
+                reason: { type: string, maxLength: 300 }
       responses:
         '201': { description: Lưới sau khi đăng ký (cùng dạng GET), content: { application/json: { schema: { $ref: '#/components/schemas/SignupResponse' } } } }
         '400': { description: 'VALIDATION_ERROR (POSITION_NOT_IN_SHIFT: ca không cần vị trí này)', $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { description: Ca không thuộc lịch tuần sau, $ref: '#/components/responses/Error' }
-        '409': { description: 'INVALID_STATE: SIGNUP_NOT_OPEN | SIGNUP_CLOSED | ALREADY_SIGNED | SLOT_FULL | SHIFT_OVERLAP (details[0].shiftId = ca bị trùng)', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: SIGNUP_NOT_OPEN | SIGNUP_CLOSED | ALREADY_SIGNED | SLOT_FULL | SHIFT_OVERLAP (details[0].shiftId = ca bị trùng) | DOUBLE_SHIFT | DOUBLE_PENDING', $ref: '#/components/responses/Error' }
   /roster/signup/{shiftId}:
     delete:
       tags: [Roster]
@@ -123,12 +140,12 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [userId, positionId], additionalProperties: false, properties: { userId: { type: string }, positionId: { type: string } } }
+            schema: { type: object, required: [userId, positionId], additionalProperties: false, properties: { userId: { type: string }, positionId: { type: string }, allowDouble: { type: boolean, description: Xác nhận xếp ca thứ 2 trong ngày } } }
       responses:
         '201': { description: Lưới sau khi xếp, content: { application/json: { schema: { $ref: '#/components/schemas/WeekBoardResponse' } } } }
         '400': { description: 'VALIDATION_ERROR: POSITION_NOT_IN_SHIFT | STAFF_NOT_FOUND (không phải tài khoản Nhân viên đang hoạt động của quán)', $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
-        '409': { description: 'INVALID_STATE: SLOT_FULL | ALREADY_SIGNED | SHIFT_OVERLAP | SHIFT_STARTED', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: SLOT_FULL | ALREADY_SIGNED | SHIFT_OVERLAP | SHIFT_STARTED | DOUBLE_SHIFT', $ref: '#/components/responses/Error' }
   /roster/week/shifts/{shiftId}/staff/{userId}:
     delete:
       tags: [Roster]
@@ -282,6 +299,123 @@ paths:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/RosterSetupResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /roster/double-shifts:
+    get:
+      tags: [Roster]
+      operationId: listDoubleRequests
+      summary: Yêu cầu làm ca thứ 2 trong ngày đang chờ duyệt (shift.manage)
+      responses:
+        '200': { description: 'Ca gần nhất trước, chỉ ca chưa bắt đầu', content: { application/json: { schema: { $ref: '#/components/schemas/DoubleRequestList' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /roster/double-shifts/{shiftId}/{userId}/approve:
+    post:
+      tags: [Roster]
+      operationId: approveDoubleShift
+      summary: Duyệt → ca thứ 2 vào lịch (shift.manage)
+      parameters: &doubleParams
+        - { name: shiftId, in: path, required: true, schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' } }
+        - { name: userId, in: path, required: true, schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' } }
+      responses:
+        '200': { description: Danh sách còn chờ, content: { application/json: { schema: { $ref: '#/components/schemas/DoubleRequestList' } } } }
+        '403': { description: Yêu cầu của chính mình, $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: SLOT_FULL | SHIFT_OVERLAP | SHIFT_STARTED | ALREADY_REVIEWED', $ref: '#/components/responses/Error' }
+  /roster/double-shifts/{shiftId}/{userId}/reject:
+    post:
+      tags: [Roster]
+      operationId: rejectDoubleShift
+      summary: Từ chối kèm lý do, lịch giữ nguyên (shift.manage)
+      parameters: *doubleParams
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [note], properties: { note: { type: string, minLength: 3, maxLength: 300 } } } } } }
+      responses:
+        '200': { description: Danh sách còn chờ, content: { application/json: { schema: { $ref: '#/components/schemas/DoubleRequestList' } } } }
+        '403': { description: Yêu cầu của chính mình, $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: SHIFT_STARTED | ALREADY_REVIEWED', $ref: '#/components/responses/Error' }
+  /roster/swaps:
+    get:
+      tags: [Roster]
+      operationId: listMySwaps
+      summary: Yêu cầu đổi ca của tôi (gửi đi + được mời)
+      responses:
+        '200': { description: Danh sách yêu cầu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/ShiftSwapList' } } } }
+        '403': { description: 'Không phải tài khoản Nhân viên', $ref: '#/components/responses/Error' }
+    post:
+      tags: [Roster]
+      operationId: createSwap
+      summary: Gửi yêu cầu đổi ca cho đồng nghiệp
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [shiftId, targetUserId, targetShiftId], additionalProperties: false, properties: { shiftId: { type: string, description: Ca của tôi }, targetUserId: { type: string }, targetShiftId: { type: string }, reason: { type: string, maxLength: 300 } } } } } }
+      responses:
+        '201': { description: Danh sách yêu cầu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/ShiftSwapList' } } } }
+        '400': { description: 'VALIDATION_ERROR (SELF_SWAP)', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: SWAP_TOO_LATE | SWAP_PENDING | SHIFT_OVERLAP | SWAP_STALE | STAFF_NOT_FOUND', $ref: '#/components/responses/Error' }
+  /roster/swaps/options:
+    get:
+      tags: [Roster]
+      operationId: getSwapOptions
+      summary: Ca của tôi còn đổi được; có shiftId → ca của đồng nghiệp đổi được với ca đó
+      parameters: [{ name: shiftId, in: query, required: false, schema: { type: string } }]
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { type: object, properties: { mine: { type: array, description: 'SwapShift + waiting (đang có yêu cầu chờ)', items: { $ref: '#/components/schemas/SwapShift' } }, candidates: { type: array, items: { type: object, properties: { user: { $ref: '#/components/schemas/SwapPerson' }, shift: { $ref: '#/components/schemas/SwapShift' } } } } } } } } } }
+        '409': { description: 'INVALID_STATE: SWAP_TOO_LATE', $ref: '#/components/responses/Error' }
+  /roster/swaps/{id}/accept:
+    post:
+      tags: [Roster]
+      operationId: acceptSwap
+      summary: Người được mời đồng ý → chờ quản lý duyệt
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' } }]
+      responses:
+        '200': { description: Danh sách yêu cầu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/ShiftSwapList' } } } }
+        '404': { description: 'Không phải lời mời của tôi', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: SWAP_EXPIRED | SWAP_STALE | SHIFT_OVERLAP | ALREADY_REVIEWED', $ref: '#/components/responses/Error' }
+  /roster/swaps/{id}/decline:
+    post:
+      tags: [Roster]
+      operationId: declineSwap
+      summary: Người được mời không đồng ý
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' } }]
+      responses:
+        '200': { description: Danh sách yêu cầu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/ShiftSwapList' } } } }
+        '409': { description: 'INVALID_STATE: SWAP_EXPIRED | ALREADY_REVIEWED', $ref: '#/components/responses/Error' }
+  /roster/swaps/{id}/cancel:
+    post:
+      tags: [Roster]
+      operationId: cancelSwap
+      summary: Người gửi huỷ khi chưa được duyệt
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' } }]
+      responses:
+        '200': { description: Danh sách yêu cầu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/ShiftSwapList' } } } }
+        '409': { description: 'INVALID_STATE: SWAP_EXPIRED | ALREADY_REVIEWED', $ref: '#/components/responses/Error' }
+  /roster/swaps/review:
+    get:
+      tags: [Roster]
+      operationId: listSwapReviews
+      summary: Yêu cầu chờ duyệt, hạn gần nhất trước (shift.manage)
+      responses:
+        '200': { description: Danh sách yêu cầu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/ShiftSwapList' } } } }
+        '403': { description: 'Thiếu quyền', $ref: '#/components/responses/Error' }
+  /roster/swaps/{id}/approve:
+    post:
+      tags: [Roster]
+      operationId: approveSwap
+      summary: Duyệt → đổi người ở 2 ca (shift.manage)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { note: { type: string, maxLength: 300 } } } } } }
+      responses:
+        '200': { description: Danh sách yêu cầu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/ShiftSwapList' } } } }
+        '403': { description: 'Người duyệt có tên trong lượt đổi', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: SWAP_EXPIRED | SWAP_STALE | SHIFT_OVERLAP | ALREADY_REVIEWED', $ref: '#/components/responses/Error' }
+  /roster/swaps/{id}/reject:
+    post:
+      tags: [Roster]
+      operationId: rejectSwap
+      summary: Từ chối kèm lý do, lịch giữ nguyên (shift.manage)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [note], properties: { note: { type: string, minLength: 3, maxLength: 300 } } } } } }
+      responses:
+        '200': { description: Danh sách yêu cầu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/ShiftSwapList' } } } }
+        '403': { description: 'Người duyệt có tên trong lượt đổi', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: SWAP_EXPIRED | ALREADY_REVIEWED', $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -292,6 +426,45 @@ components:
       description: Lỗi chuẩn (VALIDATION_ERROR / UNAUTHENTICATED / FORBIDDEN / NOT_FOUND / DUPLICATE / INVALID_STATE)
       content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
   schemas:
+    SwapPerson: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } }
+    SwapShift: { type: object, properties: { id: { type: string }, name: { type: string }, startAt: { type: string, format: date-time }, endAt: { type: [string, 'null'], format: date-time, description: null = tới hết khách }, positionName: { type: [string, 'null'] } } }
+    ShiftSwapList:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              status: { type: string, enum: [WAITING_TARGET, WAITING_MANAGER, APPROVED, DECLINED, REJECTED, CANCELLED, EXPIRED] }
+              reason: { type: [string, 'null'] }
+              reviewNote: { type: [string, 'null'] }
+              createdAt: { type: string, format: date-time }
+              deadlineAt: { type: string, format: date-time, description: Quản lý phải duyệt trước giờ này }
+              requester: { $ref: '#/components/schemas/SwapPerson' }
+              target: { $ref: '#/components/schemas/SwapPerson' }
+              requesterShift: { $ref: '#/components/schemas/SwapShift' }
+              targetShift: { $ref: '#/components/schemas/SwapShift' }
+              myRole: { type: [string, 'null'], enum: [REQUESTER, TARGET, null] }
+              doubles: { type: array, description: 'Chỉ ở /roster/swaps/review: đổi xong ai làm 2 ca trong ngày nào', items: { type: object, properties: { user: { $ref: '#/components/schemas/SwapPerson' }, date: { type: string } } } }
+    DoubleRequestList:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              user: { $ref: '#/components/schemas/SwapPerson' }
+              shift: { $ref: '#/components/schemas/SwapShift' }
+              sameDay: { type: array, description: Ca đã có trong ngày đó, items: { $ref: '#/components/schemas/SwapShift' } }
+              left: { type: integer, description: Số chỗ còn trống ở vị trí xin làm }
+              reason: { type: [string, 'null'] }
+              createdAt: { type: string, format: date-time }
+              mine: { type: boolean, description: Yêu cầu của chính mình (không tự duyệt) }
     ErrorBody:
       type: object
       properties:
@@ -343,6 +516,7 @@ components:
                         endAt: { type: [string, 'null'] }
                         untilClose: { type: boolean }
                         myPositionId: { type: [string, 'null'], description: Vị trí mình đã đăng ký trong ca này }
+                        myRequestPositionId: { type: [string, 'null'], description: 'Vị trí xin làm ca thứ 2 trong ngày, chờ duyệt' }
                         slots:
                           type: array
                           items:

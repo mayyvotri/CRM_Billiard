@@ -55,6 +55,8 @@ beforeEach(() => {
       return ok(current)
     }),
     http.get('/api/v1/attendance/staff', () => ok(staff)),
+    http.get('/api/v1/roster/swaps/review', () => ok([])),
+    http.get('/api/v1/roster/double-shifts', () => ok([])),
   )
 })
 const renderPage = (user: Record<string, unknown> = BOSS) => {
@@ -99,6 +101,22 @@ describe('Xếp lịch tuần', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Đã xếp Đặng Huy vào Chạy khu – Ca tối thứ 2 28/12')
     expect(body).toEqual({ shift: 's1', userId: 'u3', positionId: 'p2' })
     expect(screen.getByText('Còn 2 chỗ trống')).toBeInTheDocument()
+  })
+
+  it('người đã có ca trong ngày: bấm lần 2 "Xếp ca thứ 2" mới gửi, kèm allowDouble', async () => {
+    let body: unknown
+    current.days[0].shifts.unshift({
+      id: 's0', name: 'Ca sáng', startAt: '2026-12-28T01:00:00.000Z', endAt: '2026-12-28T09:00:00.000Z', untilClose: false, started: false,
+      slots: [{ positionId: 'p1', positionName: 'Quầy', count: 1, left: 1, taken: [] }],
+    })
+    server.use(http.post('/api/v1/roster/week/shifts/s0/staff', async ({ request }) => ((body = await request.json()), ok(board(), 201))))
+    const user = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Quầy – Ca sáng thứ 2 28/12' }))
+    await user.click(await screen.findByRole('button', { name: 'Chọn Lê Mai' }))
+    expect(screen.getByText(/Đã có ca trong ngày này/)).toBeInTheDocument()
+    expect(body).toBeUndefined()
+    await user.click(screen.getByRole('button', { name: 'Xếp ca thứ 2 cho Lê Mai' }))
+    await waitFor(() => expect(body).toEqual({ userId: 'u1', positionId: 'p1', allowDouble: true }))
   })
 
   it('bỏ người phải xác nhận rồi mới gọi DELETE', async () => {

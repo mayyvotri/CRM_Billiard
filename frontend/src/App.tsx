@@ -22,6 +22,7 @@ const RosterSetup = lazy(() => import('./features/admin/RosterSetup'))
 const ShiftSignup = lazy(() => import('./features/staff/ShiftSignup'))
 const RosterWeek = lazy(() => import('./features/admin/RosterWeek'))
 const Payroll = lazy(() => import('./features/admin/Payroll'))
+const ShiftSwap = lazy(() => import('./features/staff/ShiftSwap'))
 const MyPay = lazy(() => import('./features/staff/MyPay'))
 const CatalogManager = lazy(() => import('./features/admin/CatalogManager'))
 const CustomerDetail = lazy(() => import('./features/admin/CustomerDetail'))
@@ -280,6 +281,8 @@ export default function App() {
         return <EmployeeDashboard key={view.page} page={view.page} user={user} onLogout={goLogin} onNavigate={navigate} />
       // Đăng ký lịch tuần sau (thứ 2 – thứ 7): tài khoản Nhân viên (guardStaffView đã kiểm tra loại tài khoản)
       if (user.role === 'STAFF' && view.page === 'shiftSignup') return <ShiftSignup user={user} onLogout={goLogin} onNavigate={navigate} />
+      // Đổi ca với đồng nghiệp (2 bên đồng ý + quản lý duyệt)
+      if (user.role === 'STAFF' && view.page === 'shiftSwap') return <ShiftSwap user={user} onLogout={goLogin} onNavigate={navigate} />
       // Lương: nhân viên xem lương của mình; chủ quán đặt lương + bảng lương (payroll.manage, mặc định chỉ chủ quán)
       if (user.role === 'STAFF' && view.page === 'myPay') return <MyPay user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'payroll' && user.role === 'BOSS') return <Payroll user={user} onLogout={goLogin} onNavigate={navigate} />

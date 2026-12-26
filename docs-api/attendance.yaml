@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Điểm Hẹn CRM – Attendance API (chấm công nhân viên)
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Chấm công bằng Wi-Fi của quán + điện thoại đã gắn (26/12/2026: bỏ mã QR, `/attendance/qr` và `/attendance/scan`). Xếp ca và lịch tuần: xem `shifts.yaml`.
 
@@ -29,13 +29,17 @@ info:
     - Frontend: trên điện thoại chỉ cho chấm công trong app đã cài (PWA), vì trình duyệt và app là 2 "máy" khác nhau.
     - **Giờ công trong khung ca**: chỉ tính từ giờ bắt đầu ca tới giờ kết thúc + 15 phút. Phần ngoài khung (đến sớm, về muộn)
       ≥ 15 phút → `overtimeMinutes` + yêu cầu `OVERTIME` chờ chủ quán duyệt; duyệt mới cộng vào `workedMinutes`.
-      Làm ngoài lịch: tính hết, cờ `OFF_SCHEDULE`.
+      Vào ca đột xuất đã duyệt: tính hết, cờ `UNSCHEDULED` (`OFF_SCHEDULE` chỉ còn ở lượt chấm cũ).
+    - **Chỉ người có ca mới vào ca** (26/12/2026): có ca trong lịch, từ 30 phút trước giờ bắt đầu tới hết ca. Chưa tới giờ → 409 `TOO_EARLY`
+      (`details[0].from`); không có ca → 409 `NOT_SCHEDULED`. Đã vào ca thì luôn tan ca được.
+    - **Vào ca đột xuất** (`POST /attendance/unscheduled`): không có ca → gửi lý do (cùng kiểm tra Wi-Fi + máy), chủ quán / quản lý duyệt ở
+      `/attendance/requests`. Duyệt → tạo lượt chấm công, giờ vào = lúc gửi (duyệt sau quá 16 giờ → `MISSING_OUT`); từ chối → không tính công.
     - **Sửa công**: lượt `MISSING_OUT` → nhân viên gửi giờ về thật + lý do (`CORRECTION`); duyệt → `CLOSED` (giờ công theo khung ca),
       cờ `CORRECTED`; từ chối (bắt buộc lý do) → vẫn `MISSING_OUT`. Hai bên nhận thông báo; ghi audit log.
 
     **Quy tắc:**
     - Giờ chấm công lấy từ máy chủ.
-    - Mỗi người tối đa 1 lượt đang mở. Vào ca từ 2 giờ trước giờ bắt đầu tới giờ kết thúc → khớp ca Boss đã xếp; không khớp → làm ngoài lịch (`shiftId = null`).
+    - Mỗi người tối đa 1 lượt đang mở. `shiftId = null` = vào ca đột xuất đã duyệt.
     - Trễ / về sớm từ 5 phút trở xuống không tính. Vào lại cùng một ca: không tính trễ lần nữa, bỏ về sớm của lượt trước.
     - Quá 16 giờ chưa tan ca → `MISSING_OUT` (không tính giờ công).
     - Ca qua 0h tính công cho ngày của ca.
@@ -72,7 +76,28 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '409':
-          description: '`INVALID_STATE`; `details[0].reason` = STORE_WIFI_NOT_SET | NOT_STORE_NETWORK | DEVICE_OF_OTHER | DEVICE_NOT_REGISTERED | ALREADY_CHECKED_IN | NOT_CHECKED_IN | MISSING_OUT'
+          description: '`INVALID_STATE`; `details[0].reason` = STORE_WIFI_NOT_SET | NOT_STORE_NETWORK | DEVICE_OF_OTHER | DEVICE_NOT_REGISTERED | TOO_EARLY | NOT_SCHEDULED | ALREADY_CHECKED_IN | NOT_CHECKED_IN | MISSING_OUT'
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
+  /attendance/unscheduled:
+    post:
+      tags: [Attendance]
+      operationId: requestUnscheduledClockIn
+      summary: Xin vào ca đột xuất (không có ca trong lịch), chờ quản lý duyệt
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: X-Device-Id, in: header, required: true, schema: { type: string, minLength: 16, maxLength: 100 }, description: Mã máy (localStorage) }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [reason], additionalProperties: false, properties: { reason: { type: string, minLength: 3, maxLength: 300 } } } } }
+      responses:
+        '201':
+          description: Yêu cầu đã gửi (PENDING); chủ quán + quản lý nhận thông báo
+          content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/AttendanceRequest' } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409':
+          description: '`INVALID_STATE`; `details[0].reason` = STORE_WIFI_NOT_SET | NOT_STORE_NETWORK | DEVICE_OF_OTHER | DEVICE_NOT_REGISTERED | ALREADY_CHECKED_IN | HAS_SHIFT | REQUEST_PENDING'
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
   /attendance/me/today:
     get:
@@ -95,9 +120,11 @@ paths:
                       serverTime: { type: string, format: date-time }
                       current: { oneOf: [{ $ref: '#/components/schemas/Attendance' }, { type: 'null' }] }
                       records: { type: array, items: { $ref: '#/components/schemas/Attendance' } }
+                      canCheckIn: { type: boolean, description: Có ca trong giờ này (từ 30 phút trước giờ bắt đầu) }
+                      unscheduled: { type: [object, 'null'], description: Đơn vào ca đột xuất đang chờ duyệt, properties: { id: { type: string }, requestedAt: { type: string, format: date-time } } }
                       nextShift:
                         type: [object, 'null']
-                        properties: { id: { type: string }, name: { type: string }, startAt: { type: string, format: date-time }, endAt: { type: [string, 'null'], format: date-time } }
+                        properties: { id: { type: string }, name: { type: string }, startAt: { type: string, format: date-time }, endAt: { type: [string, 'null'], format: date-time }, checkInFrom: { type: string, format: date-time } }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
   /attendance/me:
@@ -220,7 +247,7 @@ paths:
       tags: [Attendance]
       operationId: approveAttendanceRequest
       summary: Duyệt (quyền shift.manage)
-      description: 'Sửa công: lượt → CLOSED với giờ về đã khai, giờ công theo khung ca, cờ CORRECTED. Tăng ca: cộng `minutes` vào giờ công, cờ OVERTIME_APPROVED.'
+      description: 'Sửa công: lượt → CLOSED với giờ về đã khai, giờ công theo khung ca, cờ CORRECTED. Tăng ca: cộng `minutes` vào giờ công, cờ OVERTIME_APPROVED. Vào ca đột xuất: tạo lượt chấm công, giờ vào = lúc gửi, cờ UNSCHEDULED.'
       security: [{ BearerAuth: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       requestBody:
@@ -406,14 +433,15 @@ components:
         earlyMinutes: { type: integer }
         workedMinutes: { type: integer, description: Giờ công được tính (trong khung ca + tăng ca đã duyệt) }
         overtimeMinutes: { type: integer, description: Phút ngoài khung ca (≥ 15) }
-        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED, SELF_QR], description: "SELF_QR chỉ còn ở lượt chấm cũ thời dùng mã QR" } }
+        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED, SELF_QR, UNSCHEDULED], description: "SELF_QR chỉ còn ở lượt chấm cũ thời dùng mã QR" } }
         status: { type: string, enum: [OPEN, CLOSED, MISSING_OUT] }
     AttendanceRequest:
       type: object
       properties:
         id: { type: string }
-        type: { type: string, enum: [CORRECTION, OVERTIME] }
+        type: { type: string, enum: [CORRECTION, OVERTIME, UNSCHEDULED] }
         status: { type: string, enum: [PENDING, APPROVED, REJECTED] }
+        requestedCheckInAt: { type: [string, 'null'], format: date-time, description: UNSCHEDULED – giờ vào ca (lúc gửi) }
         requestedCheckOutAt: { type: [string, 'null'], format: date-time, description: CORRECTION }
         minutes: { type: integer, description: OVERTIME }
         reason: { type: [string, 'null'] }

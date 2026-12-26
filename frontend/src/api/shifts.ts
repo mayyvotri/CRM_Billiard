@@ -59,7 +59,7 @@ export async function getMyWeek(date?: string, signal?: AbortSignal) {
 export async function listShifts(query: { from: string; to: string }, signal?: AbortSignal) {
   return (await apiRequest<Shift[]>(`/shifts${toQuery(query)}`, { signal })).body.data
 }
-export async function scheduleShift(input: { name: string; startAt: string; plannedEndAt: string; staffIds: string[] }) {
+export async function scheduleShift(input: { name: string; startAt: string; plannedEndAt: string; staffIds: string[]; allowDouble?: boolean }) {
   return (await apiRequest<Shift>('/shifts', { method: 'POST', body: input })).body.data
 }
 // 409 INVALID_STATE (SHIFT_NOT_SCHEDULED) khi ca đã mở

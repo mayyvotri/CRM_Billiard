@@ -26,9 +26,10 @@ const week = {
 
 let current: unknown = null
 let myRequests: unknown[] = []
+let today: Record<string, unknown> = {}
 function mock() {
   server.use(
-    http.get('/api/v1/attendance/me/today', () => ok({ serverTime: new Date().toISOString(), current, records: [], nextShift: null })),
+    http.get('/api/v1/attendance/me/today', () => ok({ serverTime: new Date().toISOString(), current, records: [], canCheckIn: true, unscheduled: null, nextShift: null, ...today })),
     http.get('/api/v1/attendance/me', () => ok(month())),
     http.get('/api/v1/shifts/my-week', () => ok(week)),
     http.get('/api/v1/attendance/requests/me', () => ok(myRequests)),
@@ -45,6 +46,7 @@ function renderPage(page: 'employeeDashboard' | 'myAttendance' | 'mySchedule' = 
 beforeEach(() => {
   current = null
   myRequests = []
+  today = {}
   localStorage.clear()
   mock()
 })
@@ -110,6 +112,41 @@ describe('Dashboard Nhân viên', () => {
     expect(await screen.findByText(/Đã vào ca lúc .* trễ 12 phút/)).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Tan ca' })).toBeInTheDocument()
     expect(sent).toEqual([{ action: 'IN' }, { action: 'IN' }])
+  })
+
+  it('chưa tới giờ / không có ca → không có nút Vào ca; xin vào ca đột xuất bắt buộc lý do, gửi xong chờ duyệt', async () => {
+    const soon = new Date(Date.now() + 5 * 3_600_000).toISOString()
+    today = { canCheckIn: false, nextShift: { id: 'c9', name: 'Ca tối', startAt: soon, endAt: null, checkInFrom: soon } }
+    let body: unknown
+    server.use(
+      http.post('/api/v1/attendance/unscheduled', async ({ request }) => {
+        body = await request.json()
+        today = { canCheckIn: false, unscheduled: { id: 'r9', requestedAt: '2026-12-21T09:05:00.000Z' } }
+        return ok({ id: 'r9' })
+      }),
+    )
+    const { user } = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Xin vào ca đột xuất' }))
+    const hero = screen.getByRole('region', { name: 'Chấm công hôm nay' })
+    expect(hero).toHaveTextContent(/Vào ca được từ/)
+    expect(screen.queryByRole('button', { name: 'Vào ca' })).not.toBeInTheDocument()
+    const dlg = screen.getByRole('dialog', { name: 'Xin vào ca đột xuất' })
+    await user.click(within(dlg).getByRole('button', { name: 'Gửi quản lý duyệt' }))
+    expect(within(dlg).getByText('Ghi lý do (tối thiểu 3 ký tự).')).toBeInTheDocument()
+    expect(body).toBeUndefined()
+    await user.type(within(dlg).getByLabelText('Lý do'), 'Thay người nghỉ ốm')
+    await user.click(within(dlg).getByRole('button', { name: 'Gửi quản lý duyệt' }))
+    expect(await screen.findByText(/Đã gửi yêu cầu vào ca đột xuất/)).toBeInTheDocument()
+    expect(body).toEqual({ reason: 'Thay người nghỉ ốm' })
+    await waitFor(() => expect(hero).toHaveTextContent('Đã xin vào ca đột xuất lúc 16:05, đang chờ quản lý duyệt'))
+    expect(within(hero).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('không có ca nhưng đang làm → vẫn tan ca được', async () => {
+    today = { canCheckIn: false }
+    current = record({ status: 'OPEN', checkOutAt: null })
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Tan ca' })).toBeInTheDocument()
   })
 
   describe('chỉ chấm công trong app đã cài (điện thoại)', () => {

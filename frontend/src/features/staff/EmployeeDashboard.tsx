@@ -12,6 +12,7 @@ import { Banner } from '../admin/adminUi'
 import { fmtTime, greeting, vnDateKey } from '../customer/format'
 import { CorrectionDialog } from './AttendanceRequests'
 import ClockDialog from './ClockDialog'
+import type { ClockAction } from './ClockDialog'
 import ManagerToday from './ManagerToday'
 import { SignupReminder } from './ShiftSignup'
 import StaffLayout from './StaffLayout'
@@ -35,10 +36,18 @@ type Props = {
 const cardCls = 'rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm'
 
 export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: Props) {
-  const [clock, setClock] = useState<'IN' | 'OUT' | null>(null)
+  const [clock, setClock] = useState<ClockAction | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [month, setMonth] = useState(() => vnDateKey(new Date()).slice(0, 7))
   const today = useLoad('today', getMyToday, onLogout)
+  // Đang chờ duyệt vào ca đột xuất: tự tải lại để thấy kết quả
+  const waiting = !!today.data?.unscheduled
+  const reloadToday = today.reload
+  useEffect(() => {
+    if (!waiting) return
+    const t = window.setInterval(reloadToday, 20_000)
+    return () => window.clearInterval(t)
+  }, [waiting, reloadToday])
   const history = useLoad(month, (s) => getMyMonth(month, s), onLogout)
   // Đơn sửa công đang chờ → lượt đó hiện "Chờ duyệt sửa công" thay vì nút "Sửa công"
   const requests = useLoad('myRequests', getMyRequests, onLogout)
@@ -102,9 +111,21 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
           </section>
         </>
       )}
-      {page === 'mySchedule' && <WeekSchedule userId={user.id} onLogout={onLogout} onSignup={() => onNavigate('shiftSignup')} />}
+      {page === 'mySchedule' && <WeekSchedule userId={user.id} onLogout={onLogout} onSignup={() => onNavigate('shiftSignup')} onSwap={() => onNavigate('shiftSwap')} />}
 
-      {clock && <ClockDialog action={clock} onClose={() => setClock(null)} onDone={done} onLogout={onLogout} />}
+      {clock && (
+        <ClockDialog
+          action={clock}
+          onClose={() => setClock(null)}
+          onDone={done}
+          onRequested={() => {
+            setClock(null)
+            setNotice('Đã gửi yêu cầu vào ca đột xuất. Quản lý duyệt xong bạn sẽ nhận được thông báo.')
+            today.reload()
+          }}
+          onLogout={onLogout}
+        />
+      )}
       {fixing && (
         <CorrectionDialog
           record={fixing}
@@ -123,7 +144,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
 
 // ---------------- Khối chấm công ----------------
 
-function ClockHero({ name, today, onClock, manager = false }: { name: string; today: MyToday | null; onClock: (a: 'IN' | 'OUT') => void; manager?: boolean }) {
+function ClockHero({ name, today, onClock, manager = false }: { name: string; today: MyToday | null; onClock: (a: ClockAction) => void; manager?: boolean }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 30_000)
@@ -133,6 +154,10 @@ function ClockHero({ name, today, onClock, manager = false }: { name: string; to
   const next = today?.nextShift ?? null
   const worked = current ? Math.max(0, Math.floor((now - Date.parse(current.checkInAt)) / 60_000)) : 0
   const nextDay = next ? vnDateKey(next.startAt) : null
+  const waiting = !current ? (today?.unscheduled ?? null) : null
+  // Chỉ người có ca mới vào ca được, từ 30 phút trước giờ bắt đầu (máy chủ kiểm tra lại)
+  const canCheckIn = !!today && (today.canCheckIn || (!!next && now >= Date.parse(next.checkInFrom)))
+  const action: ClockAction = current ? 'OUT' : canCheckIn ? 'IN' : 'UNSCHEDULED'
   return (
     <section aria-label="Chấm công hôm nay" className="relative overflow-hidden rounded-[24px] bg-gradient-to-r from-[#4f46e5] via-[#6366f1] to-[#8b5cf6] p-space-lg text-white shadow-lg lg:p-space-xl">
       <div aria-hidden="true" className="pointer-events-none absolute -top-20 -right-16 h-80 w-80 rounded-full bg-white/10 blur-3xl" />
@@ -151,19 +176,21 @@ function ClockHero({ name, today, onClock, manager = false }: { name: string; to
               ? 'Đang tải…'
               : current
                 ? `Đang làm từ ${fmtTime(current.checkInAt)}${current.shiftName ? ` · ${current.shiftName}` : ' · Ngoài lịch'} · đã được ${fmtDuration(worked)}`
-                : next && nextDay
-                  ? `Ca sắp tới: ${next.name}, ${nextDay === vnDateKey(new Date(now)) ? 'hôm nay' : `${weekdayOf(nextDay)} ${dayMonth(nextDay)}`} ${fmtRange(next.startAt, next.endAt)}`
-                  : 'Chưa vào ca. Bạn chưa có ca nào được xếp sắp tới.'}
+                : waiting
+                  ? `Đã xin vào ca đột xuất lúc ${fmtTime(waiting.requestedAt)}, đang chờ quản lý duyệt. Duyệt xong giờ công tính từ lúc gửi.`
+                  : next && nextDay
+                  ? `Ca sắp tới: ${next.name}, ${nextDay === vnDateKey(new Date(now)) ? 'hôm nay' : `${weekdayOf(nextDay)} ${dayMonth(nextDay)}`} ${fmtRange(next.startAt, next.endAt)}${canCheckIn ? '' : `. Vào ca được từ ${fmtTime(next.checkInFrom)}`}`
+                  : 'Bạn chưa có ca nào sắp tới nên chưa vào ca được.'}
           </p>
         </div>
-        {today && (
+        {today && !waiting && (
           <button
             type="button"
-            onClick={() => onClock(current ? 'OUT' : 'IN')}
+            onClick={() => onClock(action)}
             className="flex shrink-0 cursor-pointer items-center justify-center gap-space-sm rounded-xl bg-white px-space-xl py-3.5 text-body-semibold text-[#4338ca] shadow-lg transition-transform hover:scale-[1.02]"
           >
-            <Icon name={current ? 'logout' : 'login'} size={22} />
-            {current ? 'Tan ca' : 'Vào ca'}
+            <Icon name={action === 'OUT' ? 'logout' : action === 'IN' ? 'login' : 'add_alert'} size={22} />
+            {action === 'OUT' ? 'Tan ca' : action === 'IN' ? 'Vào ca' : 'Xin vào ca đột xuất'}
           </button>
         )}
       </div>
@@ -240,7 +267,7 @@ function Records({ items, failed, pendingFix, onFix }: RecordsProps) {
             {a.status === 'OPEN' && <Tag tone="ok">Đang làm</Tag>}
             {a.status === 'MISSING_OUT' && <Tag tone="bad">Quên tan ca</Tag>}
             {(a.flags ?? []).map((f) => (
-              <Tag key={f} tone={f === 'OVERTIME_REJECTED' ? 'bad' : f === 'OVERTIME_APPROVED' || f === 'CORRECTED' ? 'ok' : 'warn'}>
+              <Tag key={f} tone={f === 'OVERTIME_REJECTED' ? 'bad' : f === 'OVERTIME_APPROVED' || f === 'CORRECTED' || f === 'UNSCHEDULED' ? 'ok' : 'warn'}>
                 {f === 'OVERTIME_PENDING' ? `Tăng ca ${fmtOvertime(a.overtimeMinutes)} chờ duyệt` : FLAG_LABEL[f]}
               </Tag>
             ))}
@@ -288,7 +315,7 @@ function toGridShift(s: Shift, userId: string) {
 
 // Có onSignup = màn "Lịch làm việc" (vẽ bảng cả tuần); không có = thẻ gọn trên Dashboard (danh sách)
 
-function WeekSchedule({ userId, onLogout, onSignup }: { userId: string; onLogout: () => void; onSignup?: () => void }) {
+function WeekSchedule({ userId, onLogout, onSignup, onSwap }: { userId: string; onLogout: () => void; onSignup?: () => void; onSwap?: () => void }) {
   const [monday, setMonday] = useState(() => mondayOf(vnDateKey(new Date())))
   const { data, error } = useLoad(monday, (s) => getMyWeek(monday, s), onLogout)
   const heading = !!onSignup
@@ -308,9 +335,14 @@ function WeekSchedule({ userId, onLogout, onSignup }: { userId: string; onLogout
         <div className="space-y-space-md">
           {data.days.every((d) => d.shifts.length === 0) && <p className="text-body-sm text-on-surface-variant">Bạn chưa có ca nào trong tuần này.</p>}
           <WeekGrid label="Bảng lịch làm việc" days={data.days.map((d) => ({ date: d.date, shifts: d.shifts.map((s) => toGridShift(s, userId)) }))} />
-          <button type="button" onClick={onSignup} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary">
-            <Icon name="event_available" size={18} /> Đăng ký lịch tuần sau
-          </button>
+          <div className="flex flex-wrap gap-space-sm">
+            <button type="button" onClick={onSignup} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary">
+              <Icon name="event_available" size={18} /> Đăng ký lịch tuần sau
+            </button>
+            <button type="button" onClick={onSwap} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-4 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
+              <Icon name="swap_horiz" size={18} /> Đổi ca với đồng nghiệp
+            </button>
+          </div>
         </div>
       )}
       {data && !onSignup && (

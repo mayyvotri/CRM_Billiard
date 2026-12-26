@@ -6,9 +6,9 @@ import { tenantPlugin } from './plugins/tenant.plugin.js';
 // Khác với shifts OPEN/CLOSED (thu ngân mở ca & bàn giao tiền): chấm công chỉ ghi giờ làm của từng người.
 export const ATTENDANCE_STATUS = ['OPEN', 'CLOSED', 'MISSING_OUT'];
 // Cờ cho chủ quán xem lại (22/12/2026):
-// OFF_SCHEDULE làm ngoài lịch · OVERTIME_PENDING / OVERTIME_APPROVED / OVERTIME_REJECTED tăng ca · CORRECTED đã sửa công
+// OFF_SCHEDULE làm ngoài lịch (lượt cũ; từ 26/12/2026 phải có ca hoặc được duyệt) · UNSCHEDULED vào ca đột xuất đã duyệt · OVERTIME_PENDING / OVERTIME_APPROVED / OVERTIME_REJECTED tăng ca · CORRECTED đã sửa công
 // SELF_QR: chỉ còn ở lượt chấm cũ thời dùng mã QR (bỏ 26/12/2026), giữ lại để đọc / duyệt được dữ liệu cũ
-export const ATTENDANCE_FLAGS = ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'OVERTIME_APPROVED', 'OVERTIME_REJECTED', 'CORRECTED', 'SELF_QR'];
+export const ATTENDANCE_FLAGS = ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'OVERTIME_APPROVED', 'OVERTIME_REJECTED', 'CORRECTED', 'SELF_QR', 'UNSCHEDULED'];
 
 const minutes = { type: Number, default: 0, min: 0, validate: Number.isInteger };
 

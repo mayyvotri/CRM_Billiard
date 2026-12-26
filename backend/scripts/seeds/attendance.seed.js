@@ -11,9 +11,9 @@ import { DEMO_EMAIL_DOMAIN } from './users.seed.js';
 // Quân là quản lý: xếp ca, duyệt công. Thu ngân (Mai, Lan…) là tài khoản quầy, không chấm công.
 // Đủ trạng thái hiển thị:
 //   - Huy: 8 ngày công đã qua (đúng giờ / trễ / về sớm / quên tan ca có đơn sửa công chờ duyệt / quên tan ca chưa gửi đơn /
-//     tăng ca chờ duyệt / tăng ca đã duyệt / làm ngoài lịch) + ca hôm nay CHƯA tới giờ → thử được nút chấm công, + ca 2 ngày tới.
+//     tăng ca chờ duyệt / tăng ca đã duyệt / vào ca đột xuất đã duyệt) + ca hôm nay bắt đầu sau 20 phút → thử được nút chấm công, + ca 2 ngày tới.
 //   - Hôm nay: Quân đang làm, Huy chưa tới giờ.
-//   - Duyệt công: 1 đơn sửa công + 1 tăng ca đang chờ, 1 tăng ca đã duyệt.
+//   - Duyệt công: 1 đơn sửa công + 1 tăng ca + 1 vào ca đột xuất đang chờ; 1 tăng ca + 1 vào ca đột xuất đã duyệt.
 const oid = (n) => new mongoose.Types.ObjectId(`d3a0a77e0000${String(n).padStart(12, '0')}`);
 const VN = 7 * HOUR;
 const vnDay = (t) => new Date(t + VN).toISOString().slice(0, 10);
@@ -72,7 +72,7 @@ export default {
         userId: id.huy, shift: p.offSchedule ? null : i + 1, name: SHIFT_NAMES.soon, start, end, inAt,
         outAt, late: p.late ?? 0, early: p.early ?? 0, status: p.missing ? 'MISSING_OUT' : 'CLOSED',
         overtime: p.ot ?? 0, worked: p.ot ? paid + (p.otStatus === 'APPROVED' ? p.ot : 0) : undefined,
-        flags: p.offSchedule ? ['OFF_SCHEDULE'] : p.ot ? [p.otStatus === 'APPROVED' ? 'OVERTIME_APPROVED' : 'OVERTIME_PENDING'] : [],
+        flags: p.offSchedule ? ['UNSCHEDULED'] : p.ot ? [p.otStatus === 'APPROVED' ? 'OVERTIME_APPROVED' : 'OVERTIME_PENDING'] : [],
       });
       if (p.ot) {
         requests += 1;
@@ -80,6 +80,13 @@ export default {
           userId: id.huy, attendanceId: oid(i + 21), type: 'OVERTIME', minutes: p.ot, reason: null, requestedCheckOutAt: null,
           status: p.otStatus, reviewedBy: p.otStatus === 'APPROVED' ? id.thinh : null, reviewedAt: p.otStatus === 'APPROVED' ? new Date(outAt + HOUR) : null,
           reviewNote: p.otStatus === 'APPROVED' ? 'Ở lại dọn kho' : null, createdAt: new Date(outAt),
+        });
+      }
+      if (p.offSchedule) {
+        requests += 1;
+        await putRequest(i + 1, {
+          userId: id.huy, attendanceId: oid(i + 21), type: 'UNSCHEDULED', minutes: 0, requestedCheckInAt: new Date(inAt), workDate: vnDay(inAt), requestedCheckOutAt: null,
+          reason: 'Quán thiếu người, vào làm thay', status: 'APPROVED', reviewedBy: id.thinh, reviewedAt: new Date(inAt + 10 * MINUTE), reviewNote: null, createdAt: new Date(inAt),
         });
       }
       if (p.request) {
@@ -92,17 +99,25 @@ export default {
       }
     }
 
+    // Đơn vào ca đột xuất còn chờ duyệt (hôm Huy không có ca)
+    const askAt = midnight - 9 * DAY + 17 * HOUR;
+    requests += 1;
+    await putRequest(15, {
+      userId: id.huy, attendanceId: oid(35), type: 'UNSCHEDULED', minutes: 0, requestedCheckInAt: new Date(askAt), workDate: vnDay(askAt), requestedCheckOutAt: null,
+      reason: 'Khách đông, quản lý gọi vào phụ', status: 'PENDING', reviewedBy: null, reviewedAt: null, reviewNote: null, createdAt: new Date(askAt),
+    });
+
     // Hôm nay (tính theo giờ chạy seed): 1 ca đang diễn ra, 1 ca sắp tới; 2 ngày sau có lịch
     const dayStart = now - 3 * HOUR;
     const dayEnd = now + 4 * HOUR;
     await putShift(9, { name: SHIFT_NAMES.day, start: dayStart, end: dayEnd, staffIds: [id.quan] });
-    await putShift(10, { name: SHIFT_NAMES.soon, start: now + HOUR, end: now + 8 * HOUR, staffIds: [id.huy, id.quan] });
+    await putShift(10, { name: SHIFT_NAMES.soon, start: now + 20 * MINUTE, end: now + 8 * HOUR, staffIds: [id.huy, id.quan] });
     await putShift(11, { name: SHIFT_NAMES.day, start: midnight + DAY + 9 * HOUR, end: midnight + DAY + 16 * HOUR, staffIds: [id.huy] });
     await putShift(12, { name: SHIFT_NAMES.soon, start: midnight + 2 * DAY + 16 * HOUR, end: midnight + 2 * DAY + 23 * HOUR, staffIds: [id.huy, id.quan] });
     const today = { shift: 9, name: SHIFT_NAMES.day, start: dayStart, end: dayEnd };
     await putAttendance(31, { ...today, userId: id.quan, inAt: dayStart, status: 'OPEN' });
 
-    return { 'ca làm việc': 12, 'lượt chấm công': past.length + 1, 'đơn sửa công / tăng ca': requests };
+    return { 'ca làm việc': 12, 'lượt chấm công': past.length + 1, 'đơn sửa công / tăng ca / đột xuất': requests };
   },
 
   async reset() {

@@ -7,6 +7,7 @@ import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { Banner } from '../admin/adminUi'
 import { fmtTime, vnDateKey } from '../customer/format'
 import { AttendanceReview } from './AttendanceRequests'
+import { DoubleReview, SwapReview } from './ShiftSwap'
 import { DAY_STATUS, fmtOvertime, fmtRange } from './workFormat'
 
 // Dashboard quản lý (23/12/2026): phần chỉ quản lý (nhân viên có quyền shift.manage) thấy trên Dashboard của mình.
@@ -25,6 +26,8 @@ export default function ManagerToday({ meId, onLogout, onOpenBoard }: Props) {
   useSocketEvent('attendance:changed', board.reload)
   // Số đơn chờ duyệt: khối Duyệt công tự tải rồi báo lên
   const [pending, setPending] = useState<number | null>(null)
+  const [swaps, setSwaps] = useState(0) // yêu cầu đổi ca chờ duyệt
+  const [doubles, setDoubles] = useState(0) // yêu cầu làm 2 ca trong ngày chờ duyệt
   const s = board.data?.summary
 
   const tiles: { label: string; icon: string; value: number | null; alert?: boolean }[] = [
@@ -32,7 +35,7 @@ export default function ManagerToday({ meId, onLogout, onOpenBoard }: Props) {
     { label: 'Chưa vào ca / Vắng', icon: 'person_off', value: s ? s.notIn : null, alert: !!s?.notIn },
     { label: 'Đi trễ', icon: 'running_with_errors', value: s ? s.late : null, alert: !!s?.late },
     { label: 'Quên tan ca', icon: 'notification_important', value: s ? s.missingOut : null, alert: !!s?.missingOut },
-    { label: 'Đơn chờ duyệt', icon: 'pending_actions', value: pending, alert: !!pending },
+    { label: 'Đơn chờ duyệt', icon: 'pending_actions', value: pending === null ? null : pending + swaps + doubles, alert: !!pending || swaps + doubles > 0 },
   ]
 
   return (
@@ -63,6 +66,8 @@ export default function ManagerToday({ meId, onLogout, onOpenBoard }: Props) {
         </div>
       </section>
 
+      <DoubleReview onLogout={onLogout} onPending={setDoubles} />
+      <SwapReview onLogout={onLogout} onPending={setSwaps} />
       <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-2">
         <section aria-label="Nhân viên hôm nay" className={cardCls}>
           <h2 className="mb-space-md text-headline-sm text-on-surface">Nhân viên hôm nay</h2>

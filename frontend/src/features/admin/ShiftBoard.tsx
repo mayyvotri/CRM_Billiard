@@ -9,6 +9,7 @@ import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { AttendanceReview } from '../staff/AttendanceRequests'
+import { DoubleReview, SwapReview } from '../staff/ShiftSwap'
 import { vnDateKey, fmtTime } from '../customer/format'
 import { addDays, DAY_STATUS, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, vnToIso, weekdayOf } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
@@ -60,7 +61,13 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
             </button>
           ))}
         </div>
-        {tab === 'schedule' && <Schedule onLogout={onLogout} />}
+        {tab === 'schedule' && (
+          <>
+            <DoubleReview onLogout={onLogout} />
+            <SwapReview onLogout={onLogout} />
+            <Schedule onLogout={onLogout} />
+          </>
+        )}
         {tab === 'attendance' && (
           <>
             <AttendanceReview meId={user.id} onLogout={onLogout} />
@@ -198,6 +205,10 @@ function ShiftForm({ day, onClose, onDone, onLogout }: DialogProps & { day: stri
   const staff = useLoad('staff', getClockStaff, onLogout)
   const { busy, error, run } = useSubmit(onLogout)
   const overnight = f.end < f.start
+  // Có người đã có ca trong ngày: máy chủ hỏi lại, bấm "Vẫn xếp ca thứ 2" mới lưu. Đổi ngày / người thì hỏi lại từ đầu
+  const pickKey = `${f.day}|${[...picked].sort().join()}`
+  const [doubleKey, setDoubleKey] = useState('')
+  const allowDouble = doubleKey === pickKey
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -209,7 +220,14 @@ function ShiftForm({ day, onClose, onDone, onLogout }: DialogProps & { day: stri
     setInvalid(errs)
     if (busy || Object.keys(errs).length) return
     void run(
-      () => scheduleShift({ name: f.name.trim(), startAt: vnToIso(f.day, f.start), plannedEndAt: vnToIso(overnight ? addDays(f.day, 1) : f.day, f.end), staffIds: picked }),
+      async () => {
+        try {
+          await scheduleShift({ name: f.name.trim(), startAt: vnToIso(f.day, f.start), plannedEndAt: vnToIso(overnight ? addDays(f.day, 1) : f.day, f.end), staffIds: picked, ...(allowDouble && { allowDouble }) })
+        } catch (err) {
+          if (err instanceof ApiError && err.details[0]?.reason === 'DOUBLE_SHIFT') setDoubleKey(pickKey)
+          throw err
+        }
+      },
       onDone,
     )
   }
@@ -225,7 +243,7 @@ function ShiftForm({ day, onClose, onDone, onLogout }: DialogProps & { day: stri
         <>
           <CancelBtn onClose={onClose} />
           <button type="submit" disabled={busy} className={primaryBtn}>
-            {busy ? 'Đang lưu…' : 'Lưu ca'}
+            {busy ? 'Đang lưu…' : allowDouble ? 'Vẫn xếp ca thứ 2' : 'Lưu ca'}
           </button>
         </>
       }

@@ -1,3 +1,4 @@
+import * as swapService from '../services/shiftSwap.service.js';
 import * as rosterService from '../services/roster.service.js';
 import { sendSuccess } from '../utils/response.js';
 
@@ -27,6 +28,16 @@ export async function assign(req, res) {
 export async function unassign(req, res) {
   return sendSuccess(res, await rosterService.unassignStaff(req.validated.params.shiftId, req.validated.params.userId, ctx(req)));
 }
+// Duyệt làm 2 ca trong 1 ngày
+export async function doubleRequests(req, res) {
+  return sendSuccess(res, await rosterService.listDoubleRequests(req.user));
+}
+export async function approveDouble(req, res) {
+  return sendSuccess(res, await rosterService.approveDouble(req.validated.params.shiftId, req.validated.params.userId, ctx(req)));
+}
+export async function rejectDouble(req, res) {
+  return sendSuccess(res, await rosterService.rejectDouble(req.validated.params.shiftId, req.validated.params.userId, req.validated.body, ctx(req)));
+}
 export async function publish(req, res) {
   return sendSuccess(res, await rosterService.publishWeek(req.validated.body, ctx(req)));
 }
@@ -53,4 +64,33 @@ export async function archiveTemplate(req, res) {
 }
 export async function setStaffing(req, res) {
   return sendSuccess(res, await rosterService.setStaffing(id(req), req.validated.body, ctx(req)));
+}
+
+// Đổi ca giữa 2 nhân viên
+export async function mySwaps(req, res) {
+  return sendSuccess(res, await swapService.listMySwaps(req.user));
+}
+export async function swapOptions(req, res) {
+  return sendSuccess(res, await swapService.getSwapOptions(req.user, req.validated.query));
+}
+export async function createSwap(req, res) {
+  return sendSuccess(res, await swapService.createSwap(req.user, req.validated.body), { status: 201 });
+}
+export async function acceptSwap(req, res) {
+  return sendSuccess(res, await swapService.acceptSwap(id(req), req.user));
+}
+export async function declineSwap(req, res) {
+  return sendSuccess(res, await swapService.declineSwap(id(req), req.user));
+}
+export async function cancelSwap(req, res) {
+  return sendSuccess(res, await swapService.cancelSwap(id(req), req.user));
+}
+export async function swapReviews(req, res) {
+  return sendSuccess(res, await swapService.listSwapReviews(req.user));
+}
+export async function approveSwap(req, res) {
+  return sendSuccess(res, await swapService.approveSwap(id(req), req.validated.body, ctx(req)));
+}
+export async function rejectSwap(req, res) {
+  return sendSuccess(res, await swapService.rejectSwap(id(req), req.validated.body, ctx(req)));
 }

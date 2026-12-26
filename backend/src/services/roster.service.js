@@ -8,6 +8,7 @@ import { Setting } from '../models/Setting.js';
 import { emitToStoreStaff } from '../sockets/emitter.js';
 import { AppError } from '../utils/AppError.js';
 import { currentStoreId, storeFilter, storeSettingKey } from '../utils/tenant.js';
+import { reviewersOf } from './attendance.service.js';
 import { notifySafe } from './notification.service.js';
 
 // Thiết lập lịch tuần (Đợt 2, 23/12/2026): chủ quán / quản lý (shift.manage) đặt
@@ -214,6 +215,7 @@ export async function setStaffing(id, { staffing }, ctx) {
 // - Đăng ký = có lịch chính thức luôn, ai trước được trước theo từng chỗ (Quầy, Chạy khu…). Hết chỗ → 409 SLOT_FULL
 //   (update có điều kiện: 2 người bấm cùng lúc vào chỗ cuối chỉ 1 người được).
 // - Không đăng ký 2 ca chồng giờ (ca tới hết khách tính là 8 tiếng).
+// - Mỗi người 1 ca / ngày (27/12/2026, tính theo ngày bắt đầu ca): muốn làm ca thứ 2 phải gửi yêu cầu, quản lý duyệt mới có lịch.
 // - Đổi ý (26/12/2026): tự huỷ được trong 10 phút kể từ lúc đăng ký (đăng ký 23:55 thứ 7 vẫn đủ 10 phút); quá 10 phút giữ nguyên, chỉ quản lý đổi được.
 // - Chỉ tài khoản loại Nhân viên (kể cả quản lý) đăng ký; tài khoản quầy / chủ quán không.
 
@@ -269,7 +271,7 @@ async function desiredWeek(weekStart, actor) {
 }
 
 const shiftShape = (s) => JSON.stringify([s.name, iso(s.startAt), iso(s.plannedEndAt), !!s.untilClose, (s.slots ?? []).map((x) => [String(x.positionId), x.positionName, x.count])]);
-const noAssignments = { 'assignments.0': { $exists: false } };
+const noAssignments = { 'assignments.0': { $exists: false }, 'doubleRequests.0': { $exists: false } };
 
 /** Tạo / cập nhật các ca của tuần theo ca mẫu. Chỉ chạy trước khi tuần bắt đầu; ca đã có người đăng ký giữ nguyên. */
 export async function ensureWeek(weekStart, actor, now = new Date()) {
@@ -288,7 +290,7 @@ export async function ensureWeek(weekStart, actor, now = new Date()) {
     }
   }
   for (const s of existing) {
-    if (s.assignments?.length) continue;
+    if (s.assignments?.length || s.doubleRequests?.length) continue;
     const next = want.get(key(s));
     if (!next) await Shift.deleteOne({ _id: s._id, ...noAssignments });
     else if (shiftShape(next) !== shiftShape(s)) {
@@ -298,7 +300,13 @@ export async function ensureWeek(weekStart, actor, now = new Date()) {
   }
 }
 
-const endOf = (s) => (s.plannedEndAt ? new Date(s.plannedEndAt) : new Date(new Date(s.startAt).getTime() + UNTIL_CLOSE_ASSUMED_HOURS * HOUR_MS));
+export const endOf = (s) => (s.plannedEndAt ? new Date(s.plannedEndAt) : new Date(new Date(s.startAt).getTime() + UNTIL_CLOSE_ASSUMED_HOURS * HOUR_MS));
+
+/** Các ca khác đã xếp cho người này trong cùng ngày (theo ngày bắt đầu ca). */
+export const sameDayShifts = (userId, shiftDate, exceptIds = []) =>
+  Shift.find({ _id: { $nin: exceptIds }, shiftDate, staffIds: userId, scheduledBy: { $ne: null } }).sort({ startAt: 1 }).lean();
+export const doubleShiftError = (message) => new AppError('INVALID_STATE', message, [{ reason: 'DOUBLE_SHIFT' }]);
+export const SELF_DOUBLE_MESSAGE = 'Bạn không tự duyệt ca thứ 2 trong ngày cho mình, cần chủ quán hoặc quản lý khác duyệt';
 
 /** Còn bao lâu (ms) người tự đăng ký được huỷ; null = đã giữ nguyên hoặc do quản lý xếp. Trả số ms còn lại để không phụ thuộc đồng hồ điện thoại. */
 function changeLeftMs(a, now) {
@@ -326,6 +334,7 @@ async function weekView(weekStart, actor, now) {
       endAt: iso(s.plannedEndAt),
       untilClose: !!s.untilClose,
       myPositionId: my ? String(my.positionId) : null,
+      myRequestPositionId: String((s.doubleRequests ?? []).find((r) => String(r.userId) === me)?.positionId ?? '') || null, // ca thứ 2 trong ngày, chờ duyệt
       slots: (s.slots ?? []).map((sl) => {
         const taken = (s.assignments ?? []).filter((a) => String(a.positionId) === String(sl.positionId));
         return {
@@ -380,8 +389,11 @@ const fmtShift = (s) => {
   return `${s.name} ${wd.toLowerCase()} ${s.shiftDate.slice(8)}/${s.shiftDate.slice(5, 7)}`;
 };
 
-/** POST /roster/signup: đăng ký 1 chỗ (ca + vị trí) của tuần sau. */
-export async function signUp(actor, { shiftId, positionId }, now = new Date()) {
+/**
+ * POST /roster/signup: đăng ký 1 chỗ (ca + vị trí) của tuần sau.
+ * Đã có ca trong ngày đó → DOUBLE_SHIFT; gửi lại với requestDouble = true → tạo yêu cầu chờ quản lý duyệt.
+ */
+export async function signUp(actor, { shiftId, positionId, requestDouble = false, reason }, now = new Date()) {
   assertSignupUser(actor);
   const w = signupWindow(now);
   assertOpen(w);
@@ -400,6 +412,11 @@ export async function signUp(actor, { shiftId, positionId }, now = new Date()) {
   if (clash) throw new AppError('INVALID_STATE', `Trùng giờ với ca bạn đã đăng ký: ${fmtShift(clash)}`, [{ reason: 'SHIFT_OVERLAP', shiftId: String(clash._id) }]);
 
   const pid = new mongoose.Types.ObjectId(positionId);
+  const sameDay = await sameDayShifts(uid, shift.shiftDate, [shift._id]);
+  if (sameDay.length) {
+    if (!requestDouble) throw doubleShiftError(`Bạn đã có ${fmtShift(sameDay[0])}. Mỗi ngày chỉ làm 1 ca, muốn làm thêm ca thứ 2 phải được quản lý duyệt`);
+    return requestDoubleShift(actor, { shift, slot, uid, sameDay, reason }, w, now);
+  }
   // Có điều kiện: chưa có mình trong ca + vị trí còn chỗ → 2 người bấm cùng lúc vào chỗ cuối chỉ 1 người được
   const res = await Shift.updateOne(
     {
@@ -407,12 +424,37 @@ export async function signUp(actor, { shiftId, positionId }, now = new Date()) {
       'assignments.userId': { $ne: uid },
       $expr: { $lt: [{ $size: { $filter: { input: { $ifNull: ['$assignments', []] }, cond: { $eq: ['$$this.positionId', pid] } } } }, slot.count] },
     },
-    { $push: { assignments: { userId: uid, positionId: pid, source: 'SIGNUP', at: now } }, $addToSet: { staffIds: uid } },
+    { $push: { assignments: { userId: uid, positionId: pid, source: 'SIGNUP', at: now } }, $addToSet: { staffIds: uid }, $pull: { doubleRequests: { userId: uid } } },
   );
   if (!res.modifiedCount) {
     const again = await Shift.exists({ _id: shift._id, 'assignments.userId': uid });
     if (again) throw new AppError('INVALID_STATE', 'Bạn đã đăng ký ca này rồi', [{ reason: 'ALREADY_SIGNED' }]);
     throw new AppError('INVALID_STATE', `Chỗ ${slot.positionName} của ${fmtShift(shift)} vừa hết, hãy chọn chỗ khác`, [{ reason: 'SLOT_FULL' }]);
+  }
+  // Bấm 2 ca cùng ngày gần như cùng lúc (2 máy / bấm nhanh): kiểm tra lại sau khi ghi, trả chỗ nếu đã có ca khác
+  if ((await sameDayShifts(uid, shift.shiftDate, [shift._id])).length) {
+    await Shift.updateOne({ _id: shift._id }, { $pull: { assignments: { userId: uid, source: 'SIGNUP' }, staffIds: uid } });
+    throw doubleShiftError('Bạn vừa đăng ký 2 ca trong cùng 1 ngày. Hãy tải lại trang và chọn lại 1 ca');
+  }
+  emitToStoreStaff(currentStoreId(), 'roster:changed', { weekStart: w.weekStart });
+  return getSignup(actor, now);
+}
+
+/** Gửi yêu cầu làm ca thứ 2 trong ngày: chưa có lịch, chưa giữ chỗ; báo chủ quán + quản lý (trừ chính người gửi). */
+async function requestDoubleShift(actor, { shift, slot, uid, sameDay, reason }, w, now) {
+  const taken = (shift.assignments ?? []).filter((a) => String(a.positionId) === String(slot.positionId)).length;
+  if (taken >= slot.count) throw new AppError('INVALID_STATE', `Chỗ ${slot.positionName} của ${fmtShift(shift)} vừa hết, hãy chọn chỗ khác`, [{ reason: 'SLOT_FULL' }]);
+  const res = await Shift.updateOne(
+    { _id: shift._id, 'doubleRequests.userId': { $ne: uid }, 'assignments.userId': { $ne: uid } },
+    { $push: { doubleRequests: { userId: uid, positionId: slot.positionId, reason: reason || null, at: now } } },
+  );
+  if (!res.modifiedCount) throw new AppError('INVALID_STATE', 'Bạn đã gửi yêu cầu cho ca này, đang chờ quản lý duyệt', [{ reason: 'DOUBLE_PENDING' }]);
+  const me = (await User.findById(uid, { fullName: 1 }).lean())?.fullName ?? 'Nhân viên';
+  for (const r of await reviewersOf(actor.id)) {
+    await notifySafe(r._id, {
+      type: 'APPROVAL', title: 'Xin làm 2 ca trong ngày', referenceType: 'DOUBLE_SHIFT', referenceId: shift._id,
+      message: `${me} đã có ${sameDay.map(fmtShift).join(', ')}, xin làm thêm ${slotLabel(shift, slot.positionName)}${reason ? ` – "${reason}"` : ''}. Duyệt thì ca này mới vào lịch.`.slice(0, 1000),
+    });
   }
   emitToStoreStaff(currentStoreId(), 'roster:changed', { weekStart: w.weekStart });
   return getSignup(actor, now);
@@ -423,6 +465,12 @@ export async function cancelSignUp(actor, shiftId, now = new Date()) {
   assertSignupUser(actor);
   const w = signupWindow(now);
   const uid = new mongoose.Types.ObjectId(actor.id);
+  // Yêu cầu làm ca thứ 2 chưa được duyệt: rút lại lúc nào cũng được
+  const pulled = await Shift.updateOne({ _id: shiftId, weekStart: w.weekStart, 'doubleRequests.userId': uid }, { $pull: { doubleRequests: { userId: uid } } });
+  if (pulled.modifiedCount) {
+    emitToStoreStaff(currentStoreId(), 'roster:changed', { weekStart: w.weekStart });
+    return getSignup(actor, now);
+  }
   // Không chặn theo thứ 7: đăng ký sát 24:00 vẫn đủ 10 phút để đổi ý
   const res = await Shift.updateOne(
     { _id: shiftId, weekStart: w.weekStart, assignments: { $elemMatch: { userId: uid, source: 'SIGNUP', at: { $gt: new Date(now.getTime() - SIGNUP_CHANGE_MS) } } } },
@@ -452,7 +500,7 @@ async function publishedOf(weekStart) {
   return doc?.value?.publishedAt ? doc.value : null;
 }
 const isMonday = (day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && new Date(`${day}T00:00:00Z`).getUTCDay() === 1;
-const slotLabel = (s, positionName) => `${fmtShift(s)} (${positionName}, ${new Date(new Date(s.plannedStartAt ?? s.startAt).getTime() + VN_MS).toISOString().slice(11, 16)}${s.untilClose ? ' – hết khách' : s.plannedEndAt ? ` – ${new Date(new Date(s.plannedEndAt).getTime() + VN_MS).toISOString().slice(11, 16)}` : ''})`;
+export const slotLabel = (s, positionName) => `${fmtShift(s)} (${positionName}, ${new Date(new Date(s.plannedStartAt ?? s.startAt).getTime() + VN_MS).toISOString().slice(11, 16)}${s.untilClose ? ' – hết khách' : s.plannedEndAt ? ` – ${new Date(new Date(s.plannedEndAt).getTime() + VN_MS).toISOString().slice(11, 16)}` : ''})`;
 
 /** GET /roster/week?weekStart=: lưới xếp lịch của 1 tuần cho quản lý (mặc định tuần sau). */
 export async function getWeekBoard(actor, { weekStart } = {}, now = new Date()) {
@@ -470,7 +518,7 @@ export async function getWeekBoard(actor, { weekStart } = {}, now = new Date()) 
     signupStatus: week === w.weekStart ? w.status : vnAt(week, '00:00') <= now ? 'STARTED' : 'NOT_OPEN',
     opensAt: iso(vnAt(addDays(week, -7), '00:00')),
     published: pub ? { at: iso(pub.publishedAt), by: by?.fullName ?? null, count: pub.count ?? 0 } : null,
-    days: view.days.map((d) => ({ ...d, shifts: d.shifts.map(({ myPositionId, ...s }) => ({ ...s, started: new Date(s.startAt) <= now })) })),
+    days: view.days.map((d) => ({ ...d, shifts: d.shifts.map(({ myPositionId, myRequestPositionId, ...s }) => ({ ...s, started: new Date(s.startAt) <= now })) })),
     summary: view.summary,
     templates: await templateRows(),
   };
@@ -483,8 +531,12 @@ async function loadEditableShift(shiftId, now) {
   return shift;
 }
 
-/** POST /roster/week/shifts/:shiftId/staff: quản lý xếp 1 nhân viên vào 1 chỗ còn trống. */
-export async function assignStaff(shiftId, { userId, positionId }, ctx, now = new Date()) {
+/**
+ * POST /roster/week/shifts/:shiftId/staff: quản lý xếp 1 nhân viên vào 1 chỗ còn trống.
+ * Người đó đã có ca trong ngày → DOUBLE_SHIFT, xác nhận bằng allowDouble = true (quản lý không tự xếp ca thứ 2 cho mình).
+ * fromRequest: đang duyệt yêu cầu xin làm ca thứ 2 (yêu cầu phải còn chờ).
+ */
+export async function assignStaff(shiftId, { userId, positionId, allowDouble = false }, ctx, now = new Date(), { fromRequest = false } = {}) {
   const shift = await loadEditableShift(shiftId, now);
   const slot = (shift.slots ?? []).find((s) => String(s.positionId) === positionId);
   if (!slot) throw new AppError('VALIDATION_ERROR', 'Ca này không cần người ở vị trí đã chọn', [{ field: 'positionId', reason: 'POSITION_NOT_IN_SHIFT' }]);
@@ -498,23 +550,102 @@ export async function assignStaff(shiftId, { userId, positionId }, ctx, now = ne
   const near = await Shift.find({ _id: { $ne: shift._id }, staffIds: uid, startAt: { $gt: new Date(new Date(shift.startAt).getTime() - DAY_MS), $lt: endOf(shift) } }).lean();
   const clash = near.find((o) => endOf(o) > new Date(shift.startAt));
   if (clash) throw new AppError('INVALID_STATE', `${staff.fullName} đã có ca trùng giờ: ${fmtShift(clash)}`, [{ reason: 'SHIFT_OVERLAP', shiftId: String(clash._id) }]);
+  const sameDay = await sameDayShifts(uid, shift.shiftDate, [shift._id]);
+  if (sameDay.length) {
+    if (String(uid) === String(ctx.actor.id)) throw new AppError('FORBIDDEN', SELF_DOUBLE_MESSAGE);
+    if (!allowDouble) throw doubleShiftError(`${staff.fullName} đã có ${sameDay.map(fmtShift).join(', ')}. Xác nhận nếu vẫn muốn xếp ca thứ 2 trong ngày`);
+  }
   const pid = new mongoose.Types.ObjectId(positionId);
   const res = await Shift.updateOne(
     {
       _id: shift._id,
+      ...(fromRequest ? { 'doubleRequests.userId': uid } : {}),
       'assignments.userId': { $ne: uid },
       $expr: { $lt: [{ $size: { $filter: { input: { $ifNull: ['$assignments', []] }, cond: { $eq: ['$$this.positionId', pid] } } } }, slot.count] },
     },
-    { $push: { assignments: { userId: uid, positionId: pid, source: 'MANAGER', at: now } }, $addToSet: { staffIds: uid } },
+    { $push: { assignments: { userId: uid, positionId: pid, source: 'MANAGER', at: now } }, $addToSet: { staffIds: uid }, $pull: { doubleRequests: { userId: uid } } },
   );
+  if (!res.modifiedCount && fromRequest && !(await Shift.exists({ _id: shift._id, 'doubleRequests.userId': uid }))) throw doubleGone();
   if (!res.modifiedCount) throw new AppError('INVALID_STATE', `Chỗ ${slot.positionName} của ${fmtShift(shift)} đã đủ người`, [{ reason: 'SLOT_FULL' }]);
   await AuditLog.create({
     actorId: ctx.actor.id, action: 'ROSTER_ASSIGN', entityType: 'Shift', entityId: shift._id,
-    before: null, after: { userId: String(uid), position: slot.positionName }, requestId: ctx.requestId ?? null,
+    before: null, after: { userId: String(uid), position: slot.positionName, ...(sameDay.length ? { doubleShift: true } : {}) }, requestId: ctx.requestId ?? null,
   });
-  await notifySafe(uid, { type: 'SYSTEM', title: 'Bạn được xếp thêm ca', message: `Quản lý đã xếp bạn vào ${slotLabel(shift, slot.positionName)}. Xem trong Lịch làm việc.` });
+  await notifySafe(
+    uid,
+    fromRequest
+      ? { type: 'SYSTEM', title: 'Được duyệt làm 2 ca trong ngày', message: `Quản lý đã duyệt: bạn làm thêm ${slotLabel(shift, slot.positionName)}. Xem trong Lịch làm việc.`, referenceType: 'DOUBLE_SHIFT', referenceId: shift._id }
+      : { type: 'SYSTEM', title: 'Bạn được xếp thêm ca', message: `Quản lý đã xếp bạn vào ${slotLabel(shift, slot.positionName)}. Xem trong Lịch làm việc.` },
+  );
   emitToStoreStaff(currentStoreId(), 'roster:changed', { weekStart: shift.weekStart });
   return getWeekBoard(ctx.actor, { weekStart: shift.weekStart }, now);
+}
+
+// ---------------- Duyệt làm 2 ca trong 1 ngày (27/12/2026) ----------------
+
+const doubleGone = () => new AppError('INVALID_STATE', 'Yêu cầu đã được xử lý hoặc nhân viên đã rút lại', [{ reason: 'ALREADY_REVIEWED' }]);
+const briefShift = (s, userId) => {
+  const a = (s.assignments ?? []).find((x) => String(x.userId) === String(userId));
+  return {
+    id: String(s._id), name: s.name, startAt: iso(s.plannedStartAt ?? s.startAt), endAt: iso(s.plannedEndAt),
+    positionName: (a && (s.slots ?? []).find((x) => String(x.positionId) === String(a.positionId))?.positionName) ?? null,
+  };
+};
+
+/** GET /roster/double-shifts: yêu cầu làm ca thứ 2 đang chờ duyệt, ca chưa bắt đầu (ca gần nhất trước). */
+export async function listDoubleRequests(actor, now = new Date()) {
+  const shifts = await Shift.find({ 'doubleRequests.0': { $exists: true }, plannedStartAt: { $gt: now } }).sort({ startAt: 1 }).lean();
+  const rows = shifts.flatMap((s) => s.doubleRequests.map((r) => ({ s, r })));
+  const users = rows.length ? await User.find({ _id: { $in: rows.map(({ r }) => r.userId) } }, { fullName: 1 }).lean() : [];
+  const nameOf = new Map(users.map((u) => [String(u._id), u.fullName]));
+  return Promise.all(
+    rows.map(async ({ s, r }) => {
+      const slot = (s.slots ?? []).find((x) => String(x.positionId) === String(r.positionId));
+      const taken = (s.assignments ?? []).filter((a) => String(a.positionId) === String(r.positionId)).length;
+      return {
+        user: { id: String(r.userId), fullName: nameOf.get(String(r.userId)) ?? null },
+        shift: { ...briefShift(s, null), positionName: slot?.positionName ?? null },
+        sameDay: (await sameDayShifts(r.userId, s.shiftDate, [s._id])).map((x) => briefShift(x, r.userId)),
+        left: Math.max(0, (slot?.count ?? 0) - taken),
+        reason: r.reason ?? null,
+        createdAt: iso(r.at),
+        mine: String(r.userId) === String(actor.id),
+      };
+    }),
+  );
+}
+
+async function findDouble(shiftId, userId, actor, now) {
+  const shift = await loadEditableShift(shiftId, now);
+  const r = (shift.doubleRequests ?? []).find((x) => String(x.userId) === userId);
+  if (!r) throw doubleGone();
+  if (userId === String(actor.id)) throw new AppError('FORBIDDEN', SELF_DOUBLE_MESSAGE);
+  return { shift, r };
+}
+
+/** POST /roster/double-shifts/:shiftId/:userId/approve: duyệt → vào lịch (kiểm tra lại còn chỗ, trùng giờ). */
+export async function approveDouble(shiftId, userId, ctx, now = new Date()) {
+  const { r } = await findDouble(shiftId, userId, ctx.actor, now);
+  await assignStaff(shiftId, { userId, positionId: String(r.positionId), allowDouble: true }, ctx, now, { fromRequest: true });
+  return listDoubleRequests(ctx.actor, now);
+}
+
+/** POST /roster/double-shifts/:shiftId/:userId/reject: từ chối, lịch giữ nguyên. */
+export async function rejectDouble(shiftId, userId, { note }, ctx, now = new Date()) {
+  const { shift, r } = await findDouble(shiftId, userId, ctx.actor, now);
+  const res = await Shift.updateOne({ _id: shift._id, 'doubleRequests.userId': r.userId }, { $pull: { doubleRequests: { userId: r.userId } } });
+  if (!res.modifiedCount) throw doubleGone();
+  const positionName = (shift.slots ?? []).find((x) => String(x.positionId) === String(r.positionId))?.positionName ?? '';
+  await AuditLog.create({
+    actorId: ctx.actor.id, action: 'ROSTER_DOUBLE_REJECT', entityType: 'Shift', entityId: shift._id,
+    before: { userId, position: positionName }, after: { note }, requestId: ctx.requestId ?? null,
+  });
+  await notifySafe(r.userId, {
+    type: 'SYSTEM', title: 'Không được duyệt làm 2 ca trong ngày', referenceType: 'DOUBLE_SHIFT', referenceId: shift._id,
+    message: `Quản lý từ chối cho bạn làm thêm ${slotLabel(shift, positionName)}: ${note}. Các ca khác của bạn giữ nguyên.`,
+  });
+  emitToStoreStaff(currentStoreId(), 'roster:changed', { weekStart: shift.weekStart });
+  return listDoubleRequests(ctx.actor, now);
 }
 
 /** DELETE /roster/week/shifts/:shiftId/staff/:userId: bỏ 1 người khỏi ca (kể cả người tự đăng ký). */

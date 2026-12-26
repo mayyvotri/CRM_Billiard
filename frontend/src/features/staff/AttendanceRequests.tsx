@@ -94,6 +94,11 @@ export function CorrectionDialog({ record, onClose, onSent, onLogout }: { record
 // ---------------- Chủ quán: Duyệt công ----------------
 
 function describe(r: AttendanceRequest) {
+  if (r.type === 'UNSCHEDULED') {
+    const at = r.requestedCheckInAt ?? r.createdAt
+    const day = vnDateKey(at)
+    return { title: 'Vào ca đột xuất', when: `${weekdayOf(day)}, ${dayMonth(day)} · Không có ca trong lịch`, detail: `Duyệt thì tính công từ ${fmtTime(at)}` }
+  }
   const a = r.attendance
   const when = a ? `${weekdayOf(a.workDate)}, ${dayMonth(a.workDate)} · ${a.shiftName ?? 'Ngoài lịch'}${a.plannedStartAt ? ` ${fmtRange(a.plannedStartAt, a.plannedEndAt)}` : ''}` : ''
   if (r.type === 'CORRECTION') {
@@ -123,7 +128,7 @@ export function AttendanceReview({ meId, onLogout, onPending, onChanged }: Revie
           </span>
         )}
       </div>
-      <p className="text-caption text-on-surface-variant">Giờ công chỉ tính trong khung ca (tới giờ kết thúc + 15 phút). Tăng ca và sửa công chỉ được tính khi chủ quán hoặc quản lý duyệt.</p>
+      <p className="text-caption text-on-surface-variant">Giờ công chỉ tính trong khung ca (tới giờ kết thúc + 15 phút). Tăng ca, sửa công và vào ca đột xuất chỉ được tính khi chủ quán hoặc quản lý duyệt.</p>
       <Banner msg={error} />
       {notice && (
         <p role="status" className="rounded-xl bg-emerald-500/15 px-space-md py-2 text-body-sm text-on-surface">

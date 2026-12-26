@@ -32,4 +32,5 @@ export const scheduleShiftSchema = z.object({
   startAt: isoDate('Giờ bắt đầu'),
   plannedEndAt: isoDate('Giờ kết thúc'),
   staffIds: z.array(objectId('Mã nhân viên không hợp lệ'), { error: 'Chọn nhân viên' }).min(1, 'Chọn ít nhất 1 nhân viên').max(20, 'Tối đa 20 nhân viên'),
+  allowDouble: z.boolean().optional(), // xác nhận xếp ca thứ 2 trong ngày
 });

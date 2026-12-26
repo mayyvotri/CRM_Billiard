@@ -23,6 +23,8 @@ import { currentStoreId, storeFilter, storeSettingKey } from '../utils/tenant.js
 // - Gắn máy 2 chiều: 1 tài khoản chỉ chấm trên 1 máy, 1 máy chỉ thuộc 1 tài khoản. Dùng máy của người khác / máy lạ → chặn và
 //   báo ngay chủ quán + quản lý. Đổi điện thoại thật thì quản lý / chủ quán bấm "Đổi máy". Gắn máy lần đầu cũng được báo.
 // - Giờ công chỉ tính trong khung ca (bắt đầu → kết thúc + 15 phút); phần ngoài ≥ 15 phút thành yêu cầu tăng ca chờ duyệt.
+// - Chỉ người có ca trong lịch mới vào ca được, từ 30 phút trước giờ bắt đầu tới hết ca (26/12/2026). Đi làm đột xuất → gửi yêu cầu,
+//   quản lý duyệt mới có lượt chấm công (giờ vào = lúc gửi). Đã vào ca thì luôn tan ca được.
 // - Quên tan ca → nhân viên gửi "Sửa công", chủ quán duyệt mới tính công.
 // - Chỉ tài khoản loại "Nhân viên" mới chấm công (tài khoản quầy là máy dùng chung).
 
@@ -31,7 +33,7 @@ const HOUR = 60 * MINUTE;
 const VN_OFFSET_MS = 7 * HOUR;
 export const LATE_GRACE_MINUTES = 5; // trễ / về sớm trong 5 phút không tính
 export const MAX_OPEN_HOURS = 16; // quá 16 giờ chưa tan ca = quên chấm
-const EARLY_CHECKIN_HOURS = 2; // được vào ca sớm tối đa 2 giờ mà vẫn tính vào ca đã xếp
+export const EARLY_CHECKIN_MINUTES = 30; // vào ca sớm nhất 30 phút trước giờ bắt đầu ca
 export const PAY_GRACE_MINUTES = 15; // giờ công tính tới giờ kết thúc ca + 15 phút
 export const OVERTIME_MIN_MINUTES = 15; // ngoài khung ca từ 15 phút trở lên mới thành yêu cầu tăng ca
 const DEVICE_ALERT_QUIET_MS = 10 * MINUTE; // bấm liên tục: cùng 1 nội dung chỉ báo quản lý 1 lần trong 10 phút
@@ -285,9 +287,9 @@ export function payOf(a, end) {
 /** Ca chưa kết thúc: còn trước giờ kết thúc, hoặc ca tới hết khách (untilClose) bắt đầu chưa quá MAX_OPEN_HOURS giờ. */
 const notEnded = (now) => ({ $or: [{ plannedEndAt: { $gt: now } }, { untilClose: true, plannedStartAt: { $gt: new Date(now - MAX_OPEN_HOURS * HOUR) } }] });
 
-/** Ca Boss đã xếp khớp với giờ vào ca: từ 2 giờ trước giờ bắt đầu tới giờ kết thúc; nhiều ca thì lấy ca gần giờ bắt đầu nhất. */
+/** Ca Boss đã xếp khớp với giờ vào ca: từ 30 phút trước giờ bắt đầu tới giờ kết thúc; nhiều ca thì lấy ca gần giờ bắt đầu nhất. */
 async function findPlannedShift(userId, now) {
-  const near = { $gte: new Date(now - 24 * HOUR), $lte: new Date(now.getTime() + EARLY_CHECKIN_HOURS * HOUR) };
+  const near = { $gte: new Date(now - 24 * HOUR), $lte: new Date(now.getTime() + EARLY_CHECKIN_MINUTES * MINUTE) };
   const shifts = await Shift.find({
     staffIds: userId,
     scheduledBy: { $ne: null },
@@ -298,26 +300,36 @@ async function findPlannedShift(userId, now) {
 
 const markMissing = (id) => Attendance.updateOne({ _id: id, status: 'OPEN' }, { $set: { status: 'MISSING_OUT' } });
 
+/** Không có ca để vào: báo rõ chưa tới giờ hay không có ca. */
+async function rejectNoShift(userId, now) {
+  const next = await Shift.findOne({ staffIds: userId, scheduledBy: { $ne: null }, status: { $ne: 'CLOSED' }, startAt: { $gt: now, $lte: new Date(now.getTime() + 12 * HOUR) } }).sort({ startAt: 1 }).lean();
+  if (next) {
+    const from = new Date(plannedStart(next).getTime() - EARLY_CHECKIN_MINUTES * MINUTE);
+    throw new AppError('INVALID_STATE', `Chưa tới giờ vào ca. ${next.name} bắt đầu ${fmtVnTime(plannedStart(next))}, bạn vào ca được từ ${fmtVnTime(from)}.`, [{ reason: 'TOO_EARLY', from: iso(from) }]);
+  }
+  throw new AppError('INVALID_STATE', 'Bạn không có ca làm trong giờ này nên không vào ca được. Nếu đi làm đột xuất, hãy gửi yêu cầu để quản lý duyệt.', [{ reason: 'NOT_SCHEDULED' }]);
+}
+
 async function checkIn(userId, now) {
   const open = await Attendance.findOne({ userId, status: 'OPEN' });
   if (open && !isStale(open, now)) throw new AppError('INVALID_STATE', 'Bạn đã vào ca rồi', [{ reason: 'ALREADY_CHECKED_IN' }]);
   if (open) await markMissing(open._id);
 
   const shift = await findPlannedShift(userId, now);
+  if (!shift) await rejectNoShift(userId, now);
   // Vào lại cùng một ca (ra ngoài giữa ca): không tính trễ lần nữa, bỏ "về sớm" của lượt trước
-  const again = shift ? await Attendance.exists({ userId, shiftId: shift._id }) : null;
+  const again = await Attendance.exists({ userId, shiftId: shift._id });
   let created;
   try {
     created = await Attendance.create({
       userId,
-      workDate: shift ? shift.shiftDate : vnDate(now),
-      shiftId: shift?._id ?? null,
-      shiftName: shift?.name ?? null,
-      plannedStartAt: shift ? plannedStart(shift) : null,
-      plannedEndAt: shift?.plannedEndAt ?? null,
+      workDate: shift.shiftDate,
+      shiftId: shift._id,
+      shiftName: shift.name,
+      plannedStartAt: plannedStart(shift),
+      plannedEndAt: shift.plannedEndAt ?? null,
       checkInAt: now,
-      lateMinutes: shift && !again ? overGrace(diffMinutes(now, plannedStart(shift))) : 0,
-      flags: shift ? [] : ['OFF_SCHEDULE'],
+      lateMinutes: !again ? overGrace(diffMinutes(now, plannedStart(shift))) : 0,
     });
   } catch (err) {
     if (err?.code === 11000) throw new AppError('INVALID_STATE', 'Bạn đã vào ca rồi', [{ reason: 'ALREADY_CHECKED_IN' }]);
@@ -371,15 +383,42 @@ export async function clock(actor, { action }, now = new Date(), ctx = {}) {
   return toAttendanceDTO(a);
 }
 
+/**
+ * POST /attendance/unscheduled: xin vào ca đột xuất (không có ca trong lịch). Vẫn phải ở Wi-Fi quán + đúng điện thoại.
+ * Duyệt xong mới có lượt chấm công, giờ vào = lúc gửi.
+ */
+export async function requestUnscheduled(actor, { reason }, now = new Date(), ctx = {}) {
+  assertClocker(actor);
+  await assertStoreNetwork(ctx.ip);
+  const userId = new mongoose.Types.ObjectId(actor.id);
+  await assertDevice(userId, 'IN', ctx, now);
+  const open = await Attendance.findOne({ userId, status: 'OPEN' }).lean();
+  if (open && !isStale(open, now)) throw new AppError('INVALID_STATE', 'Bạn đã vào ca rồi', [{ reason: 'ALREADY_CHECKED_IN' }]);
+  if (await findPlannedShift(userId, now)) throw new AppError('INVALID_STATE', 'Bạn có ca trong giờ này, hãy bấm "Vào ca"', [{ reason: 'HAS_SHIFT' }]);
+  let req;
+  try {
+    req = await AttendanceRequest.create({
+      userId, attendanceId: new mongoose.Types.ObjectId(), type: 'UNSCHEDULED', requestedCheckInAt: now, workDate: vnDate(now), reason,
+    });
+  } catch (err) {
+    if (err?.code === 11000) throw new AppError('INVALID_STATE', 'Bạn đã gửi yêu cầu vào ca đột xuất, đang chờ quản lý duyệt', [{ reason: 'REQUEST_PENDING' }]);
+    throw err;
+  }
+  await notifyReviewers(req, actor.id, `xin vào ca đột xuất từ ${fmtVnTime(now)} – "${reason}"`);
+  return toRequestDTO(req, null);
+}
+
 /** GET /attendance/me/today: đang làm hay chưa, các lượt hôm nay, ca sắp tới. */
 export async function getMyToday(actor, now = new Date()) {
   assertEmployee(actor);
   const userId = new mongoose.Types.ObjectId(actor.id);
   const today = vnDate(now);
-  const [open, records, upcoming] = await Promise.all([
+  const [open, records, upcoming, planned, waiting] = await Promise.all([
     Attendance.findOne({ userId, status: 'OPEN' }).lean(),
     Attendance.find({ userId, workDate: today }).sort({ checkInAt: 1 }).lean(),
     Shift.find({ staffIds: userId, scheduledBy: { $ne: null }, status: { $ne: 'CLOSED' }, ...notEnded(now) }).sort({ startAt: 1 }).limit(10).lean(),
+    findPlannedShift(userId, now),
+    AttendanceRequest.findOne({ userId, type: 'UNSCHEDULED', status: 'PENDING', requestedCheckInAt: { $gt: new Date(now - MAX_OPEN_HOURS * HOUR) } }).sort({ createdAt: -1 }).lean(),
   ]);
   const current = open && !isStale(open, now) ? open : null;
   // Ca kế tiếp: bỏ ca đang làm / đã chấm xong
@@ -389,7 +428,10 @@ export async function getMyToday(actor, now = new Date()) {
     serverTime: iso(now),
     current: current ? { ...toAttendanceDTO(current), workedMinutes: diffMinutes(now, current.checkInAt) } : null,
     records: records.map(toAttendanceDTO),
-    nextShift: next ? { id: next._id.toString(), name: next.name, startAt: iso(plannedStart(next)), endAt: iso(next.plannedEndAt) } : null,
+    canCheckIn: !!planned, // có ca trong giờ này
+    // Đơn vào ca đột xuất đang chờ quản lý duyệt
+    unscheduled: waiting ? { id: waiting._id.toString(), requestedAt: iso(waiting.requestedCheckInAt) } : null,
+    nextShift: next ? { id: next._id.toString(), name: next.name, startAt: iso(plannedStart(next)), endAt: iso(next.plannedEndAt), checkInFrom: iso(plannedStart(next).getTime() - EARLY_CHECKIN_MINUTES * MINUTE) } : null,
   };
 }
 
@@ -493,7 +535,7 @@ export async function getDayBoard({ date }, now = new Date()) {
 
 // ---------------- Sửa công & tăng ca (chủ quán duyệt) ----------------
 
-const REQUEST_LABEL = { CORRECTION: 'sửa công', OVERTIME: 'tăng ca' };
+const REQUEST_LABEL = { CORRECTION: 'sửa công', OVERTIME: 'tăng ca', UNSCHEDULED: 'vào ca đột xuất' };
 const fmtVnTime = (d) => {
   const vn = new Date(new Date(d).getTime() + VN_OFFSET_MS);
   const p = (x) => String(x).padStart(2, '0');
@@ -502,7 +544,7 @@ const fmtVnTime = (d) => {
 
 /** Báo người duyệt công (chủ quán + quản lý) có yêu cầu mới + cập nhật bảng công realtime. */
 /** Người duyệt công của quán: chủ quán + nhân viên có quyền shift.manage (quản lý), trừ chính người gửi đơn. */
-async function reviewersOf(userId) {
+export async function reviewersOf(userId) {
   const users = await User.find(
     { ...storeFilter(), status: 'ACTIVE', $or: [{ role: 'BOSS' }, { role: 'STAFF', permissions: 'shift.manage' }] },
     { role: 1, permissions: 1, revokedPermissions: 1, staffType: 1 },
@@ -549,6 +591,7 @@ function toRequestDTO(r, attendance, staff) {
     id: r._id.toString(),
     type: r.type,
     status: r.status,
+    requestedCheckInAt: iso(r.requestedCheckInAt),
     requestedCheckOutAt: iso(r.requestedCheckOutAt),
     minutes: r.minutes,
     reason: r.reason ?? null,
@@ -623,8 +666,22 @@ async function loadPending(id, actor) {
   return req;
 }
 
+/** Lượt chấm công của đơn đột xuất vừa duyệt. Duyệt sau quá 16 giờ → "Quên tan ca" (nhân viên gửi sửa công). */
+async function openUnscheduled(req, now, session) {
+  const late = now - req.requestedCheckInAt > MAX_OPEN_HOURS * HOUR;
+  const open = await Attendance.findOne({ userId: req.userId, status: 'OPEN' }).session(session);
+  if (open && isStale(open, now)) await Attendance.updateOne({ _id: open._id }, { $set: { status: 'MISSING_OUT' } }, { session });
+  else if (open && !late) throw new AppError('INVALID_STATE', 'Nhân viên này đang trong một ca khác, hãy từ chối yêu cầu', [{ reason: 'ALREADY_CHECKED_IN' }]);
+  const [a] = await Attendance.create(
+    [{ _id: req.attendanceId, userId: req.userId, workDate: req.workDate, checkInAt: req.requestedCheckInAt, flags: ['UNSCHEDULED'], status: late ? 'MISSING_OUT' : 'OPEN' }],
+    { session },
+  );
+  return a;
+}
+
 /**
  * POST /attendance/requests/:id/approve (shift.manage).
+ * Vào ca đột xuất: tạo lượt chấm công, giờ vào = lúc gửi yêu cầu.
  * Sửa công: lượt chấm → CLOSED với giờ về đã khai, giờ công vẫn theo khung ca. Tăng ca: cộng số phút vào giờ công.
  * Transaction + cập nhật có điều kiện (PENDING) → 2 người duyệt cùng lúc chỉ 1 lần có hiệu lực.
  */
@@ -639,14 +696,14 @@ export async function approveRequest(id, { note }, { actor, requestId }) {
       { session },
     );
     if (!claimed.modifiedCount) throw new AppError('INVALID_STATE', 'Yêu cầu đã được xử lý', [{ reason: 'ALREADY_REVIEWED' }]);
-    const a = await Attendance.findById(req.attendanceId).session(session);
+    const a = req.type === 'UNSCHEDULED' ? await openUnscheduled(req, now, session) : await Attendance.findById(req.attendanceId).session(session);
     if (!a) throw new AppError('NOT_FOUND', 'Không tìm thấy lượt chấm công');
     if (req.type === 'CORRECTION') {
       if (!['MISSING_OUT', 'OPEN'].includes(a.status)) throw new AppError('INVALID_STATE', 'Lượt chấm công đã có giờ về', [{ reason: 'ALREADY_CLOSED' }]);
       const end = req.requestedCheckOutAt;
       a.set({ status: 'CLOSED', checkOutAt: end, workedMinutes: payOf(a, end).worked, earlyMinutes: a.plannedEndAt ? overGrace(diffMinutes(a.plannedEndAt, end)) : 0 });
       a.flags = [...new Set([...a.flags, 'CORRECTED'])];
-    } else {
+    } else if (req.type === 'OVERTIME') {
       a.workedMinutes += req.minutes;
       a.flags = [...a.flags.filter((f) => f !== 'OVERTIME_PENDING'), 'OVERTIME_APPROVED'];
     }
@@ -661,7 +718,9 @@ export async function approveRequest(id, { note }, { actor, requestId }) {
     type: 'SYSTEM',
     title: `Đơn ${REQUEST_LABEL[req.type]} đã được duyệt`,
     message:
-      req.type === 'CORRECTION'
+      req.type === 'UNSCHEDULED'
+        ? `Bạn đã vào ca, tính giờ từ ${fmtVnTime(req.requestedCheckInAt)}. Khi về nhớ bấm "Tan ca".${note ? ` Ghi chú: ${note}` : ''}`
+        : req.type === 'CORRECTION'
         ? `Chủ quán đã duyệt giờ về ${fmtVnTime(req.requestedCheckOutAt)}.${note ? ` Ghi chú: ${note}` : ''}`
         : `Đã cộng ${req.minutes} phút tăng ca vào giờ công.${note ? ` Ghi chú: ${note}` : ''}`,
     referenceType: 'ATTENDANCE_REQUEST',

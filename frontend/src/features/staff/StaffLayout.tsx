@@ -61,6 +61,7 @@ const EMPLOYEE_GROUPS: NavGroup[] = [
       { label: 'Chấm công', icon: 'fingerprint', page: 'myAttendance' },
       { label: 'Lịch làm việc', icon: 'calendar_month', page: 'mySchedule' },
       { label: 'Đăng ký lịch', icon: 'event_available', page: 'shiftSignup' },
+      { label: 'Đổi ca', icon: 'swap_horiz', page: 'shiftSwap' },
       { label: 'Nhiệm vụ', icon: 'task_alt', soon: PREPARING },
     ],
   },
@@ -353,9 +354,9 @@ function Header({
             onNavigate={(target) => {
               if (target === 'rewards') onNavigate('rewards')
             }}
-            // Quản lý: đơn chờ duyệt / cảnh báo điện thoại chấm công → mở Quản lý chấm công
+            // Quản lý: đơn chờ duyệt / cảnh báo điện thoại chấm công → Quản lý chấm công; đổi ca → Đổi ca / Xếp lịch tuần
             onOpenItem={
-              isShiftManager(user)
+              workspaceOfUser(user) === 'employee'
                 ? (n) => {
                     const target = adminNotificationTarget(n, false)
                     if (target) onNavigate(target)

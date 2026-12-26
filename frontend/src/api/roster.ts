@@ -40,7 +40,7 @@ export type SignupStatus = 'NOT_OPEN' | 'OPEN' | 'CLOSED'
 // changeLeftMs: còn bao lâu người tự đăng ký được huỷ (null = đã giữ nguyên / quản lý xếp); changeUntil = mốc đó theo đồng hồ máy này
 export type SignupPerson = { id: string; fullName: string | null; mine: boolean; source?: 'SIGNUP' | 'MANAGER'; changeLeftMs?: number | null; changeUntil?: number }
 export type SignupSlot = { positionId: string; positionName: string; count: number; left: number; taken: SignupPerson[] }
-export type SignupShift = { id: string; templateId?: string; name: string; startAt: string; endAt: string | null; untilClose: boolean; myPositionId: string | null; slots: SignupSlot[] }
+export type SignupShift = { id: string; templateId?: string; name: string; startAt: string; endAt: string | null; untilClose: boolean; myPositionId: string | null; myRequestPositionId?: string | null; slots: SignupSlot[] } // myRequestPositionId: xin làm ca thứ 2 trong ngày, chờ duyệt
 // Ca mẫu đang dùng: vẽ sẵn khung bảng khi chưa có chỗ nào
 export type RosterRow = { id: string; name: string; startTime: string; endTime: string | null }
 export type SignupWeek = {
@@ -64,17 +64,18 @@ function stamp<T extends { days: { shifts: { slots: SignupSlot[] }[] }[] }>(week
 export async function getSignup(signal?: AbortSignal) {
   return stamp((await apiRequest<SignupWeek>('/roster/signup', { signal })).body.data)
 }
-// 409 SIGNUP_NOT_OPEN / SIGNUP_CLOSED / ALREADY_SIGNED / SLOT_FULL / SHIFT_OVERLAP
-export async function signUpShift(shiftId: string, positionId: string) {
-  return stamp((await apiRequest<SignupWeek>('/roster/signup', { method: 'POST', body: { shiftId, positionId } })).body.data)
+// 409 SIGNUP_NOT_OPEN / SIGNUP_CLOSED / ALREADY_SIGNED / SLOT_FULL / SHIFT_OVERLAP / DOUBLE_SHIFT (đã có ca trong ngày) / DOUBLE_PENDING
+// double: gửi quản lý duyệt làm ca thứ 2 trong ngày (chưa có lịch cho tới khi duyệt)
+export async function signUpShift(shiftId: string, positionId: string, double?: { reason?: string }) {
+  return stamp((await apiRequest<SignupWeek>('/roster/signup', { method: 'POST', body: { shiftId, positionId, ...(double && { requestDouble: true, ...double }) } })).body.data)
 }
-// Chỉ trong 10 phút kể từ lúc đăng ký. 409 CHANGE_LOCKED
+// Trong 10 phút kể từ lúc đăng ký (yêu cầu ca thứ 2 chưa duyệt: rút lại lúc nào cũng được). 409 CHANGE_LOCKED
 export async function cancelShiftSignup(shiftId: string) {
   return stamp((await apiRequest<SignupWeek>(`/roster/signup/${shiftId}`, { method: 'DELETE' })).body.data)
 }
 
 // ---- Đợt 4: quản lý xếp lịch tuần (shift.manage) ----
-export type WeekShift = Omit<SignupShift, 'myPositionId'> & { started: boolean }
+export type WeekShift = Omit<SignupShift, 'myPositionId' | 'myRequestPositionId'> & { started: boolean }
 export type WeekBoard = {
   templates?: RosterRow[]
   weekStart: string
@@ -89,9 +90,9 @@ export type WeekBoard = {
 export async function getWeekBoard(weekStart?: string, signal?: AbortSignal) {
   return stamp((await apiRequest<WeekBoard>(`/roster/week${weekStart ? `?weekStart=${weekStart}` : ''}`, { signal })).body.data)
 }
-// 409 SLOT_FULL / ALREADY_SIGNED / SHIFT_OVERLAP / SHIFT_STARTED; 400 STAFF_NOT_FOUND
-export async function assignRosterStaff(shiftId: string, userId: string, positionId: string) {
-  return stamp((await apiRequest<WeekBoard>(`/roster/week/shifts/${shiftId}/staff`, { method: 'POST', body: { userId, positionId } })).body.data)
+// 409 SLOT_FULL / ALREADY_SIGNED / SHIFT_OVERLAP / SHIFT_STARTED / DOUBLE_SHIFT (cần allowDouble); 400 STAFF_NOT_FOUND; 403 tự xếp ca thứ 2 cho mình
+export async function assignRosterStaff(shiftId: string, userId: string, positionId: string, allowDouble = false) {
+  return stamp((await apiRequest<WeekBoard>(`/roster/week/shifts/${shiftId}/staff`, { method: 'POST', body: { userId, positionId, ...(allowDouble && { allowDouble }) } })).body.data)
 }
 export async function unassignRosterStaff(shiftId: string, userId: string) {
   return stamp((await apiRequest<WeekBoard>(`/roster/week/shifts/${shiftId}/staff/${userId}`, { method: 'DELETE' })).body.data)
@@ -100,3 +101,61 @@ export async function unassignRosterStaff(shiftId: string, userId: string) {
 export async function publishRosterWeek(weekStart: string) {
   return stamp((await apiRequest<WeekBoard>('/roster/week/publish', { method: 'POST', body: { weekStart } })).body.data)
 }
+
+// ---- Duyệt làm 2 ca trong 1 ngày (27/12/2026, shift.manage) ----
+export type DoubleRequest = {
+  user: SwapPerson
+  shift: SwapShift // ca thứ 2 xin làm
+  sameDay: SwapShift[] // ca đã có trong ngày đó
+  left: number // số chỗ còn trống ở vị trí xin làm
+  reason: string | null
+  createdAt: string
+  mine: boolean // yêu cầu của chính mình: không tự duyệt
+}
+export async function getDoubleRequests(signal?: AbortSignal) {
+  return (await apiRequest<DoubleRequest[]>('/roster/double-shifts', { signal })).body.data
+}
+// 409 SLOT_FULL / SHIFT_OVERLAP / ALREADY_REVIEWED / SHIFT_STARTED; 403 tự duyệt
+const doublePost = async (r: DoubleRequest, action: 'approve' | 'reject', body?: unknown) =>
+  (await apiRequest<DoubleRequest[]>(`/roster/double-shifts/${r.shift.id}/${r.user.id}/${action}`, { method: 'POST', body })).body.data
+export const approveDouble = (r: DoubleRequest) => doublePost(r, 'approve')
+export const rejectDouble = (r: DoubleRequest, note: string) => doublePost(r, 'reject', { note })
+
+// ---- Đổi ca giữa 2 nhân viên (26/12/2026): 2 bên đồng ý + quản lý duyệt trước giờ vào ca 9 tiếng, lịch mới đổi ----
+export type SwapStatus = 'WAITING_TARGET' | 'WAITING_MANAGER' | 'APPROVED' | 'DECLINED' | 'REJECTED' | 'CANCELLED' | 'EXPIRED'
+export type SwapShift = { id: string; name: string; startAt: string; endAt: string | null; positionName: string | null }
+export type SwapPerson = { id: string; fullName: string | null }
+export type ShiftSwap = {
+  id: string
+  status: SwapStatus
+  reason: string | null
+  reviewNote: string | null
+  createdAt: string
+  deadlineAt: string // quản lý phải duyệt trước giờ này
+  requester: SwapPerson
+  target: SwapPerson
+  requesterShift: SwapShift // ca của người gửi
+  targetShift: SwapShift
+  myRole: 'REQUESTER' | 'TARGET' | null
+  doubles?: { user: SwapPerson; date: string }[] // (danh sách chờ duyệt) đổi xong ai sẽ làm 2 ca trong ngày nào
+}
+export type SwapOptions = { mine: (SwapShift & { waiting: boolean })[]; candidates: { user: SwapPerson; shift: SwapShift }[] }
+const swapPost = async (path: string, body?: unknown) => (await apiRequest<ShiftSwap[]>(`/roster/swaps${path}`, { method: 'POST', body })).body.data
+
+export async function getMySwaps(signal?: AbortSignal) {
+  return (await apiRequest<ShiftSwap[]>('/roster/swaps', { signal })).body.data
+}
+export async function getSwapOptions(shiftId?: string, signal?: AbortSignal) {
+  return (await apiRequest<SwapOptions>(`/roster/swaps/options${shiftId ? `?shiftId=${shiftId}` : ''}`, { signal })).body.data
+}
+// 409 SWAP_TOO_LATE / SWAP_PENDING / SHIFT_OVERLAP / SWAP_STALE
+export const createSwap = (input: { shiftId: string; targetUserId: string; targetShiftId: string; reason?: string }) => swapPost('', input)
+export const acceptSwap = (id: string) => swapPost(`/${id}/accept`)
+export const declineSwap = (id: string) => swapPost(`/${id}/decline`)
+export const cancelSwap = (id: string) => swapPost(`/${id}/cancel`)
+// Quản lý / chủ quán. 409 SWAP_EXPIRED / SWAP_STALE / SHIFT_OVERLAP / ALREADY_REVIEWED; 403 nếu có tên trong lượt đổi
+export async function getSwapReviews(signal?: AbortSignal) {
+  return (await apiRequest<ShiftSwap[]>('/roster/swaps/review', { signal })).body.data
+}
+export const approveSwap = (id: string) => swapPost(`/${id}/approve`, {})
+export const rejectSwap = (id: string, note: string) => swapPost(`/${id}/reject`, { note })

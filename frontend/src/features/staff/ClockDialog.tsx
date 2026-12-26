@@ -1,34 +1,44 @@
 import { useState } from 'react'
-import { clockAttendance } from '../../api/attendance'
+import { clockAttendance, requestUnscheduled } from '../../api/attendance'
 import type { Attendance } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
 import { Icon } from '../../components/Icon'
 import { isPhoneBrowser, promptInstall, useInstallMode } from '../../pwa/installPrompt'
-import { Banner, CancelBtn, Modal } from '../admin/adminUi'
+import { Banner, CancelBtn, FieldError, Modal } from '../admin/adminUi'
 import { genericError } from '../admin/adminUiUtils'
 
 // Hộp thoại vào ca / tan ca (26/12/2026: bỏ quét mã QR): nối Wi-Fi quán rồi bấm xác nhận.
 // Máy chủ kiểm tra: điện thoại đang dùng Wi-Fi quán đã lưu + là máy đã gắn với tài khoản (api/attendance.ts).
 // Mở bằng trình duyệt trên điện thoại → chỉ hướng dẫn cài / mở app (trình duyệt và app là 2 "máy" khác nhau).
-type Props = { action: 'IN' | 'OUT'; onClose: () => void; onDone: (a: Attendance) => void; onLogout: () => void }
+// UNSCHEDULED = xin vào ca đột xuất (không có ca trong lịch): cùng điều kiện + lý do, quản lý duyệt mới tính công.
+export type ClockAction = 'IN' | 'OUT' | 'UNSCHEDULED'
+type Props = { action: ClockAction; onClose: () => void; onDone: (a: Attendance) => void; onRequested: () => void; onLogout: () => void }
 
 export default function ClockDialog(props: Props) {
   return isPhoneBrowser() ? <OpenAppGuide action={props.action} onClose={props.onClose} /> : <ClockConfirm {...props} />
 }
 
-const titleOf = (action: 'IN' | 'OUT') => (action === 'IN' ? 'Vào ca' : 'Tan ca')
+const TITLE: Record<ClockAction, string> = { IN: 'Vào ca', OUT: 'Tan ca', UNSCHEDULED: 'Xin vào ca đột xuất' }
 const submitCls = 'flex cursor-pointer items-center justify-center gap-space-xs rounded-lg bg-primary-container px-5 py-2.5 text-body-sm font-semibold text-on-primary hover:bg-primary disabled:cursor-wait disabled:opacity-60'
 
-function ClockConfirm({ action, onClose, onDone, onLogout }: Props) {
+function ClockConfirm({ action, onClose, onDone, onRequested, onLogout }: Props) {
+  const asking = action === 'UNSCHEDULED'
+  const [reason, setReason] = useState('')
+  const [reasonErr, setReasonErr] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function submit() {
     if (busy) return
+    if (asking && reason.trim().length < 3) return setReasonErr('Ghi lý do (tối thiểu 3 ký tự).')
+    setReasonErr(undefined)
     setBusy(true)
     setError(null)
     try {
-      onDone(await clockAttendance(action))
+      if (action === 'UNSCHEDULED') {
+        await requestUnscheduled(reason.trim())
+        onRequested()
+      } else onDone(await clockAttendance(action))
     } catch (err) {
       if (err instanceof ApiError && err.code === 'UNAUTHENTICATED') {
         clearTokens()
@@ -42,9 +52,9 @@ function ClockConfirm({ action, onClose, onDone, onLogout }: Props) {
 
   return (
     <Modal
-      title={titleOf(action)}
-      subtitle="Chấm công bằng Wi-Fi của quán"
-      icon={action === 'IN' ? 'login' : 'logout'}
+      title={TITLE[action]}
+      subtitle={asking ? 'Bạn không có ca trong lịch giờ này' : 'Chấm công bằng Wi-Fi của quán'}
+      icon={action === 'OUT' ? 'logout' : 'login'}
       iconCls="bg-primary-container text-on-primary"
       onClose={onClose}
       onSubmit={(e) => {
@@ -55,12 +65,22 @@ function ClockConfirm({ action, onClose, onDone, onLogout }: Props) {
         <>
           <CancelBtn onClose={onClose} label="Đóng" />
           <button type="submit" disabled={busy} className={submitCls}>
-            {busy ? 'Đang ghi nhận…' : error ? 'Thử lại' : `Xác nhận ${titleOf(action).toLowerCase()}`}
+            {busy ? (asking ? 'Đang gửi…' : 'Đang ghi nhận…') : error ? 'Thử lại' : asking ? 'Gửi quản lý duyệt' : `Xác nhận ${TITLE[action].toLowerCase()}`}
           </button>
         </>
       }
     >
       <Banner msg={error} />
+      {asking && (
+        <>
+          <p className="text-body-sm text-on-surface-variant">Quản lý duyệt xong mới tính công, giờ vào ca tính từ lúc bạn gửi. Không được duyệt thì không tính công.</p>
+          <label className="block space-y-1 text-body-sm font-semibold text-on-surface">
+            Lý do
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={300} placeholder="Vd: quản lý gọi vào làm thay người nghỉ" aria-describedby="unscheduled-reason-err" className="w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none" />
+          </label>
+          <FieldError id="unscheduled-reason-err" msg={reasonErr} />
+        </>
+      )}
       <ul className="space-y-space-sm text-body-sm text-on-surface">
         <li className="flex items-start gap-space-sm">
           <Icon name="wifi" size={20} className="text-primary" /> Điện thoại đang nối Wi-Fi của quán, không dùng 4G.
@@ -73,11 +93,11 @@ function ClockConfirm({ action, onClose, onDone, onLogout }: Props) {
   )
 }
 
-function OpenAppGuide({ action, onClose }: { action: 'IN' | 'OUT'; onClose: () => void }) {
+function OpenAppGuide({ action, onClose }: { action: ClockAction; onClose: () => void }) {
   const mode = useInstallMode()
   return (
     <Modal
-      title={titleOf(action)}
+      title={TITLE[action]}
       subtitle="Hãy chấm công trong ứng dụng đã cài"
       icon="install_mobile"
       iconCls="bg-primary-container text-on-primary"

@@ -6,6 +6,7 @@ import { startRedemptionExpiryJob } from './jobs/redemption-expiry.job.js';
 import { startReportScheduleJob } from './jobs/report-schedule.job.js';
 import { startTierDowngradeJob } from './jobs/tier-downgrade.job.js';
 import { startAlertJob } from './jobs/alert.job.js';
+import { startShiftSwapJob } from './services/shiftSwap.service.js';
 import { initRealtime } from './sockets/index.js';
 
 const PORT = process.env.PORT || 5001;
@@ -29,6 +30,8 @@ connectDB()
     startTierDowngradeJob();
     // Cảnh báo bất thường cho Admin (F1)
     startAlertJob();
+    // Đổi ca quá hạn duyệt → huỷ, lịch giữ nguyên
+    startShiftSwapJob();
   })
   .catch((err) => {
     console.error('Không kết nối được MongoDB:', err.message);

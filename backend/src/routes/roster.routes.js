@@ -5,7 +5,11 @@ import { asyncHandler } from '../middlewares/errorHandler.js';
 import { validate } from '../middlewares/validate.js';
 import * as c from '../controllers/roster.controller.js';
 import {
+  approveSwapSchema,
   assignSchema,
+  createSwapSchema,
+  rejectSwapSchema,
+  swapOptionsQuerySchema,
   publishSchema,
   shiftStaffParamsSchema,
   weekQuerySchema,
@@ -27,8 +31,24 @@ router.get('/signup', authenticate, asyncHandler(c.signup));
 router.post('/signup', authenticate, validate({ body: signupSchema }), asyncHandler(c.signUp));
 router.delete('/signup/:shiftId', authenticate, validate({ params: shiftIdParamsSchema }), asyncHandler(c.cancelSignUp));
 
-router.use(authenticate, authorize('shift.manage'));
 const byId = { params: idParamsSchema };
+// Đổi ca (26/12/2026): nhân viên gửi, người được mời trả lời; quản lý / chủ quán duyệt ở dưới
+router.get('/swaps', authenticate, asyncHandler(c.mySwaps));
+router.get('/swaps/options', authenticate, validate({ query: swapOptionsQuerySchema }), asyncHandler(c.swapOptions));
+router.post('/swaps', authenticate, validate({ body: createSwapSchema }), asyncHandler(c.createSwap));
+router.post('/swaps/:id/accept', authenticate, validate(byId), asyncHandler(c.acceptSwap));
+router.post('/swaps/:id/decline', authenticate, validate(byId), asyncHandler(c.declineSwap));
+router.post('/swaps/:id/cancel', authenticate, validate(byId), asyncHandler(c.cancelSwap));
+
+router.use(authenticate, authorize('shift.manage'));
+router.get('/swaps/review', asyncHandler(c.swapReviews));
+router.post('/swaps/:id/approve', validate({ ...byId, body: approveSwapSchema }), asyncHandler(c.approveSwap));
+router.post('/swaps/:id/reject', validate({ ...byId, body: rejectSwapSchema }), asyncHandler(c.rejectSwap));
+
+// Duyệt làm 2 ca trong 1 ngày (27/12/2026)
+router.get('/double-shifts', asyncHandler(c.doubleRequests));
+router.post('/double-shifts/:shiftId/:userId/approve', validate({ params: shiftStaffParamsSchema }), asyncHandler(c.approveDouble));
+router.post('/double-shifts/:shiftId/:userId/reject', validate({ params: shiftStaffParamsSchema, body: rejectSwapSchema }), asyncHandler(c.rejectDouble));
 
 // Đợt 4: xếp lịch tuần (chỗ trống, đổi người), chốt lịch
 router.get('/week', validate({ query: weekQuerySchema }), asyncHandler(c.weekBoard));

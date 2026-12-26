@@ -8,6 +8,7 @@ import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { fmtTime } from '../customer/format'
+import { DoubleReview, SwapReview } from '../staff/ShiftSwap'
 import WeekGrid, { ChangeCountdown } from '../staff/WeekGrid'
 import { addDays, dayMonth, fmtDuration, weekdayOf } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
@@ -57,7 +58,7 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
     board.reload()
   })
 
-  async function run(fn: () => Promise<WeekBoard>, ok: (b: WeekBoard) => string) {
+  async function run(fn: () => Promise<WeekBoard>, ok: (b: WeekBoard) => string, onDouble?: () => void) {
     setBusy(true)
     setMsg(null)
     try {
@@ -71,7 +72,8 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
         onLogout()
         return false
       }
-      setMsg({ text: genericError(err), bad: true })
+      if (onDouble && err instanceof ApiError && err.details[0]?.reason === 'DOUBLE_SHIFT') onDouble()
+      else setMsg({ text: genericError(err), bad: true })
       setFresh(null)
       board.reload()
       return false
@@ -130,6 +132,20 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
           </p>
         )}
 
+        <DoubleReview
+          onLogout={onLogout}
+          onChanged={() => {
+            setFresh(null)
+            board.reload()
+          }}
+        />
+        <SwapReview
+          onLogout={onLogout}
+          onChanged={() => {
+            setFresh(null)
+            board.reload()
+          }}
+        />
         {data && (
           <section aria-label="Tổng hợp tuần" className={`${card} flex flex-wrap items-center justify-between gap-space-md`}>
             <div className="space-y-1">
@@ -195,8 +211,8 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
           loading={!staff.data && !staff.error}
           busy={busy}
           onClose={() => setPick(null)}
-          onPick={async (u) => {
-            const ok = await run(() => assignRosterStaff(pick.shift.id, u.id, pick.slot.positionId), () => `Đã xếp ${u.fullName ?? 'nhân viên'} vào ${pick.slot.positionName} – ${label(pick.shift, pick.date)}.`)
+          onPick={async (u, allowDouble, onDouble) => {
+            const ok = await run(() => assignRosterStaff(pick.shift.id, u.id, pick.slot.positionId, allowDouble), () => `Đã xếp ${u.fullName ?? 'nhân viên'} vào ${pick.slot.positionName} – ${label(pick.shift, pick.date)}.`, onDouble)
             if (ok) setPick(null)
           }}
         />
@@ -261,7 +277,8 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
   )
 }
 
-function PickStaff({ pick, board, staff, loading, busy, onClose, onPick }: { pick: Pick; board: WeekBoard; staff: ClockStaff[]; loading: boolean; busy: boolean; onClose: () => void; onPick: (u: ClockStaff) => void }) {
+function PickStaff({ pick, board, staff, loading, busy, onClose, onPick }: { pick: Pick; board: WeekBoard; staff: ClockStaff[]; loading: boolean; busy: boolean; onClose: () => void; onPick: (u: ClockStaff, allowDouble: boolean, onDouble: () => void) => void }) {
+  const [confirmId, setConfirmId] = useState<string | null>(null) // người đã có ca trong ngày: bấm lần 2 mới xếp
   // Ca của từng người trong tuần (để gợi ý trùng giờ, số ca)
   const all = board.days.flatMap((d) => d.shifts.map((s) => ({ s, date: d.date })))
   const shiftsOf = (id: string) => all.filter(({ s }) => s.slots.some((sl) => sl.taken.some((t) => t.id === id)))
@@ -272,9 +289,10 @@ function PickStaff({ pick, board, staff, loading, busy, onClose, onPick }: { pic
       const mine = shiftsOf(u.id)
       const clash = mine.find(({ s }) => Date.parse(s.startAt) < endMs(target) && Date.parse(target.startAt) < endMs(s))
       const minutes = mine.filter(({ s }) => s.endAt).reduce((m, { s }) => m + Math.round((endMs(s) - Date.parse(s.startAt)) / 60000), 0)
-      return { u, count: mine.length, minutes, clash }
+      const same = mine.find((x) => x.date === pick.date)
+      return { u, count: mine.length, minutes, clash, same }
     })
-    .sort((a, b) => Number(!!a.clash) - Number(!!b.clash) || a.count - b.count)
+    .sort((a, b) => Number(!!a.clash) - Number(!!b.clash) || Number(!!a.same) - Number(!!b.same) || a.count - b.count)
   return (
     <Modal
       title="Xếp người vào ca"
@@ -288,16 +306,20 @@ function PickStaff({ pick, board, staff, loading, busy, onClose, onPick }: { pic
       {loading && <p className="text-body-sm text-on-surface-variant">Đang tải nhân viên…</p>}
       {!loading && rows.length === 0 && <p className="text-body-sm text-on-surface-variant">Không còn nhân viên nào để xếp.</p>}
       <ul aria-label="Chọn nhân viên" className="max-h-80 divide-y divide-surface-container overflow-y-auto">
-        {rows.map(({ u, count, minutes, clash }) => (
+        {rows.map(({ u, count, minutes, clash, same }) => (
           <li key={u.id} className="flex items-center justify-between gap-space-sm py-space-xs">
             <div className="min-w-0">
               <p className="truncate text-body-sm font-semibold text-on-surface">{u.fullName ?? 'Nhân viên'}</p>
               <p className="text-caption text-on-surface-variant">
-                {clash ? `Trùng giờ: ${clash.s.name} ${weekdayOf(clash.date).toLowerCase()}` : count ? `Đã có ${count} ca tuần này${minutes ? ` · ${fmtDuration(minutes)}` : ''}` : 'Chưa có ca tuần này'}
+                {clash ? `Trùng giờ: ${clash.s.name} ${weekdayOf(clash.date).toLowerCase()}` : confirmId === u.id ? 'Đã có ca trong ngày này. Bấm "Xếp ca thứ 2" nếu vẫn muốn xếp.' : same ? `Đã có ${same.s.name} trong ngày này` : count ? `Đã có ${count} ca tuần này${minutes ? ` · ${fmtDuration(minutes)}` : ''}` : 'Chưa có ca tuần này'}
               </p>
             </div>
-            <button type="button" disabled={busy || !!clash} onClick={() => onPick(u)} aria-label={`Chọn ${u.fullName ?? 'nhân viên'}`} className={primaryBtn}>
-              Chọn
+            <button type="button" disabled={busy || !!clash}
+              onClick={() => (same && confirmId !== u.id ? setConfirmId(u.id) : onPick(u, confirmId === u.id, () => setConfirmId(u.id)))}
+              aria-label={`${confirmId === u.id ? 'Xếp ca thứ 2 cho' : 'Chọn'} ${u.fullName ?? 'nhân viên'}`}
+              className={`shrink-0 ${primaryBtn}`}
+            >
+              {confirmId === u.id ? 'Xếp ca thứ 2' : 'Chọn'}
             </button>
           </li>
         ))}

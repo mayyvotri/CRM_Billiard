@@ -32,6 +32,8 @@ const clockAt = (u, action, t) => clock(actor(u), { action }, t, { ip: IP, devic
 const reasonIs = (reason) => (e) => e.details?.[0]?.reason === reason;
 const plan = (start, end, staffIds, o = {}) =>
   Shift.create({ name: 'Ca tối', shiftDate: new Date(start.getTime() + 7 * HOUR).toISOString().slice(0, 10), startAt: start, plannedStartAt: start, plannedEndAt: end, staffIds, scheduledBy: boss._id, status: 'SCHEDULED', ...o });
+// Ca đang diễn ra theo giờ thật (cho test gọi API)
+const planNow = (staffIds) => plan(new Date(Date.now() - HOUR), new Date(Date.now() + 5 * HOUR), staffIds);
 
 describe('Chấm công bằng Wi-Fi quán', () => {
   before(startTestDB);
@@ -50,6 +52,7 @@ describe('Chấm công bằng Wi-Fi quán', () => {
   });
 
   it('API: vào ca → đang làm; vào lần nữa 409; tan ca → CLOSED; tan ca lần nữa 409', async () => {
+    await planNow([staff._id]);
     const inRes = await post(staff, { action: 'IN' });
     assert.equal(inRes.status, 200);
     assert.equal(inRes.body.data.status, 'OPEN');
@@ -64,6 +67,7 @@ describe('Chấm công bằng Wi-Fi quán', () => {
   });
 
   it('bấm nhiều lần cùng lúc → chỉ 1 lượt vào ca', async () => {
+    await planNow([staff._id]);
     const res = await Promise.all([1, 2, 3].map(() => post(staff, { action: 'IN' })));
     assert.deepEqual(res.map((r) => r.status).sort(), [200, 409, 409]);
     assert.equal(await Attendance.countDocuments(), 1);
@@ -99,18 +103,17 @@ describe('Chấm công bằng Wi-Fi quán', () => {
     assert.deepEqual((await Attendance.find().lean()).map((x) => x.earlyMinutes), [0, 0]);
   });
 
-  it('ca đêm qua 0h vẫn tính công cho ngày của ca; làm ngoài lịch thì shiftId = null', async () => {
+  it('ca đêm qua 0h vẫn tính công cho ngày của ca', async () => {
     const start = at('2026-12-22T16:30:00.000Z'); // 23:30 giờ VN ngày 22
     await plan(start, at('2026-12-22T21:00:00.000Z'), [staff._id]);
     const a = await clockAt(staff, 'IN', new Date(start.getTime() + 40 * MIN));
     assert.equal(a.workDate, '2026-12-22');
-    const b = await clockAt(other, 'IN', new Date(start.getTime() + 40 * MIN));
-    assert.equal(b.workDate, '2026-12-23');
-    assert.equal(b.shiftId, null);
   });
 
   it('quên tan ca quá 16 giờ: tan ca bị từ chối, hôm sau vẫn vào ca được, lượt cũ thành MISSING_OUT', async () => {
     const t = at('2026-12-21T02:00:00.000Z');
+    await plan(t, new Date(t.getTime() + 7 * HOUR), [staff._id, other._id]);
+    await plan(new Date(t.getTime() + 24 * HOUR), new Date(t.getTime() + 31 * HOUR), [other._id]);
     await clockAt(staff, 'IN', t);
     await assert.rejects(clockAt(staff, 'OUT', new Date(t.getTime() + 17 * HOUR)), reasonIs('MISSING_OUT'));
     await clockAt(other, 'IN', t);
@@ -162,6 +165,8 @@ describe('Chấm công bằng Wi-Fi quán', () => {
     await User.updateOne({ _id: other._id }, { storeId: s2._id });
     // Wi-Fi của quán nào chỉ dùng cho quán đó
     await runWithStore(s1._id, saveWifi);
+    await runWithStore(s1._id, () => planNow([staff._id]));
+    await runWithStore(s2._id, () => planNow([other._id]));
     assert.equal((await post(staff, { action: 'IN' })).status, 200);
     assert.equal((await post(other, { action: 'IN' })).body.error.details[0].reason, 'STORE_WIFI_NOT_SET');
     await runWithStore(s2._id, saveWifi);

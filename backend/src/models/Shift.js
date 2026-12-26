@@ -47,6 +47,17 @@ const assignmentSchema = new mongoose.Schema(
   { _id: false },
 );
 
+// Xin làm ca thứ 2 trong cùng 1 ngày (27/12/2026): chờ quản lý duyệt, CHƯA có lịch và chưa giữ chỗ. Duyệt → thành assignment, từ chối / rút lại → xoá dòng.
+const doubleRequestSchema = new mongoose.Schema(
+  {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    positionId: { type: mongoose.Schema.Types.ObjectId, ref: 'WorkPosition', required: true },
+    reason: { type: String, default: null },
+    at: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
 const shiftSchema = new mongoose.Schema(
   {
     // Mã ca CA-YYYYMMDD-NN (bộ đếm theo ngày VN); ca cũ có thể chưa có mã
@@ -68,6 +79,7 @@ const shiftSchema = new mongoose.Schema(
     weekStart: { type: String, default: null },
     slots: { type: [slotSchema], default: undefined },
     assignments: { type: [assignmentSchema], default: undefined },
+    doubleRequests: { type: [doubleRequestSchema], default: undefined },
   },
   { timestamps: true, collection: 'shifts' },
 );

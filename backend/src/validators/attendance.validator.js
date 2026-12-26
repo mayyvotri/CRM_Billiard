@@ -21,6 +21,9 @@ export const correctionSchema = z
   })
   .strict();
 
+// Xin vào ca đột xuất (không có ca trong lịch)
+export const unscheduledSchema = z.object({ reason }).strict();
+
 export const requestIdParamsSchema = z.object({ id: z.string().regex(objectIdRe, 'Mã yêu cầu không hợp lệ') });
 // Wi-Fi cố định của quán: tên gợi nhớ (vd "Wi-Fi tầng 1"); mạng lấy từ địa chỉ của máy đang gọi, không nhận từ client
 export const storeWifiSchema = z

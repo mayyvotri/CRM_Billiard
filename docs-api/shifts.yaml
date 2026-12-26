@@ -154,6 +154,7 @@ paths:
                 startAt: { type: string, format: date-time }
                 plannedEndAt: { type: string, format: date-time, description: Phải sau startAt }
                 staffIds: { type: array, items: { type: string }, minItems: 1, maxItems: 20 }
+                allowDouble: { type: boolean, description: 'Có nhân viên đã có ca trong ngày: thiếu cờ này → 409 INVALID_STATE (DOUBLE_SHIFT)' }
       responses:
         '201': { description: Đã xếp ca (status SCHEDULED), content: { application/json: { schema: { type: object, properties: { success: { const: true }, data: { $ref: '#/components/schemas/Shift' } } } } } }
         '400': { $ref: '#/components/responses/ValidationError' }

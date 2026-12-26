@@ -26,7 +26,7 @@ export const inputCls = (invalid = false) =>
 export function adminNotificationTarget(
   n: { type: string; referenceType: string | null },
   isBoss: boolean,
-): 'pointApprovals' | 'points' | 'rewards' | 'campaigns' | 'shiftBoard' | null {
+): 'pointApprovals' | 'points' | 'rewards' | 'campaigns' | 'shiftBoard' | 'rosterWeek' | 'shiftSwap' | 'mySchedule' | null {
   switch (n.referenceType) {
     case 'POINT_ADJUSTMENT_REQUEST':
       return isBoss ? 'pointApprovals' : null
@@ -40,6 +40,12 @@ export function adminNotificationTarget(
     case 'ATTENDANCE_DEVICE':
     case 'ATTENDANCE_REQUEST':
       return n.type === 'APPROVAL' ? 'shiftBoard' : null
+    // Đổi ca: quản lý duyệt ở Xếp lịch tuần; nhân viên xem / trả lời ở màn Đổi ca
+    case 'SHIFT_SWAP':
+      return n.type === 'APPROVAL' ? 'rosterWeek' : 'shiftSwap'
+    // Làm 2 ca trong ngày: quản lý duyệt ở Xếp lịch tuần; nhân viên xem lịch của mình
+    case 'DOUBLE_SHIFT':
+      return n.type === 'APPROVAL' ? 'rosterWeek' : 'mySchedule'
   }
   return null
 }

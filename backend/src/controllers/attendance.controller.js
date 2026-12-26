@@ -11,6 +11,9 @@ const wifiCtx = (req) => ({ actor: req.user, requestId: req.id, ip: clientIp(req
 export async function clock(req, res) {
   return sendSuccess(res, await attendanceService.clock(req.user, req.validated.body, new Date(), clockCtx(req)));
 }
+export async function unscheduled(req, res) {
+  return sendSuccess(res, await attendanceService.requestUnscheduled(req.user, req.validated.body, new Date(), clockCtx(req)), { status: 201 });
+}
 export async function myToday(req, res) {
   return sendSuccess(res, await attendanceService.getMyToday(req.user));
 }

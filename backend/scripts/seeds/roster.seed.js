@@ -47,9 +47,12 @@ const SIGNUPS = [
   ['quan', 1, 7, P.khu, 'MANAGER'],
 ];
 
+// Xin làm ca thứ 2 trong ngày, chờ duyệt (27/12/2026): Huy đã có Ca tối thứ 2, xin thêm Ca sáng thứ 2
+const DOUBLES = [['huy', 0, 1, P.khu, 'Muốn làm thêm giờ']];
+
 export default {
   name: 'roster',
-  description: 'Thiết lập ca + lịch tuần sau: 2 vị trí, 4 ca mẫu (thường / tới hết khách / qua đêm / chưa định biên), số người theo thứ; Huy, Quân đã đăng ký vài ca (có chỗ đã hết)',
+  description: 'Thiết lập ca + lịch tuần sau: 2 vị trí, 4 ca mẫu (thường / tới hết khách / qua đêm / chưa định biên), số người theo thứ; Huy, Quân đã đăng ký vài ca (có chỗ đã hết), Huy xin làm 2 ca thứ 2 (chờ duyệt)',
   dependsOn: ['users'],
 
   async seed({ now }) {
@@ -74,6 +77,7 @@ export default {
         const assignments = SIGNUPS.filter(([email, i, w]) => i === ti && w === wd && idOf[email]).map(([email, , , positionId, source]) => ({
           userId: idOf[email], positionId, source, at: new Date(now),
         }));
+        const doubleRequests = DOUBLES.filter(([email, i, w]) => i === ti && w === wd && idOf[email]).map(([email, , , positionId, reason]) => ({ userId: idOf[email], positionId, reason, at: new Date(now) }));
         signups += assignments.length;
         shifts += 1;
         await Shift.findOneAndUpdate(
@@ -81,7 +85,7 @@ export default {
           {
             $set: {
               shiftDate: day, name: t.name, startAt: start, plannedStartAt: start, plannedEndAt: end, untilClose: !t.endTime,
-              templateId: t._id, weekStart, slots, assignments, staffIds: assignments.map((a) => a.userId),
+              templateId: t._id, weekStart, slots, assignments, doubleRequests, staffIds: assignments.map((a) => a.userId),
               scheduledBy: idOf.quan ?? null, status: 'SCHEDULED',
             },
           },

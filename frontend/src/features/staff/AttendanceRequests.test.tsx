@@ -23,7 +23,7 @@ beforeEach(() => {
   items = [rec(), rec({ id: 'a2', workDate: '2026-12-19', status: 'CLOSED', checkOutAt: '2026-12-19T17:00:00.000Z', workedMinutes: 435, overtimeMinutes: 45, flags: ['OVERTIME_PENDING'] })]
   myRequests = []
   server.use(
-    http.get('/api/v1/attendance/me/today', () => ok({ serverTime: new Date().toISOString(), current: null, records: [], nextShift: null })),
+    http.get('/api/v1/attendance/me/today', () => ok({ serverTime: new Date().toISOString(), current: null, records: [], canCheckIn: true, unscheduled: null, nextShift: null })),
     http.get('/api/v1/attendance/me', () => ok({ month: '2026-12', summary: { workDays: 1, workedMinutes: 435, lateCount: 0, lateMinutes: 0, earlyCount: 0, missingCount: 1 }, items })),
     http.get('/api/v1/attendance/requests/me', () => ok(myRequests)),
     http.get('/api/v1/shifts/my-week', () => ok({ weekStart: '2026-12-21', weekEnd: '2026-12-27', totalMinutes: 0, days: [] })),

@@ -30,6 +30,8 @@ beforeEach(() => {
     http.get('/api/v1/attendance/staff', () => ok(clockStaff)),
     http.get('/api/v1/notifications', () => ok([], { page: 1, limit: 5, total: 0, unread: 0 })),
     http.get('/api/v1/attendance/requests', () => ok([], { pending: 0 })),
+    http.get('/api/v1/roster/swaps/review', () => ok([])),
+    http.get('/api/v1/roster/double-shifts', () => ok([])),
   )
 })
 
@@ -59,6 +61,29 @@ describe('Lịch & Chấm công (chủ quán)', () => {
     await user.click(within(dlg).getByRole('button', { name: 'Lưu ca' }))
     expect(await screen.findByText('Ca đêm')).toBeInTheDocument()
     expect(body).toEqual({ name: 'Ca đêm', startAt: vnToIso(today, '22:00'), plannedEndAt: vnToIso(addDays(today, 1), '02:00'), staffIds: ['s1'] })
+  })
+
+  it('xếp ca thứ 2 trong ngày: máy chủ hỏi lại, bấm "Vẫn xếp ca thứ 2" mới lưu; đổi người → hỏi lại từ đầu', async () => {
+    const sent: { allowDouble?: boolean }[] = []
+    server.use(
+      http.post('/api/v1/shifts', async ({ request }) => {
+        const b = (await request.json()) as { allowDouble?: boolean }
+        sent.push(b)
+        return b.allowDouble ? ok(shift) : HttpResponse.json({ success: false, error: { code: 'INVALID_STATE', message: 'Lê Mai đã có ca trong ngày này', details: [{ reason: 'DOUBLE_SHIFT' }] } }, { status: 409 })
+      }),
+    )
+    const { user } = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Xếp ca' }))
+    const dlg = screen.getByRole('dialog', { name: 'Xếp ca làm việc' })
+    await user.click(await within(dlg).findByRole('checkbox', { name: /Lê Mai/ }))
+    await user.click(within(dlg).getByRole('button', { name: 'Lưu ca' }))
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('Lê Mai đã có ca trong ngày này')
+    const other = within(dlg).getByRole('checkbox', { name: /Nguyễn Quân/ })
+    await user.click(other)
+    expect(within(dlg).getByRole('button', { name: 'Lưu ca' })).toBeInTheDocument()
+    await user.click(other)
+    await user.click(within(dlg).getByRole('button', { name: 'Vẫn xếp ca thứ 2' }))
+    await waitFor(() => expect(sent.map((b) => b.allowDouble)).toEqual([undefined, true]))
   })
 
   it('hủy ca: hỏi xác nhận rồi mới gọi DELETE', async () => {

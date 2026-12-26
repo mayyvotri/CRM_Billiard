@@ -15,6 +15,7 @@ import { addDays, dayMonth, fmtDuration, fmtRange, weekdayOf } from './workForma
 // Màn "Đăng ký lịch" (lịch tuần – Đợt 3, 23/12/2026): thứ 2 – thứ 7 nhân viên chọn chỗ (ca + vị trí) cho tuần sau.
 // Bảng tuần (WeekGrid): bấm ô + → xác nhận làm ca → có lịch luôn, ai trước được trước. Có 10 phút để huỷ, sau đó giữ nguyên.
 // Chủ nhật khoá, quản lý xếp chỗ còn trống.
+// Mỗi ngày 1 ca (27/12/2026): chọn ca thứ 2 trong ngày → gửi quản lý duyệt, duyệt rồi mới có lịch.
 // Người khác đăng ký / huỷ → máy chủ gửi "roster:changed" → tải lại để thấy số chỗ còn lại mới nhất.
 
 type Props = {
@@ -31,6 +32,8 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
   const data = fresh ?? loaded
   const [busy, setBusy] = useState(false)
   const [pick, setPick] = useState<{ shift: SignupShift; slot: SignupSlot; date: string } | null>(null) // ô + vừa bấm, chờ xác nhận
+  const [forceDouble, setForceDouble] = useState(false) // máy chủ báo đã có ca khác trong ngày (ca xếp tay không có trên bảng này)
+  const [reason, setReason] = useState('')
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null)
   // Người khác vừa đăng ký / huỷ → tải lại (bỏ kết quả cũ của mình để lấy số chỗ mới nhất)
   useSocketEvent('roster:changed', () => {
@@ -38,7 +41,7 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
     reload()
   })
 
-  async function act(fn: () => Promise<SignupWeek>, ok: string) {
+  async function act(fn: () => Promise<SignupWeek>, ok: string, onDouble?: () => void) {
     setBusy(true)
     setMsg(null)
     try {
@@ -50,7 +53,8 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
         onLogout()
         return
       }
-      setMsg({ text: genericError(err), bad: true })
+      if (onDouble && err instanceof ApiError && err.details[0]?.reason === 'DOUBLE_SHIFT') onDouble()
+      else setMsg({ text: genericError(err), bad: true })
       // Chỗ vừa hết / đã khoá → tải lại để thấy tình trạng mới
       setFresh(null)
       reload()
@@ -61,6 +65,15 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
 
   const empty = !!data && data.days.every((d) => d.shifts.length === 0)
   const label = (s: SignupShift, date: string) => `${s.name} ${weekdayOf(date).toLowerCase()} ${dayMonth(date)}`
+  // Ca mình đã có trong ngày của ô vừa bấm → ca này là ca thứ 2
+  const first = pick && data?.days.find((d) => d.date === pick.date)?.shifts.find((s) => s.myPositionId && s.id !== pick.shift.id)
+  const isDouble = !!first || forceDouble
+  const waiting = data?.days.flatMap((d) => d.shifts.filter((s) => s.myRequestPositionId).map((s) => ({ s, date: d.date }))) ?? []
+  const openPick = (p: NonNullable<typeof pick>, double = false) => {
+    setReason('')
+    setForceDouble(double)
+    setPick(p)
+  }
   return (
     <StaffLayout page="shiftSignup" user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
@@ -91,6 +104,29 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
               {data.mine.minutes > 0 && ` · ${fmtDuration(data.mine.minutes)}`}
               {data.mine.untilCloseCount > 0 && ` (+ ${data.mine.untilCloseCount} ca tới hết khách)`}
             </p>
+            {waiting.length > 0 && (
+              <section aria-label="Chờ duyệt làm 2 ca" className="space-y-space-xs rounded-xl bg-tertiary-fixed px-space-md py-2.5 text-body-sm text-on-tertiary-fixed-variant">
+                <p className="font-semibold">Chờ quản lý duyệt làm 2 ca trong ngày (chưa có lịch, chưa giữ chỗ)</p>
+                <ul className="space-y-space-xs">
+                  {waiting.map(({ s, date }) => (
+                    <li key={s.id} className="flex flex-wrap items-center justify-between gap-space-sm">
+                      <span>
+                        {label(s, date)} · {fmtRange(s.startAt, s.endAt)} · {s.slots.find((sl) => sl.positionId === s.myRequestPositionId)?.positionName}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={`Rút lại ${label(s, date)}`}
+                        onClick={() => void act(() => cancelShiftSignup(s.id), `Đã rút lại yêu cầu làm ${label(s, date)}.`)}
+                        className="min-h-10 cursor-pointer rounded-lg bg-surface-container-high px-3 py-1.5 font-semibold text-on-surface disabled:opacity-60"
+                      >
+                        Rút lại
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {empty && (
               <div role="alert" className="flex flex-wrap items-center justify-between gap-space-sm rounded-xl bg-tertiary-fixed px-space-md py-2.5 text-body-sm text-on-tertiary-fixed-variant">
                 <p>Quán chưa nhập số người cần cho từng ca nên chưa có ô + để đăng ký.{user.canManageShifts ? '' : ' Hãy báo quản lý vào "Thiết lập ca".'}</p>
@@ -106,8 +142,8 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
               days={data.days}
               baseRows={empty ? data.templates : undefined}
               pickLabel="Đăng ký"
-              canPick={(s) => data.status === 'OPEN' && !s.myPositionId && !busy}
-              onPick={(shift, slot, date) => setPick({ shift, slot, date })}
+              canPick={(s) => data.status === 'OPEN' && !s.myPositionId && !s.myRequestPositionId && !busy}
+              onPick={(shift, slot, date) => openPick({ shift, slot, date })}
               personFooter={(t, s, sl, date) =>
                 t.mine && (
                   <ChangeCountdown until={t.changeUntil} fallback={<span className="mt-1 text-caption font-semibold text-on-surface">Ca của bạn</span>}>
@@ -131,7 +167,7 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
       </div>
       {pick && (
         <Modal
-          title="Làm ca này?"
+          title={isDouble ? 'Xin làm 2 ca trong ngày?' : 'Làm ca này?'}
           icon="event_available"
           iconCls="bg-primary-container text-on-primary"
           onClose={() => setPick(null)}
@@ -139,13 +175,18 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
             e.preventDefault()
             const p = pick
             setPick(null)
-            void act(() => signUpShift(p.shift.id, p.slot.positionId), `Đã đăng ký ${p.slot.positionName} – ${label(p.shift, p.date)}. Bạn có 10 phút để đổi ý.`)
+            if (isDouble) {
+              const why = reason.trim()
+              void act(() => signUpShift(p.shift.id, p.slot.positionId, why ? { reason: why } : {}), `Đã gửi quản lý duyệt: ${p.slot.positionName} – ${label(p.shift, p.date)}. Được duyệt thì ca này mới vào lịch.`)
+            } else {
+              void act(() => signUpShift(p.shift.id, p.slot.positionId), `Đã đăng ký ${p.slot.positionName} – ${label(p.shift, p.date)}. Bạn có 10 phút để đổi ý.`, () => openPick(p, true))
+            }
           }}
           footer={
             <>
               <CancelBtn onClose={() => setPick(null)} label="Để sau" />
               <button type="submit" className="cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary">
-                Xác nhận làm ca
+                {isDouble ? 'Gửi quản lý duyệt' : 'Xác nhận làm ca'}
               </button>
             </>
           }
@@ -153,7 +194,19 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
           <p className="text-body-sm text-on-surface">
             <b>{pick.slot.positionName}</b> – {label(pick.shift, pick.date)} ({fmtRange(pick.shift.startAt, pick.shift.endAt)}).
           </p>
-          <p className="text-body-sm text-on-surface-variant">Bạn có 10 phút để huỷ. Sau đó ca được giữ nguyên, cần đổi phải báo quản lý.</p>
+          {isDouble ? (
+            <>
+              <p className="text-body-sm text-on-surface-variant">
+                {first ? `Bạn đã có ${label(first, pick.date)}` : 'Bạn đã có ca khác trong ngày này'}. Mỗi ngày chỉ làm 1 ca, muốn làm thêm phải được quản lý duyệt. Trong lúc chờ, chỗ này chưa được giữ cho bạn.
+              </p>
+              <label className="block space-y-1 text-body-sm font-semibold text-on-surface">
+                Lý do (không bắt buộc)
+                <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={300} className="w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none" />
+              </label>
+            </>
+          ) : (
+            <p className="text-body-sm text-on-surface-variant">Bạn có 10 phút để huỷ. Sau đó ca được giữ nguyên, cần đổi phải báo quản lý.</p>
+          )}
         </Modal>
       )}
     </StaffLayout>
@@ -166,7 +219,7 @@ function StatusNote({ data }: { data: SignupWeek }) {
     data.status === 'NOT_OPEN'
       ? `Lịch tuần sau mở đăng ký vào ${weekdayOf(opens).toLowerCase()} ${dayMonth(opens)}. Tới hôm đó hãy vào đây chọn ca và vị trí.`
       : data.status === 'OPEN'
-        ? `Đang mở đăng ký tới hết thứ 7 (${dayMonth(addDays(data.weekStart, -2))}). Đăng ký xong có 10 phút để đổi ý, sau đó ca được giữ nguyên.`
+        ? `Đang mở đăng ký tới hết thứ 7 (${dayMonth(addDays(data.weekStart, -2))}). Đăng ký xong có 10 phút để đổi ý, sau đó ca được giữ nguyên. Mỗi ngày 1 ca, làm ca thứ 2 phải được quản lý duyệt.`
         : data.published
           ? 'Lịch tuần sau đã chốt. Lịch của bạn có trong mục Lịch làm việc; cần đổi hãy báo quản lý.'
           : 'Đã khoá đăng ký. Quản lý sẽ xếp các chỗ còn trống, cần đổi lịch hãy báo quản lý.'

@@ -11,6 +11,8 @@ export const signupSchema = z
   .object({
     shiftId: z.string({ error: 'Thiếu ca' }).regex(objectIdRe, 'Mã ca không hợp lệ'),
     positionId: z.string({ error: 'Thiếu vị trí' }).regex(objectIdRe, 'Mã vị trí không hợp lệ'),
+    requestDouble: z.boolean().optional(), // đã có ca trong ngày: gửi quản lý duyệt làm ca thứ 2
+    reason: z.string().trim().max(300, 'Lý do tối đa 300 ký tự').optional(),
   })
   .strict();
 export const shiftIdParamsSchema = z.object({ shiftId: z.string().regex(objectIdRe, 'Mã ca không hợp lệ') });
@@ -23,12 +25,22 @@ export const assignSchema = z
   .object({
     userId: z.string({ error: 'Chọn nhân viên' }).regex(objectIdRe, 'Mã nhân viên không hợp lệ'),
     positionId: z.string({ error: 'Thiếu vị trí' }).regex(objectIdRe, 'Mã vị trí không hợp lệ'),
+    allowDouble: z.boolean().optional(), // quản lý xác nhận xếp ca thứ 2 trong ngày
   })
   .strict();
 export const shiftStaffParamsSchema = z.object({
   shiftId: z.string().regex(objectIdRe, 'Mã ca không hợp lệ'),
   userId: z.string().regex(objectIdRe, 'Mã nhân viên không hợp lệ'),
 });
+
+// Đổi ca (26/12/2026)
+const id24 = (what) => z.string({ error: `Thiếu ${what}` }).regex(objectIdRe, `Mã ${what} không hợp lệ`);
+export const swapOptionsQuerySchema = z.object({ shiftId: id24('ca').optional() });
+export const createSwapSchema = z
+  .object({ shiftId: id24('ca của bạn'), targetUserId: id24('nhân viên'), targetShiftId: id24('ca muốn đổi'), reason: z.string().trim().max(300, 'Lý do tối đa 300 ký tự').optional() })
+  .strict();
+export const approveSwapSchema = z.object({ note: z.string().trim().max(300, 'Ghi chú tối đa 300 ký tự').optional() }).strict();
+export const rejectSwapSchema = z.object({ note: z.string({ error: 'Vui lòng nhập lý do' }).trim().min(3, 'Lý do tối thiểu 3 ký tự').max(300, 'Lý do tối đa 300 ký tự') }).strict();
 
 export const idParamsSchema = z.object({ id: z.string().regex(objectIdRe, 'Mã không hợp lệ') });
 

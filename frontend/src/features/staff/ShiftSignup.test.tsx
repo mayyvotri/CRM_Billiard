@@ -96,6 +96,47 @@ describe('Đăng ký lịch tuần sau', () => {
     await waitFor(() => expect(deleted).toBe('s1'))
   })
 
+  it('ca thứ 2 trong ngày → hỏi gửi quản lý duyệt (kèm lý do); chờ duyệt thì hiện ở trên, rút lại được', async () => {
+    let body: unknown
+    let deleted = ''
+    const sang = { id: 's0', name: 'Ca sáng', startAt: '2026-12-28T01:00:00.000Z', endAt: '2026-12-28T09:00:00.000Z', untilClose: false, myPositionId: null, slots: [{ positionId: 'p2', positionName: 'Chạy khu', count: 1, left: 1, taken: [] }] }
+    current.days[0].shifts = [sang, { ...current.days[0].shifts[0], myPositionId: 'p2' }]
+    const sent = structuredClone(current)
+    sent.days[0].shifts[0].myRequestPositionId = 'p2'
+    server.use(
+      http.post('/api/v1/roster/signup', async ({ request }) => ((body = await request.json()), ok(sent, 201))),
+      http.delete('/api/v1/roster/signup/:id', ({ params }) => ((deleted = String(params.id)), ok(current))),
+    )
+    const user = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Đăng ký Chạy khu – Ca sáng thứ 2 28/12' }))
+    const dlg = screen.getByRole('dialog', { name: 'Xin làm 2 ca trong ngày?' })
+    expect(dlg).toHaveTextContent('Bạn đã có Ca tối thứ 2 28/12')
+    await user.type(within(dlg).getByLabelText(/Lý do/), 'Cần thêm giờ')
+    await user.click(within(dlg).getByRole('button', { name: 'Gửi quản lý duyệt' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Đã gửi quản lý duyệt')
+    expect(body).toEqual({ shiftId: 's0', positionId: 'p2', requestDouble: true, reason: 'Cần thêm giờ' })
+    expect(screen.getByRole('button', { name: 'Đăng ký Chạy khu – Ca sáng thứ 2 28/12' })).toBeDisabled()
+    const box = screen.getByRole('region', { name: 'Chờ duyệt làm 2 ca' })
+    expect(box).toHaveTextContent('Ca sáng thứ 2 28/12 · 08:00 – 16:00 · Chạy khu')
+    await user.click(within(box).getByRole('button', { name: 'Rút lại Ca sáng thứ 2 28/12' }))
+    await waitFor(() => expect(deleted).toBe('s0'))
+  })
+
+  it('máy chủ báo đã có ca khác trong ngày (ca xếp tay không có trên bảng) → chuyển sang hỏi gửi duyệt', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.post('/api/v1/roster/signup', async ({ request }) => {
+        bodies.push(await request.json())
+        return bodies.length === 1 ? fail(409, 'INVALID_STATE', 'Bạn đã có Ca phụ', 'DOUBLE_SHIFT') : ok(current, 201)
+      }),
+    )
+    const user = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Đăng ký Quầy – Ca khuya thứ 2 28/12' }))
+    await user.click(screen.getByRole('button', { name: 'Xác nhận làm ca' }))
+    await user.click(await screen.findByRole('button', { name: 'Gửi quản lý duyệt' }))
+    await waitFor(() => expect(bodies[1]).toEqual({ shiftId: 's2', positionId: 'p1', requestDouble: true }))
+  })
+
   it('hết 10 phút → nút huỷ tự mất, ghi "Ca của bạn"', async () => {
     current.days[0].shifts[1] = { ...current.days[0].shifts[1], myPositionId: 'p1', slots: [{ positionId: 'p1', positionName: 'Quầy', count: 1, left: 0, taken: [{ id: 'me', fullName: 'Lê Mai', mine: true, source: 'SIGNUP', changeLeftMs: 900 }] }] }
     renderPage()

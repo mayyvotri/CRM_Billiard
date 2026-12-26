@@ -38,9 +38,11 @@ beforeEach(() => {
   boardCalls = 0
   pending = [request('r1', { id: 's1', fullName: 'Lê Thị Mai' }), request('r2', { id: 'm1', fullName: 'Nguyễn Quân' })]
   server.use(
-    http.get('/api/v1/attendance/me/today', () => ok({ serverTime: new Date().toISOString(), current: null, records: [], nextShift: null })),
+    http.get('/api/v1/attendance/me/today', () => ok({ serverTime: new Date().toISOString(), current: null, records: [], canCheckIn: true, unscheduled: null, nextShift: null })),
     http.get('/api/v1/attendance/me', () => ok({ month: '2026-12', summary: { workDays: 0, workedMinutes: 0, lateCount: 0, lateMinutes: 0, earlyCount: 0, missingCount: 0 }, items: [] })),
     http.get('/api/v1/attendance/requests/me', () => ok([])),
+    http.get('/api/v1/roster/swaps/review', () => ok([])),
+    http.get('/api/v1/roster/double-shifts', () => ok([])),
     http.get('/api/v1/shifts/my-week', () => ok({ weekStart: '2026-12-21', weekEnd: '2026-12-27', totalMinutes: 0, days: [] })),
     http.get('/api/v1/notifications', () => ok([], { page: 1, limit: 5, total: 0, unread: 0 })),
     http.get('/api/v1/attendance', () => {
