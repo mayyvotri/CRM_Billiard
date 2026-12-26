@@ -13,7 +13,7 @@ import { DAY_STATUS, fmtOvertime, fmtRange } from './workFormat'
 // - Ca hôm nay: ô số đang làm / chưa vào ca / đi trễ / quên tan ca / đơn chờ duyệt (bấm → màn Quản lý chấm công)
 // - Nhân viên hôm nay: ai có ca, giờ ca, giờ vào / ra, trạng thái
 // - Đơn chờ duyệt: duyệt / từ chối ngay (đơn của chính mình → cần chủ quán duyệt)
-// Có người quét mã / gửi đơn → tự tải lại (Socket.IO "attendance:changed").
+// Có người chấm công / gửi đơn → tự tải lại (Socket.IO "attendance:changed").
 
 type Props = { meId: string; onLogout: () => void; onOpenBoard: () => void }
 

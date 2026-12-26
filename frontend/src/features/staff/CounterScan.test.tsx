@@ -208,18 +208,6 @@ describe('CounterScan – Quét QR / OTP tại quầy', () => {
     expect(card).toHaveTextContent('Đã trao quà')
   })
 
-  it('quét nhầm mã QR chấm công (DHCC.…) → không tra voucher, hướng dẫn chấm công ở Dashboard nhân viên', async () => {
-    const spy = vi.fn()
-    server.use(http.get('/api/v1/vouchers/by-code/:code', () => (spy(), err(403, 'FORBIDDEN', 'x'))))
-    const { user } = renderPage()
-    await user.click(screen.getByRole('button', { name: 'Bật camera quét QR' }))
-    await waitFor(() => expect(cam.start).toHaveBeenCalled())
-    cam.onDecode?.({ data: 'DHCC.6b28618161c548697b93524c.59370001.chuky' })
-    expect(await screen.findByText(/Đây là mã QR chấm công, không quét ở màn này/)).toHaveTextContent('bấm "Vào ca" hoặc "Tan ca"')
-    expect(spy).not.toHaveBeenCalled()
-    expect(screen.queryByText(/chưa được cấp quyền/)).not.toBeInTheDocument()
-  })
-
   it('không bật được camera (chưa cho phép) → hướng dẫn nhập mã', async () => {
     cam.fail = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' })
     const { user } = renderPage()

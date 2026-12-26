@@ -198,7 +198,7 @@ export function toStaffDTO(user, profile, presence, viewer) {
     // COUNTER = tài khoản quầy, EMPLOYEE = nhân viên (chỉ STAFF). Ma trận quyền vẫn hiện quyền đã cấp;
     // tài khoản EMPLOYEE không dùng được quyền quầy (utils/permissions.js)
     staffType: staffTypeOf(user),
-    // Máy chấm công đã gắn (không trả mã máy): null = chưa gắn, lần chấm / hiện mã sau sẽ gắn máy đó
+    // Máy chấm công đã gắn (không trả mã máy): null = chưa gắn, lần chấm sau sẽ gắn máy đó
     attendanceDevice: user.attendanceDevice?.hash ? { label: user.attendanceDevice.label ?? null, boundAt: user.attendanceDevice.boundAt?.toISOString() ?? null } : null,
     permissions: effectivePermissions(user),
     extraPermissions: [...(user.permissions ?? [])].sort(),

@@ -64,8 +64,8 @@ describe('Dashboard quản lý', () => {
     expect(within(menu).getByRole('button', { name: 'Dashboard quản lý' })).toBeInTheDocument()
     expect(within(menu).queryByRole('button', { name: 'Dashboard nhân viên' })).not.toBeInTheDocument()
     expect(within(menu).getByRole('button', { name: 'Quản lý chấm công' })).toBeInTheDocument()
-    // Quản lý hiện mã QR cho nhân viên quét + quản lý tài khoản nhân viên (23/12/2026)
-    expect(within(menu).getByRole('button', { name: 'Mã QR chấm công' })).toBeInTheDocument()
+    // 26/12/2026: bỏ mã QR chấm công
+    expect(within(menu).queryByRole('button', { name: 'Mã QR chấm công' })).not.toBeInTheDocument()
     expect(within(menu).getByRole('button', { name: 'Tài khoản nhân viên' })).toBeInTheDocument()
     // chữ dưới tên quán + tên nhóm menu
     expect(within(menu).getAllByText('Quản lý').length).toBeGreaterThanOrEqual(2)

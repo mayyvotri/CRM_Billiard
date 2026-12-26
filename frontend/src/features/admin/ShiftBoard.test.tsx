@@ -72,10 +72,10 @@ describe('Lịch & Chấm công (chủ quán)', () => {
     expect(deleted).toBe(1)
   })
 
-  it('bảng công: trạng thái từng người, trễ, tổng hợp; mở mã QR', async () => {
+  it('bảng công: trạng thái từng người, trễ, tổng hợp; không còn nút mã QR', async () => {
     const row = { staff: { id: 's1', fullName: 'Lê Mai', employeeCode: 'NV-0001', position: 'Thu ngân' }, shiftName: 'Ca tối', plannedStartAt: shift.startAt, plannedEndAt: shift.plannedEndAt, checkInAt: vnToIso(today, '16:12'), checkOutAt: null, lateMinutes: 12, earlyMinutes: 0, workedMinutes: 65, status: 'WORKING' }
     server.use(http.get('/api/v1/attendance', () => ok({ date: today, summary: { working: 1, closed: 0, late: 1, notIn: 1, missingOut: 0 }, rows: [row, { ...row, staff: { ...row.staff, id: 's2', fullName: 'Võ Phát' }, checkInAt: null, lateMinutes: 0, workedMinutes: 0, status: 'ABSENT' }] })))
-    const { user, onNavigate } = renderPage()
+    const { user } = renderPage()
     await user.click(screen.getByRole('tab', { name: 'Bảng công' }))
     const mai = (await screen.findByText('Lê Mai')).closest('tr')!
     expect(mai).toHaveTextContent('16:12')
@@ -83,17 +83,15 @@ describe('Lịch & Chấm công (chủ quán)', () => {
     expect(mai).toHaveTextContent('1h05')
     expect(mai).toHaveTextContent('Đang làm')
     expect(screen.getByText('Võ Phát').closest('tr')).toHaveTextContent('Vắng')
-    await user.click(screen.getByRole('button', { name: 'Mở mã QR chấm công' }))
-    expect(onNavigate).toHaveBeenCalledWith('attendanceQr')
+    expect(screen.queryByRole('button', { name: /mã QR/i })).not.toBeInTheDocument()
   })
 
-  it('quản lý: có nút mở mã QR; tab Điện thoại chấm công đổi máy cho nhân viên, máy của mình thì không', async () => {
+  it('quản lý: tab Điện thoại chấm công đổi máy cho nhân viên, máy của mình thì không', async () => {
     let deleted = ''
     server.use(http.delete('/api/v1/attendance/devices/:id', ({ params }) => ((deleted = String(params.id)), ok({ reset: true }))))
     const user = userEvent.setup()
     render(<ShiftBoard user={{ id: 'm1', fullName: 'Nguyễn Quân', role: 'STAFF', canManageShifts: true }} onNavigate={vi.fn()} onLogout={vi.fn()} />)
     expect(await screen.findByRole('tab', { name: 'Xếp ca' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Mở mã QR chấm công/ })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Điện thoại chấm công' }))
     const me = await screen.findByRole('listitem', { name: 'Nguyễn Quân' })
     expect(me).toHaveTextContent('Máy của bạn: nhờ chủ quán đổi')
@@ -125,7 +123,7 @@ describe('Lịch & Chấm công (chủ quán)', () => {
     const { user } = renderPage()
     await user.click(screen.getByRole('tab', { name: 'Wi-Fi của quán' }))
     expect(await screen.findByText('Máy này đang dùng mạng 203.0.113.* (chưa lưu)')).toBeInTheDocument()
-    expect(screen.getByText('Chưa lưu Wi-Fi nào.')).toBeInTheDocument()
+    expect(screen.getByText(/^Chưa lưu Wi-Fi nào\./)).toBeInTheDocument()
     // Bỏ trống tên → báo lỗi, không gọi API
     await user.click(screen.getByRole('button', { name: /Lưu mạng đang dùng làm Wi-Fi quán/ }))
     expect(screen.getByRole('alert')).toHaveTextContent('Vui lòng nhập tên Wi-Fi')
@@ -145,7 +143,7 @@ describe('Lịch & Chấm công (chủ quán)', () => {
     expect(dlg).toHaveTextContent('Đây là mạng cuối cùng')
     expect(deleted).toBe('')
     await user.click(within(dlg).getByRole('button', { name: 'Xoá' }))
-    expect(await screen.findByText('Chưa lưu Wi-Fi nào.')).toBeInTheDocument()
+    expect(await screen.findByText(/^Chưa lưu Wi-Fi nào\./)).toBeInTheDocument()
     expect(deleted).toBe('abcdef123456')
   })
 

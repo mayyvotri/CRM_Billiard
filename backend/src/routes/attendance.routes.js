@@ -6,6 +6,7 @@ import { validate } from '../middlewares/validate.js';
 import * as c from '../controllers/attendance.controller.js';
 import {
   approveSchema,
+  clockSchema,
   correctionSchema,
   dayBoardQuerySchema,
   deviceUserParamsSchema,
@@ -13,22 +14,20 @@ import {
   myMonthQuerySchema,
   rejectSchema,
   requestIdParamsSchema,
-  scanSchema,
   storeWifiParamsSchema,
   storeWifiSchema,
 } from '../validators/attendance.validator.js';
 
 // Nhóm /attendance: chấm công.
-// - Quản lý / chủ quán (shift.manage) hiện mã QR cho nhân viên quét (23/12/2026: bỏ tài khoản "Máy chấm công").
+// - 26/12/2026: bỏ mã QR, chấm công bằng Wi-Fi quán + điện thoại đã gắn.
 // - Nhân viên (loại "Nhân viên") chấm, xem công, gửi sửa công của chính mình (service kiểm tra).
 // - Chủ quán + quản lý (shift.manage) xem bảng công, duyệt sửa công / tăng ca, đổi máy chấm công cho nhân viên
 //   (không tự duyệt đơn / tự đổi máy của mình: service kiểm tra).
-// - Wi-Fi của quán (shift.manage, 23/12/2026): lưu mạng Internet cố định của quán → nhân viên chỉ cần nối Wi-Fi quán.
-// /qr, /scan, /wifi: production gọi THẲNG Render để biết địa chỉ mạng thật (utils/clientIp.js).
+// - Wi-Fi của quán (shift.manage, 23/12/2026): lưu mạng Internet của quán; chưa lưu thì nhân viên chưa chấm được.
+// /clock, /wifi: production gọi THẲNG Render để biết địa chỉ mạng thật (utils/clientIp.js).
 const router = Router();
 
-router.get('/qr', authenticate, authorize('shift.manage'), asyncHandler(c.qr));
-router.post('/scan', authenticate, validate({ body: scanSchema }), asyncHandler(c.scan));
+router.post('/clock', authenticate, validate({ body: clockSchema }), asyncHandler(c.clock));
 router.get('/me/today', authenticate, asyncHandler(c.myToday));
 router.get('/me', authenticate, validate({ query: myMonthQuerySchema }), asyncHandler(c.myMonth));
 router.get('/requests/me', authenticate, asyncHandler(c.myRequests));

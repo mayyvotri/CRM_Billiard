@@ -1,8 +1,7 @@
 import { z } from 'zod';
 
-// Chấm công: quét mã QR, xem công của mình, bảng công theo ngày.
-export const scanSchema = z.object({
-  token: z.string({ error: 'Thiếu mã chấm công' }).trim().min(1, 'Thiếu mã chấm công').max(200, 'Đây không phải mã chấm công'),
+// Chấm công: vào ca / tan ca, xem công của mình, bảng công theo ngày.
+export const clockSchema = z.object({
   action: z.enum(['IN', 'OUT'], { error: 'action chỉ nhận IN (vào ca) hoặc OUT (tan ca)' }),
 });
 

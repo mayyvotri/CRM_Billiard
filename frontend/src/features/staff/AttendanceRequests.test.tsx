@@ -5,20 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../../test/setup'
 import { AttendanceReview } from './AttendanceRequests'
 import EmployeeDashboard from './EmployeeDashboard'
-import { isShiftManager, staffCanOpen, staffHomePage } from './workspace'
-import { scanAttendance } from '../../api/attendance'
+import { isShiftManager, staffCanOpen } from './workspace'
+import { clockAttendance } from '../../api/attendance'
 
-// Chống chấm công gian lận (22/12/2026): sửa công, duyệt công, mã QR của quản lý, mã máy gửi kèm khi quét.
-vi.mock('qr-scanner', () => ({
-  default: class {
-    start() {
-      return Promise.resolve()
-    }
-    stop() {}
-    destroy() {}
-  },
-}))
-
+// Chống chấm công gian lận (22/12/2026): sửa công, duyệt công, mã máy gửi kèm khi chấm công.
 const ok = (data: unknown, meta?: unknown) => HttpResponse.json({ success: true, data, meta })
 const USER = { id: 's1', fullName: 'Lê Thị Mai', role: 'STAFF' }
 const rec = (o: Record<string, unknown> = {}) => ({
@@ -69,11 +59,11 @@ describe('Nhân viên: sửa công + tăng ca', () => {
     expect(screen.queryByRole('button', { name: 'Sửa công' })).not.toBeInTheDocument()
   })
 
-  it('quét chấm công gửi kèm mã máy cố định (X-Device-Id) cho mọi lần quét', async () => {
+  it('chấm công gửi kèm mã máy cố định (X-Device-Id) cho mọi lần bấm', async () => {
     const seen: (string | null)[] = []
-    server.use(http.post('/api/v1/attendance/scan', ({ request }) => (seen.push(request.headers.get('X-Device-Id')), ok(rec({ status: 'OPEN' })))))
-    await scanAttendance('T1', 'IN')
-    await scanAttendance('T2', 'OUT')
+    server.use(http.post('/api/v1/attendance/clock', ({ request }) => (seen.push(request.headers.get('X-Device-Id')), ok(rec({ status: 'OPEN' })))))
+    await clockAttendance('IN')
+    await clockAttendance('OUT')
     expect(seen[0]).toMatch(/^dv-.{16,}/)
     expect(seen[1]).toBe(seen[0])
   })
@@ -122,22 +112,11 @@ describe('Chủ quán: Duyệt công', () => {
   })
 })
 
-describe('Mã QR chấm công (23/12/2026: bỏ Máy chấm công)', () => {
-  it('chỉ quản lý (shift.manage) mở được màn hiện mã; nhân viên thường / tài khoản quầy thì không', () => {
-    expect(staffCanOpen({ staffType: 'EMPLOYEE', canManageShifts: true }, 'attendanceQr')).toBe(true)
-    expect(staffCanOpen({ staffType: 'EMPLOYEE' }, 'attendanceQr')).toBe(false)
-    expect(staffCanOpen({ staffType: 'COUNTER' }, 'attendanceQr')).toBe(false)
-    expect(staffCanOpen({ staffType: 'COUNTER', canManageShifts: true }, 'attendanceQr')).toBe(false)
-    expect(staffHomePage({ staffType: 'EMPLOYEE', canManageShifts: true })).toBe('employeeDashboard')
-  })
-})
-
 describe('Quản lý (nhân viên có quyền shift.manage)', () => {
   it('mở được Lịch & Chấm công, menu có "Quản lý chấm công"; nhân viên thường thì không', async () => {
     const mgr = { staffType: 'EMPLOYEE' as const, canManageShifts: true }
     expect(isShiftManager(mgr)).toBe(true)
     expect(staffCanOpen(mgr, 'shiftBoard')).toBe(true)
-    expect(staffCanOpen(mgr, 'attendanceQr')).toBe(true)
     expect(staffCanOpen(mgr, 'staff')).toBe(false) // cần thêm staff.manage
     expect(staffCanOpen({ ...mgr, canManageStaff: true }, 'staff')).toBe(true)
     expect(staffCanOpen({ staffType: 'EMPLOYEE' }, 'shiftBoard')).toBe(false)

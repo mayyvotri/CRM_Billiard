@@ -9,7 +9,8 @@ import { User } from '../src/models/User.js';
 import { WorkPosition } from '../src/models/WorkPosition.js';
 import { cancelSignUp, getSignup, signUp, signupWindow } from '../src/services/roster.service.js';
 import { getMyWeek } from '../src/services/shift.service.js';
-import { currentQr, getQr, scan } from '../src/services/attendance.service.js';
+import { Setting } from '../src/models/Setting.js';
+import { clock as clockIn } from '../src/services/attendance.service.js';
 
 // Lịch tuần – Đợt 3 (23/12/2026): thứ 2 – thứ 7 nhân viên đăng ký lịch tuần sau theo chỗ (ca + vị trí), ai trước được trước.
 const at = (s) => new Date(s);
@@ -192,10 +193,8 @@ describe('Lịch tuần: thứ 2 – thứ 7 nhân viên đăng ký lịch tuầ
     const khuya = shiftOf(await getSignup(actor(other), SAT), WEEK, 'Ca khuya');
     await signUp(actor(other), { shiftId: khuya.id, positionId: pos.quay }, SAT);
     const IP = '203.0.113.7';
-    const clock = async (action, t) => {
-      await getQr(t, { actor: actor(boss), ip: IP });
-      return scan(actor(other), { token: currentQr(t).token, action }, t, { ip: IP, deviceId: 'dien-thoai-cua-nv-0001' });
-    };
+    await Setting.create({ _id: 'attendanceWifi', value: [{ net: `v4:${IP}`, label: 'Wi-Fi quán', addedAt: new Date() }] });
+    const clock = (action, t) => clockIn(actor(other), { action }, t, { ip: IP, deviceId: 'dien-thoai-cua-nv-0001' });
     const inAt = at('2026-12-28T22:12:00+07:00');
     const a = await clock('IN', inAt);
     assert.equal(a.shiftId, khuya.id);

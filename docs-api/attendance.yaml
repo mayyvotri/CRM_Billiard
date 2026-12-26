@@ -1,35 +1,32 @@
 openapi: 3.1.0
 info:
   title: Điểm Hẹn CRM – Attendance API (chấm công nhân viên)
-  version: 0.2.0
+  version: 0.3.0
   description: |
-    Chấm công bằng mã QR đổi liên tục hiện trên máy của quán. Xếp ca và lịch tuần: xem `shifts.yaml`.
+    Chấm công bằng Wi-Fi của quán + điện thoại đã gắn (26/12/2026: bỏ mã QR, `/attendance/qr` và `/attendance/scan`). Xếp ca và lịch tuần: xem `shifts.yaml`.
 
     **Quy ước chung:** Base URL `http://localhost:5001/api/v1`; `Authorization: Bearer <accessToken>`;
     thành công `{ success: true, data }`, lỗi `{ success: false, error: { code, message, details? } }`;
     thời gian ISO 8601 UTC, `workDate` là ngày giờ VN; header `X-Request-Id`.
 
     **Quyền:**
-    - `shift.manage` (chủ quán, **quản lý**): hiện mã QR cho nhân viên quét (23/12/2026: bỏ tài khoản Máy chấm công,
-      quyền `attendance.kiosk`). Nhân viên thường / tài khoản quầy → 403.
-    - Role STAFF loại **Nhân viên** (`staffType = EMPLOYEE`): quét mã, xem công, gửi sửa công của chính mình.
+    - Role STAFF loại **Nhân viên** (`staffType = EMPLOYEE`): vào ca / tan ca, xem công, gửi sửa công của chính mình.
       Tài khoản quầy / Boss / Customer → 403.
     - `shift.manage` (chủ quán, **quản lý** = tài khoản Nhân viên có mẫu quyền QUẢN LÝ): xếp ca, xem bảng công cả quán,
-      duyệt sửa công / tăng ca, đổi máy chấm công cho nhân viên, nhận thông báo đơn mới.
+      duyệt sửa công / tăng ca, lưu Wi-Fi quán, đổi máy chấm công cho nhân viên, nhận thông báo đơn mới + cảnh báo máy chấm công.
       Không tự duyệt đơn của mình, không tự đổi máy của mình (403).
 
     **Chống chấm công gian lận (22/12/2026):**
-    - **Wi-Fi cố định (23/12/2026)**: quản lý / chủ quán lưu sẵn mạng của quán (`/attendance/wifi`, tối đa 5). Đã lưu ít nhất
-      1 mạng → quét chỉ cần điện thoại dùng 1 mạng đã lưu, máy hiện mã dùng mạng nào cũng được, không còn cờ `SELF_QR`;
-      sai mạng → 409 `NOT_STORE_NETWORK` với `details[0].mode = FIXED_WIFI`. Chưa lưu mạng nào → như mục dưới.
-    - **Cùng mạng** (khi quán chưa lưu Wi-Fi): mỗi lần lấy mã, máy hiện mã ghi lại mạng Internet của quán (IPv4 cả địa chỉ, IPv6 64 bit đầu).
-      Quét chỉ được khi điện thoại dùng cùng mạng đó và máy hiện mã đã lấy mã trong 5 phút gần nhất,
-      ngược lại 409 `NOT_STORE_NETWORK`. **Tự chấm**: nếu mạng chỉ khớp máy hiện mã của chính người quét (vd quản lý mở mã ở nhà
-      rồi tự quét) → vẫn ghi nhận nhưng gắn cờ `SELF_QR` cho chủ quán xem lại (tính vào `summary.review`). Production: `/attendance/qr`, `/attendance/scan` và `/attendance/wifi` phải gọi **thẳng Render**
-      (`VITE_BACKEND_URL`), không qua Vercel, để máy chủ thấy địa chỉ thật (`CF-Connecting-IP`).
-    - **Gắn máy**: header `X-Device-Id` (16–100 ký tự, trình duyệt tự sinh và giữ trong localStorage). Lần đầu gắn máy đó
-      (chỉ lưu sha256); máy khác → 409 `DEVICE_NOT_REGISTERED` (`details[0].registeredDevice`). Áp dụng cho nhân viên khi quét.
+    - **Wi-Fi quán**: quản lý / chủ quán lưu sẵn mạng của quán (`/attendance/wifi`, tối đa 5). Điện thoại phải dùng 1 mạng đã lưu,
+      sai mạng → 409 `NOT_STORE_NETWORK`; chưa lưu mạng nào → 409 `STORE_WIFI_NOT_SET`. Production: `/attendance/clock` và
+      `/attendance/wifi` phải gọi **thẳng Render** (`VITE_BACKEND_URL`), không qua Vercel, để máy chủ thấy địa chỉ thật (`CF-Connecting-IP`).
+    - **Gắn máy 2 chiều**: header `X-Device-Id` (16–100 ký tự, app tự sinh và giữ trong localStorage, máy chủ chỉ lưu sha256).
+      1 tài khoản chỉ chấm trên 1 máy, 1 máy chỉ thuộc 1 tài khoản (nhân viên đang hoạt động của quán). Lần đầu gắn máy đang dùng.
+      Máy của người khác → 409 `DEVICE_OF_OTHER`; máy lạ → 409 `DEVICE_NOT_REGISTERED` (`details[0].registeredDevice`).
       Chủ quán / quản lý `DELETE /attendance/devices/{userId}` để gắn máy mới.
+    - **Báo quản lý**: 2 lỗi máy ở trên và lần gắn máy đầu tiên gửi thông báo (`type = APPROVAL`, `referenceType = ATTENDANCE_DEVICE`,
+      `referenceId` = nhân viên) cho chủ quán + quản lý, trừ chính người đó; cùng nội dung trong 10 phút chỉ gửi 1 lần.
+    - Frontend: trên điện thoại chỉ cho chấm công trong app đã cài (PWA), vì trình duyệt và app là 2 "máy" khác nhau.
     - **Giờ công trong khung ca**: chỉ tính từ giờ bắt đầu ca tới giờ kết thúc + 15 phút. Phần ngoài khung (đến sớm, về muộn)
       ≥ 15 phút → `overtimeMinutes` + yêu cầu `OVERTIME` chờ chủ quán duyệt; duyệt mới cộng vào `workedMinutes`.
       Làm ngoài lịch: tính hết, cờ `OFF_SCHEDULE`.
@@ -37,7 +34,7 @@ info:
       cờ `CORRECTED`; từ chối (bắt buộc lý do) → vẫn `MISSING_OUT`. Hai bên nhận thông báo; ghi audit log.
 
     **Quy tắc:**
-    - Mã QR gắn với quán, đổi mỗi 30 giây, dùng được tối đa 60 giây. Giờ chấm công lấy từ máy chủ.
+    - Giờ chấm công lấy từ máy chủ.
     - Mỗi người tối đa 1 lượt đang mở. Vào ca từ 2 giờ trước giờ bắt đầu tới giờ kết thúc → khớp ca Boss đã xếp; không khớp → làm ngoài lịch (`shiftId = null`).
     - Trễ / về sớm từ 5 phút trở xuống không tính. Vào lại cùng một ca: không tính trễ lần nữa, bỏ về sớm của lượt trước.
     - Quá 16 giờ chưa tan ca → `MISSING_OUT` (không tính giờ công).
@@ -48,36 +45,11 @@ servers:
 tags:
   - name: Attendance
 paths:
-  /attendance/qr:
-    get:
-      tags: [Attendance]
-      operationId: getAttendanceQr
-      summary: Mã QR đang hiệu lực (quyền shift.manage – chủ quán, quản lý)
-      security: [{ BearerAuth: [] }]
-      responses:
-        '200':
-          description: Gọi lại sau `refreshInMs` để lấy mã mới
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success: { type: boolean }
-                  data:
-                    type: object
-                    properties:
-                      token: { type: string }
-                      refreshInMs: { type: integer, maximum: 30000 }
-                      network: { type: [string, 'null'], description: Mạng của quán đã ghi nhận (che bớt), hiện cho chủ quán kiểm tra }
-                      fixedWifi: { type: array, items: { type: string }, description: 'Tên các Wi-Fi cố định đã lưu; rỗng = điện thoại phải cùng mạng với máy hiện mã' }
-              example: { success: true, data: { token: DHCC.6740f1c2a9b3e5d4c2a10001.59370001.chuky, refreshInMs: 18250, network: 116.99.28.*, fixedWifi: ['Wi-Fi tầng 1'] } }
-        '401': { $ref: '#/components/responses/Error' }
-        '403': { $ref: '#/components/responses/Error' }
-  /attendance/scan:
+  /attendance/clock:
     post:
       tags: [Attendance]
-      operationId: scanAttendance
-      summary: Vào ca / tan ca bằng mã QR (chỉ tài khoản loại Nhân viên)
+      operationId: clockAttendance
+      summary: Vào ca / tan ca trên Wi-Fi quán, bằng điện thoại đã gắn (chỉ tài khoản loại Nhân viên)
       security: [{ BearerAuth: [] }]
       parameters:
         - { name: X-Device-Id, in: header, required: true, schema: { type: string, minLength: 16, maxLength: 100 }, description: Mã máy (localStorage) }
@@ -87,21 +59,20 @@ paths:
           application/json:
             schema:
               type: object
-              required: [token, action]
+              required: [action]
               properties:
-                token: { type: string, maxLength: 200 }
                 action: { type: string, enum: [IN, OUT] }
       responses:
         '200':
           description: Lượt chấm công sau khi cập nhật
           content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/Attendance' } } } } }
         '400':
-          description: '`VALIDATION_ERROR`; `details[0].reason` = QR_INVALID (không phải mã chấm công) | QR_WRONG_SERVER (đúng dạng nhưng sai chữ ký: mã bị sửa hoặc do máy chủ khác tạo, vd bản chạy thử trên máy tính) | QR_OTHER_STORE | DEVICE_REQUIRED'
+          description: '`VALIDATION_ERROR`; `details[0].reason` = DEVICE_REQUIRED, hoặc action sai'
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '409':
-          description: '`INVALID_STATE`; `details[0].reason` = QR_EXPIRED | NOT_STORE_NETWORK | DEVICE_NOT_REGISTERED | ALREADY_CHECKED_IN | NOT_CHECKED_IN | MISSING_OUT'
+          description: '`INVALID_STATE`; `details[0].reason` = STORE_WIFI_NOT_SET | NOT_STORE_NETWORK | DEVICE_OF_OTHER | DEVICE_NOT_REGISTERED | ALREADY_CHECKED_IN | NOT_CHECKED_IN | MISSING_OUT'
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
   /attendance/me/today:
     get:
@@ -287,8 +258,7 @@ paths:
       summary: Wi-Fi cố định của quán + mạng máy đang gọi (quyền shift.manage)
       description: >-
         Gọi thẳng backend (production: Render, không qua Vercel) vì cần địa chỉ mạng thật của máy.
-        Đã lưu ít nhất 1 mạng → lượt quét chỉ cần điện thoại dùng 1 mạng đã lưu (máy hiện mã dùng mạng nào cũng được);
-        chưa lưu → điện thoại phải cùng mạng với máy đang hiện mã (lấy mã trong 5 phút gần nhất).
+        Điện thoại nhân viên phải dùng 1 mạng đã lưu mới chấm công được; chưa lưu mạng nào → chưa ai chấm được.
         Trang web không đọc được tên Wi-Fi: "mạng" = địa chỉ Internet (IPv4 cả địa chỉ, IPv6 tiền tố /64), chỉ trả dạng che bớt.
       security: [{ BearerAuth: [] }]
       responses:
@@ -331,7 +301,7 @@ paths:
       tags: [Attendance]
       operationId: removeStoreWifi
       summary: Xoá 1 Wi-Fi đã lưu (quyền shift.manage)
-      description: Xoá hết → quay về cách cũ (cùng mạng với máy hiện mã). Ghi audit `STORE_WIFI_REMOVE`.
+      description: Xoá hết → chưa ai chấm công được cho tới khi lưu lại. Ghi audit `STORE_WIFI_REMOVE`.
       security: [{ BearerAuth: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{12}$' } }]
       responses:
@@ -345,7 +315,7 @@ paths:
       tags: [Attendance]
       operationId: resetAttendanceDevice
       summary: Đổi máy chấm công – bỏ máy đã gắn (quyền shift.manage)
-      description: Lần quét sau đó của nhân viên sẽ gắn máy mới. Ghi audit `ATTENDANCE_DEVICE_RESET`.
+      description: Lần chấm công sau đó của nhân viên sẽ gắn máy mới. Ghi audit `ATTENDANCE_DEVICE_RESET`.
       security: [{ BearerAuth: [] }]
       parameters: [{ name: userId, in: path, required: true, schema: { type: string } }]
       responses:
@@ -436,7 +406,7 @@ components:
         earlyMinutes: { type: integer }
         workedMinutes: { type: integer, description: Giờ công được tính (trong khung ca + tăng ca đã duyệt) }
         overtimeMinutes: { type: integer, description: Phút ngoài khung ca (≥ 15) }
-        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED, SELF_QR] } }
+        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED, SELF_QR], description: "SELF_QR chỉ còn ở lượt chấm cũ thời dùng mã QR" } }
         status: { type: string, enum: [OPEN, CLOSED, MISSING_OUT] }
     AttendanceRequest:
       type: object

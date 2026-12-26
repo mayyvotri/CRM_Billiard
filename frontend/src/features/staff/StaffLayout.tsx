@@ -8,6 +8,7 @@ import type { RailItem } from '../customer/CustomerRail'
 import LiquidBackground from '../customer/LiquidBackground'
 import NotificationBell from '../customer/NotificationBell'
 import type { AdminPage } from '../admin/AdminLayout'
+import { adminNotificationTarget } from '../admin/adminUiUtils'
 import { isShiftManager, isStaffManager, workspaceOfUser } from './workspace'
 import type { Workspace } from './workspace'
 
@@ -18,7 +19,7 @@ import type { Workspace } from './workspace'
 // Mục chưa có màn (Tích & Đổi điểm) → "Sắp ra mắt". 21/12/2026: bỏ "Ca làm việc"; thêm màn "Quét QR / OTP".
 // 22/12/2026: tách 2 dashboard – Quầy và Nhân viên (chấm công, lịch làm việc…), mỗi bên 1 menu (workspace.ts).
 // 22/12/2026: bên nào do LOẠI TÀI KHOẢN quyết định (tài khoản quầy / nhân viên), không còn nút chuyển bên;
-// tài khoản quầy không có "Mã QR chấm công".
+// 26/12/2026: bỏ "Mã QR chấm công" (chấm công bằng Wi-Fi quán + điện thoại đã gắn).
 // 22/12/2026: bỏ "Bảng giá & Bàn chơi" (chỉ chủ quán xem / sửa danh mục).
 // 21/12/2026: bỏ "Tạo Hóa Đơn POS"; "Bàn & Đặt chỗ" bấm vào hiện hộp thoại "Chuẩn bị ra mắt".
 
@@ -88,7 +89,7 @@ const railOf = (groups: NavGroup[]): RailItem<AdminPage>[] =>
   )
 
 // Quản lý (nhân viên có quyền shift.manage): menu nhân viên + nhóm "Quản lý" (xếp ca, bảng công, duyệt công, đổi máy chấm công,
-// mã QR chấm công cho nhân viên quét; có staff.manage thì thêm Tài khoản nhân viên),
+// Wi-Fi của quán; có staff.manage thì thêm Tài khoản nhân viên),
 // mục đầu thành "Dashboard quản lý", chữ dưới tên quán thành "Quản lý"
 function managerNav(staffAccounts: boolean) {
   const [first, ...rest] = EMPLOYEE_GROUPS
@@ -96,7 +97,6 @@ function managerNav(staffAccounts: boolean) {
     title: 'Quản lý',
     items: [
       { label: 'Quản lý chấm công', icon: 'manage_history', page: 'shiftBoard' },
-      { label: 'Mã QR chấm công', icon: 'qr_code_2', page: 'attendanceQr' },
       { label: 'Xếp lịch tuần', icon: 'event_note', page: 'rosterWeek' },
       { label: 'Thiết lập ca', icon: 'tune', page: 'rosterSetup' },
       ...(staffAccounts ? [{ label: 'Tài khoản nhân viên', icon: 'manage_accounts', page: 'staff' as const }] : []),
@@ -353,6 +353,15 @@ function Header({
             onNavigate={(target) => {
               if (target === 'rewards') onNavigate('rewards')
             }}
+            // Quản lý: đơn chờ duyệt / cảnh báo điện thoại chấm công → mở Quản lý chấm công
+            onOpenItem={
+              isShiftManager(user)
+                ? (n) => {
+                    const target = adminNotificationTarget(n, false)
+                    if (target) onNavigate(target)
+                  }
+                : undefined
+            }
             onViewAll={() => onNavigate('notifications')}
           />
           <div className="hidden h-6 w-px bg-surface-variant sm:block" />

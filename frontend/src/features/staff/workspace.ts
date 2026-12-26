@@ -4,7 +4,7 @@ import type { AdminPage } from '../admin/AdminLayout'
 // KHÔNG chuyển qua lại được:
 // - counter  "Tài khoản quầy" (staffType COUNTER): Dashboard Quầy, quét voucher / OTP, hội viên, trao quà, giao dịch điểm
 // - employee "Nhân viên" (staffType EMPLOYEE, mặc định): Dashboard Nhân viên, chấm công, lịch làm việc
-// 23/12/2026: bỏ loại "Máy chấm công"; quản lý (nhân viên có shift.manage) hiện mã QR chấm công + quản lý chấm công,
+// 23/12/2026: bỏ loại "Máy chấm công"; quản lý (nhân viên có shift.manage) quản lý chấm công,
 // có staff.manage thì quản lý cả tài khoản nhân viên.
 // Thông báo và Hồ sơ cá nhân: cả hai. Máy chủ cũng chặn theo loại tài khoản / quyền (403).
 export type Workspace = 'counter' | 'employee'
@@ -20,7 +20,7 @@ type StaffLike = { staffType?: 'COUNTER' | 'EMPLOYEE' | null; canManageShifts?: 
 
 export const workspaceOfUser = (user: StaffLike): Workspace => (user.staffType === 'COUNTER' ? 'counter' : 'employee')
 export const staffHomePage = (user: StaffLike): AdminPage => HOME[workspaceOfUser(user)]
-/** Quản lý (tài khoản Nhân viên có quyền shift.manage): Dashboard quản lý, Quản lý chấm công, Mã QR chấm công */
+/** Quản lý (tài khoản Nhân viên có quyền shift.manage): Dashboard quản lý, Quản lý chấm công */
 export const isShiftManager = (user: StaffLike) => workspaceOfUser(user) === 'employee' && !!user.canManageShifts
 /** Quản lý tài khoản nhân viên thường (quyền staff.manage) */
 export const isStaffManager = (user: StaffLike) => workspaceOfUser(user) === 'employee' && !!user.canManageStaff
@@ -28,5 +28,5 @@ export const isStaffManager = (user: StaffLike) => workspaceOfUser(user) === 'em
 export const staffCanOpen = (user: StaffLike, page: AdminPage) =>
   SHARED_PAGES.includes(page) ||
   PAGES[workspaceOfUser(user)].includes(page) ||
-  ((page === 'shiftBoard' || page === 'attendanceQr' || page === 'rosterSetup' || page === 'rosterWeek') && isShiftManager(user)) ||
+  ((page === 'shiftBoard' || page === 'rosterSetup' || page === 'rosterWeek') && isShiftManager(user)) ||
   (page === 'staff' && isStaffManager(user))

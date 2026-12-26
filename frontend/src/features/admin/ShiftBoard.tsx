@@ -17,7 +17,7 @@ import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
 import { genericError, inputCls } from './adminUiUtils'
 
 // Màn "Lịch & Chấm công": xếp ca theo tuần + bảng công theo ngày + duyệt công + máy chấm công.
-// Chủ quán và quản lý (nhân viên có quyền shift.manage) cùng dùng; quản lý không có nút mở mã QR.
+// Chủ quán và quản lý (nhân viên có quyền shift.manage) cùng dùng. 26/12/2026: bỏ mã QR chấm công.
 
 type Props = {
   user: { id?: string; fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null; canManageShifts?: boolean }
@@ -30,7 +30,6 @@ const stepBtn = 'flex h-9 w-9 cursor-pointer items-center justify-center rounded
 
 export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
   const [tab, setTab] = useState<'schedule' | 'attendance' | 'wifi' | 'devices'>('schedule')
-  // Chủ quán hoặc quản lý (nhân viên có quyền shift.manage): cả hai đều mở được mã QR chấm công (23/12/2026)
   return (
     <AdminLayout page="shiftBoard" user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
@@ -39,9 +38,6 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
             <h1 className="text-headline-lg tracking-tight text-on-surface">Lịch &amp; Chấm công</h1>
             <p className="mt-1 text-body-sm text-on-surface-variant">Xếp ca cho nhân viên và theo dõi giờ vào ca, tan ca.</p>
           </div>
-          <button type="button" onClick={() => onNavigate('attendanceQr')} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-4 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
-            <Icon name="qr_code_2" size={18} /> Mở mã QR chấm công
-          </button>
         </div>
         <div role="tablist" aria-label="Lịch và chấm công" className="flex gap-space-sm overflow-x-auto border-b border-surface-container">
           {(
@@ -314,7 +310,7 @@ function CancelShiftDialog({ shift, onClose, onDone, onLogout }: DialogProps & {
 function DayAttendance({ onLogout }: { onLogout: () => void }) {
   const [date, setDate] = useState(() => vnDateKey(new Date()))
   const { data, error, reload } = useLoad(date, (s) => getDayBoard(date, s), onLogout)
-  // Có người vừa quét mã → tải lại
+  // Có người vừa chấm công → tải lại
   useSocketEvent('attendance:changed', reload)
   const s = data?.summary
   return (
@@ -424,7 +420,7 @@ function Devices({ meId, onLogout }: { meId?: string; onLogout: () => void }) {
 
   return (
     <section aria-label="Điện thoại chấm công" className="space-y-space-md">
-      <p className="text-body-sm text-on-surface-variant">Mỗi nhân viên chỉ chấm công được trên máy đã gắn. Khi nhân viên đổi điện thoại, bấm "Đổi máy" để lần chấm công sau gắn máy mới.</p>
+      <p className="text-body-sm text-on-surface-variant">Mỗi nhân viên chỉ chấm công trên 1 điện thoại, mỗi điện thoại chỉ thuộc 1 nhân viên. Chấm bằng máy khác sẽ bị chặn và bạn nhận được thông báo. Nhân viên đổi điện thoại hoặc cài lại ứng dụng thì bấm "Đổi máy" để lần chấm sau gắn máy mới.</p>
       <Banner msg={error} />
       {msg && (
         <p role={msg.bad ? 'alert' : 'status'} className={`rounded-xl px-space-md py-2 text-body-sm ${msg.bad ? 'bg-error-container/60 text-on-error-container' : 'bg-emerald-500/15 text-on-surface'}`}>
@@ -477,8 +473,8 @@ const fmtDayMonth = (iso: string) => dayMonth(vnDateKey(iso))
 
 // ---------------- Wi-Fi của quán ----------------
 
-// Lưu mạng Internet cố định của quán (23/12/2026): đã lưu → điện thoại nhân viên chỉ cần nối Wi-Fi quán là chấm được,
-// máy hiện mã dùng mạng nào cũng được. Trang web không đọc được tên Wi-Fi → "lưu" = lưu địa chỉ Internet máy này đang dùng,
+// Lưu mạng Internet cố định của quán: điện thoại nhân viên phải dùng 1 mạng đã lưu mới chấm công được; chưa lưu mạng nào thì
+// chưa ai chấm được. Trang web không đọc được tên Wi-Fi → "lưu" = lưu địa chỉ Internet máy này đang dùng,
 // nên phải bấm khi máy đang nối Wi-Fi của quán. Nhà mạng đổi địa chỉ (khởi động lại modem) → lưu lại.
 function WifiSettings({ onLogout }: { onLogout: () => void }) {
   const { data: loaded, error } = useLoad('storeWifi', getStoreWifi, onLogout)
@@ -528,8 +524,7 @@ function WifiSettings({ onLogout }: { onLogout: () => void }) {
   return (
     <section aria-label="Wi-Fi của quán" className="space-y-space-md">
       <p className="max-w-3xl text-body-sm text-on-surface-variant">
-        Lưu Wi-Fi của quán để nhân viên chỉ cần nối Wi-Fi quán là chấm công được, máy hiện mã QR dùng mạng nào cũng được (kể cả 4G). Chưa lưu Wi-Fi nào thì
-        điện thoại nhân viên phải dùng cùng mạng với máy đang hiện mã.
+        Nhân viên phải nối Wi-Fi đã lưu ở đây mới vào ca, tan ca được. Chưa lưu Wi-Fi nào thì chưa ai chấm công được.
       </p>
       <Banner msg={error} />
       {msg && (
@@ -574,7 +569,7 @@ function WifiSettings({ onLogout }: { onLogout: () => void }) {
           {full && !data.current.saved && <p className="text-body-sm text-on-surface-variant">Đã lưu đủ {data.max} mạng. Xoá bớt mạng không dùng nữa để lưu mạng mới.</p>}
 
           {items.length === 0 ? (
-            <p className="rounded-2xl bg-surface-container-lowest p-space-lg text-center text-body-sm text-on-surface-variant">Chưa lưu Wi-Fi nào.</p>
+            <p className="rounded-2xl bg-surface-container-lowest p-space-lg text-center text-body-sm text-on-surface-variant">Chưa lưu Wi-Fi nào. Nhân viên chưa chấm công được.</p>
           ) : (
             <ul aria-label="Wi-Fi đã lưu" className="divide-y divide-surface-container rounded-2xl bg-surface-container-lowest shadow-sm">
               {items.map((w) => (
@@ -602,7 +597,7 @@ function WifiSettings({ onLogout }: { onLogout: () => void }) {
             </ul>
           )}
           <p className="flex items-start gap-space-xs text-caption text-on-surface-variant">
-            <Icon name="info" size={16} /> Nhà mạng có thể đổi địa chỉ Internet của quán khi khởi động lại modem. Khi đó nhân viên quét sẽ báo chưa dùng Wi-Fi của quán:
+            <Icon name="info" size={16} /> Nhà mạng có thể đổi địa chỉ Internet của quán khi khởi động lại modem. Khi đó nhân viên chấm công sẽ báo chưa dùng Wi-Fi của quán:
             ra quán, nối Wi-Fi rồi lưu lại mạng mới (có thể xoá mạng cũ). Muốn không phải lưu lại, hãy đăng ký IP tĩnh với nhà mạng.
           </p>
         </>
@@ -628,7 +623,7 @@ function WifiSettings({ onLogout }: { onLogout: () => void }) {
         >
           <p className="text-body-sm text-on-surface">
             Xoá "{confirm.label}"? Nhân viên dùng mạng này sẽ không chấm công được nữa.
-            {items.length === 1 && ' Đây là mạng cuối cùng: sau khi xoá, điện thoại nhân viên phải dùng cùng mạng với máy đang hiện mã.'}
+            {items.length === 1 && ' Đây là mạng cuối cùng: sau khi xoá, không ai chấm công được cho tới khi bạn lưu lại Wi-Fi.'}
           </p>
         </Modal>
       )}

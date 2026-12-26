@@ -2,18 +2,14 @@ import * as attendanceService from '../services/attendance.service.js';
 import { clientIp } from '../utils/clientIp.js';
 import { sendSuccess } from '../utils/response.js';
 
-// Chấm công nhân viên. ctx: địa chỉ mạng thật (kiểm tra cùng Wi-Fi với máy của quán) + mã máy (X-Device-Id)
+// Chấm công nhân viên. ctx: địa chỉ mạng thật (kiểm tra Wi-Fi quán) + mã máy (X-Device-Id)
 const clockCtx = (req) => ({ actor: req.user, ip: clientIp(req), deviceId: req.get('X-Device-Id') ?? null, userAgent: req.get('User-Agent') ?? '' });
 const ctx = (req) => ({ actor: req.user, requestId: req.id });
-// Wi-Fi của quán: cần địa chỉ mạng thật của máy quản lý (gọi thẳng Render như /qr)
+// Wi-Fi của quán: cần địa chỉ mạng thật của máy quản lý (gọi thẳng Render như /clock)
 const wifiCtx = (req) => ({ actor: req.user, requestId: req.id, ip: clientIp(req) });
 
-export async function qr(req, res) {
-  res.set('Cache-Control', 'no-store');
-  return sendSuccess(res, await attendanceService.getQr(new Date(), clockCtx(req)));
-}
-export async function scan(req, res) {
-  return sendSuccess(res, await attendanceService.scan(req.user, req.validated.body, new Date(), clockCtx(req)));
+export async function clock(req, res) {
+  return sendSuccess(res, await attendanceService.clock(req.user, req.validated.body, new Date(), clockCtx(req)));
 }
 export async function myToday(req, res) {
   return sendSuccess(res, await attendanceService.getMyToday(req.user));

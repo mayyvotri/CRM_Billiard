@@ -26,7 +26,7 @@ export const inputCls = (invalid = false) =>
 export function adminNotificationTarget(
   n: { type: string; referenceType: string | null },
   isBoss: boolean,
-): 'pointApprovals' | 'points' | 'rewards' | 'campaigns' | null {
+): 'pointApprovals' | 'points' | 'rewards' | 'campaigns' | 'shiftBoard' | null {
   switch (n.referenceType) {
     case 'POINT_ADJUSTMENT_REQUEST':
       return isBoss ? 'pointApprovals' : null
@@ -36,6 +36,10 @@ export function adminNotificationTarget(
       return 'rewards'
     case 'CAMPAIGN':
       return isBoss ? 'campaigns' : null
+    // Máy chấm công lạ / dùng máy người khác, đơn chờ duyệt: chủ quán + quản lý (nhân viên nhận kết quả đơn thì type = SYSTEM)
+    case 'ATTENDANCE_DEVICE':
+    case 'ATTENDANCE_REQUEST':
+      return n.type === 'APPROVAL' ? 'shiftBoard' : null
   }
   return null
 }

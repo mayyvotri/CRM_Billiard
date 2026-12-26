@@ -6,7 +6,7 @@ import { toQuery } from './query'
 export type NotificationType = 'POINT_EARN' | 'POINT_SPEND' | 'VOUCHER' | 'EXPIRING' | 'CAMPAIGN' | 'APPROVAL' | 'SYSTEM'
 
 // ALERT: cảnh báo bất thường gửi ADMIN (F1)
-export type NotificationReferenceType = 'POINT_TRANSACTION' | 'REWARD_REDEMPTION' | 'CUSTOMER_VOUCHER' | 'CAMPAIGN' | 'POINT_ADJUSTMENT_REQUEST' | 'INVOICE' | 'CUSTOMER' | 'ALERT'
+export type NotificationReferenceType = 'POINT_TRANSACTION' | 'REWARD_REDEMPTION' | 'CUSTOMER_VOUCHER' | 'CAMPAIGN' | 'POINT_ADJUSTMENT_REQUEST' | 'INVOICE' | 'CUSTOMER' | 'ALERT' | 'ATTENDANCE_REQUEST' | 'ATTENDANCE_DEVICE'
 
 // Tình trạng yêu cầu điều chỉnh điểm gắn với thông báo (chỉ người có quyền duyệt mới nhận)
 export type NotificationApproval = { requestId: string; status: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED'; points: number; requiresOtp: boolean; selfRequested: boolean }

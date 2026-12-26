@@ -73,7 +73,7 @@ export const ROLE_PERMISSIONS = Object.freeze({
 // - COUNTER  "Tài khoản quầy": máy đặt ở quầy, làm việc quầy (quét voucher / OTP, hội viên, trao quà, giao dịch điểm…)
 // - EMPLOYEE "Nhân viên": tài khoản riêng từng người (chấm công, lịch làm việc), KHÔNG làm được việc quầy.
 // Chưa đặt (tài khoản cũ) = EMPLOYEE. Chỉ áp dụng cho role STAFF.
-// 23/12/2026: bỏ loại "Máy chấm công" (KIOSK): quản lý (shift.manage) là người hiện mã QR chấm công cho nhân viên quét.
+// 23/12/2026: bỏ loại "Máy chấm công" (KIOSK). 26/12/2026: bỏ mã QR, nhân viên chấm công bằng Wi-Fi quán + điện thoại đã gắn.
 // Giá trị KIOSK cũ (nếu còn) được coi như EMPLOYEE.
 export const STAFF_TYPES = Object.freeze(['COUNTER', 'EMPLOYEE']);
 const TYPE_KEEP = {
@@ -173,7 +173,7 @@ export const PERMISSION_GROUPS = Object.freeze([
     key: 'system',
     label: 'Hệ thống',
     permissions: [
-      { key: 'shift.manage', label: 'Xếp ca, bảng công, duyệt công, hiện mã QR chấm công' },
+      { key: 'shift.manage', label: 'Xếp ca, bảng công, duyệt công, Wi-Fi và điện thoại chấm công' },
       { key: 'staff.manage', label: 'Quản lý tài khoản nhân viên (trừ chủ quán, quản lý khác và chính mình)', flag: 'SENSITIVE' },
       { key: 'payroll.manage', label: 'Đặt lương và xem bảng lương nhân viên', flag: 'SENSITIVE' },
       { key: 'dataRequest.handle', label: 'Xử lý yêu cầu dữ liệu cá nhân' },

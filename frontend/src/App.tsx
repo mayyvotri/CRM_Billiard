@@ -17,7 +17,6 @@ import VerifyEmailForm from './features/auth/VerifyEmailForm'
 const AdminNotificationCenter = lazy(() => import('./features/admin/AdminNotificationCenter'))
 const BossDashboard = lazy(() => import('./features/admin/BossDashboard'))
 const EmployeeDashboard = lazy(() => import('./features/staff/EmployeeDashboard'))
-const AttendanceQr = lazy(() => import('./features/staff/AttendanceQr'))
 const ShiftBoard = lazy(() => import('./features/admin/ShiftBoard'))
 const RosterSetup = lazy(() => import('./features/admin/RosterSetup'))
 const ShiftSignup = lazy(() => import('./features/staff/ShiftSignup'))
@@ -284,7 +283,6 @@ export default function App() {
       // Lương: nhân viên xem lương của mình; chủ quán đặt lương + bảng lương (payroll.manage, mặc định chỉ chủ quán)
       if (user.role === 'STAFF' && view.page === 'myPay') return <MyPay user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'payroll' && user.role === 'BOSS') return <Payroll user={user} onLogout={goLogin} onNavigate={navigate} />
-      if (view.page === 'attendanceQr') return <AttendanceQr user={user} onLogout={goLogin} onNavigate={navigate} />
       // Lịch & Chấm công: chủ quán + quản lý (nhân viên có quyền shift.manage; guardStaffView đã kiểm tra)
       if (view.page === 'shiftBoard' && (user.role === 'BOSS' || user.canManageShifts)) return <ShiftBoard user={user} onLogout={goLogin} onNavigate={navigate} />
       // Thiết lập ca (lịch tuần): chủ quán + quản lý

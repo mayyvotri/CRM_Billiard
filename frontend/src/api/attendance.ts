@@ -1,7 +1,7 @@
 import { API_BASE, BACKEND_URL, apiRequest } from './client'
 import { toQuery } from './query'
 
-// docs-api/attendance.yaml – chấm công nhân viên bằng mã QR của quán
+// docs-api/attendance.yaml – chấm công nhân viên bằng Wi-Fi quán + điện thoại đã gắn (26/12/2026: bỏ mã QR)
 
 export type AttendanceStatus = 'OPEN' | 'CLOSED' | 'MISSING_OUT'
 
@@ -29,7 +29,7 @@ export const FLAG_LABEL: Record<AttendanceFlag, string> = {
   OVERTIME_APPROVED: 'Tăng ca đã duyệt',
   OVERTIME_REJECTED: 'Tăng ca bị từ chối',
   CORRECTED: 'Đã sửa công',
-  SELF_QR: 'Tự chấm bằng mã của mình',
+  SELF_QR: 'Tự chấm (cách cũ)', // chỉ còn ở lượt chấm thời dùng mã QR
 }
 
 export type AttendanceRequestType = 'CORRECTION' | 'OVERTIME'
@@ -83,10 +83,10 @@ export type DayBoard = {
 }
 
 // ---- Chống chấm công gian lận ----
-// Mã QR + quét gọi THẲNG backend (production: Render) để máy chủ thấy địa chỉ mạng thật → kiểm tra cùng Wi-Fi với quán.
+// Vào ca / tan ca gọi THẲNG backend (production: Render) để máy chủ thấy địa chỉ mạng thật → kiểm tra Wi-Fi quán.
 const CLOCK_BASE = `${BACKEND_URL}${API_BASE}`
-// Mã máy: trình duyệt tự sinh 1 lần, giữ trong localStorage (gắn tài khoản với 1 điện thoại). Xoá dữ liệu trình duyệt
-// = máy mới → phải nhờ chủ quán "Đổi máy chấm công".
+// Mã máy: app tự sinh 1 lần, giữ trong localStorage (1 tài khoản 1 điện thoại, 1 điện thoại 1 tài khoản). Đăng xuất không mất;
+// xoá dữ liệu / cài lại app = máy mới → phải nhờ quản lý "Đổi máy".
 const DEVICE_KEY = 'attendanceDeviceId'
 export function attendanceDeviceId() {
   let id = localStorage.getItem(DEVICE_KEY)
@@ -99,14 +99,10 @@ export function attendanceDeviceId() {
 }
 const clockHeaders = () => ({ 'X-Device-Id': attendanceDeviceId() })
 
-// Quyền shift.manage (chủ quán, quản lý). Lỗi: 403
-export async function getAttendanceQr(signal?: AbortSignal) {
-  return (await apiRequest<{ token: string; refreshInMs: number; network?: string | null; fixedWifi?: string[] }>('/attendance/qr', { signal, base: CLOCK_BASE, headers: clockHeaders() })).body.data
-}
-// 400 QR_INVALID / QR_OTHER_STORE / DEVICE_REQUIRED;
-// 409 QR_EXPIRED / NOT_STORE_NETWORK / DEVICE_NOT_REGISTERED / ALREADY_CHECKED_IN / NOT_CHECKED_IN / MISSING_OUT
-export async function scanAttendance(token: string, action: 'IN' | 'OUT') {
-  return (await apiRequest<Attendance>('/attendance/scan', { method: 'POST', body: { token, action }, base: CLOCK_BASE, headers: clockHeaders() })).body.data
+// 409 STORE_WIFI_NOT_SET / NOT_STORE_NETWORK / DEVICE_OF_OTHER / DEVICE_NOT_REGISTERED (2 lỗi máy: đã báo quản lý)
+// / ALREADY_CHECKED_IN / NOT_CHECKED_IN / MISSING_OUT; 400 DEVICE_REQUIRED
+export async function clockAttendance(action: 'IN' | 'OUT') {
+  return (await apiRequest<Attendance>('/attendance/clock', { method: 'POST', body: { action }, base: CLOCK_BASE, headers: clockHeaders() })).body.data
 }
 // ---- Wi-Fi cố định của quán (shift.manage). Gọi THẲNG backend: máy chủ cần địa chỉ mạng thật của máy quản lý ----
 export type StoreWifi = { id: string; label: string; network: string; addedAt: string; isCurrent: boolean }

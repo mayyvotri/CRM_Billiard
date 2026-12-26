@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { Attendance } from '../models/Attendance.js';
 import { AttendanceRequest } from '../models/AttendanceRequest.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { Notification } from '../models/Notification.js';
 import { Setting } from '../models/Setting.js';
 import { Shift } from '../models/Shift.js';
 import { StaffProfile } from '../models/StaffProfile.js';
@@ -14,19 +15,13 @@ import { maskNetwork, networkOf } from '../utils/clientIp.js';
 import { notifySafe } from './notification.service.js';
 import { currentStoreId, storeFilter, storeSettingKey } from '../utils/tenant.js';
 
-// Chấm công bằng mã QR đổi liên tục trên máy của quán.
-// - Quản lý / chủ quán (quyền shift.manage, 23/12/2026) hiện mã trên máy của mình; nhân viên quét bằng tài khoản của mình → vào ca / tan ca.
-// - Mã = HMAC(quán + khung 30 giây), chấp nhận khung hiện tại và khung liền trước → ảnh chụp mã hết tác dụng sau tối đa 60 giây.
-// - Giờ luôn lấy từ máy chủ, không nhận giờ từ client.
-// Chống chấm công gian lận (22/12/2026):
-// - Cùng mạng: máy hiện mã ghi lại mạng Internet của quán mỗi lần lấy mã; nhân viên chỉ quét được khi điện thoại dùng
-//   cùng mạng đó (trong 5 phút gần nhất) → ở nhà / đi đường không chấm được (utils/clientIp.js).
-// - Gắn máy: mỗi nhân viên chỉ quét trên 1 máy; máy khác bị chặn tới khi quản lý / chủ quán "Đổi máy chấm công".
-// - Wi-Fi cố định (23/12/2026): quản lý / chủ quán lưu sẵn mạng Internet của quán ("Wi-Fi của quán", settings theo quán).
-//   Đã lưu ít nhất 1 mạng → điện thoại chỉ cần dùng 1 mạng đã lưu, máy hiện mã dùng mạng nào cũng được (vd 4G của quản lý).
-//   Chưa lưu mạng nào → như cũ: điện thoại phải cùng mạng với máy đang hiện mã.
-// - Tự chấm (chỉ khi chưa lưu Wi-Fi): lượt quét chỉ khớp mạng với máy hiện mã của CHÍNH người quét (vd quản lý mở mã ở nhà rồi tự quét)
-//   → vẫn ghi nhận nhưng gắn cờ SELF_QR để chủ quán xem lại.
+// Chấm công bằng Wi-Fi của quán + điện thoại đã gắn (26/12/2026: bỏ mã QR).
+// - Nhân viên mở app đã cài, bấm "Vào ca" / "Tan ca" bằng tài khoản của mình. Giờ luôn lấy từ máy chủ, không nhận giờ từ client.
+// Chống chấm công gian lận:
+// - Wi-Fi quán: quản lý / chủ quán lưu sẵn mạng Internet của quán ("Wi-Fi của quán", settings theo quán). Điện thoại phải dùng
+//   1 mạng đã lưu; chưa lưu mạng nào → chưa chấm công được (utils/clientIp.js).
+// - Gắn máy 2 chiều: 1 tài khoản chỉ chấm trên 1 máy, 1 máy chỉ thuộc 1 tài khoản. Dùng máy của người khác / máy lạ → chặn và
+//   báo ngay chủ quán + quản lý. Đổi điện thoại thật thì quản lý / chủ quán bấm "Đổi máy". Gắn máy lần đầu cũng được báo.
 // - Giờ công chỉ tính trong khung ca (bắt đầu → kết thúc + 15 phút); phần ngoài ≥ 15 phút thành yêu cầu tăng ca chờ duyệt.
 // - Quên tan ca → nhân viên gửi "Sửa công", chủ quán duyệt mới tính công.
 // - Chỉ tài khoản loại "Nhân viên" mới chấm công (tài khoản quầy là máy dùng chung).
@@ -34,13 +29,12 @@ import { currentStoreId, storeFilter, storeSettingKey } from '../utils/tenant.js
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const VN_OFFSET_MS = 7 * HOUR;
-export const QR_WINDOW_MS = 30 * 1000;
 export const LATE_GRACE_MINUTES = 5; // trễ / về sớm trong 5 phút không tính
 export const MAX_OPEN_HOURS = 16; // quá 16 giờ chưa tan ca = quên chấm
 const EARLY_CHECKIN_HOURS = 2; // được vào ca sớm tối đa 2 giờ mà vẫn tính vào ca đã xếp
 export const PAY_GRACE_MINUTES = 15; // giờ công tính tới giờ kết thúc ca + 15 phút
 export const OVERTIME_MIN_MINUTES = 15; // ngoài khung ca từ 15 phút trở lên mới thành yêu cầu tăng ca
-export const KIOSK_FRESH_MS = 5 * 60 * 1000; // mạng của máy hiện mã còn hiệu lực 5 phút kể từ lần lấy mã gần nhất
+const DEVICE_ALERT_QUIET_MS = 10 * MINUTE; // bấm liên tục: cùng 1 nội dung chỉ báo quản lý 1 lần trong 10 phút
 
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 const vnDate = (t) => new Date(new Date(t).getTime() + VN_OFFSET_MS).toISOString().slice(0, 10);
@@ -48,40 +42,6 @@ const diffMinutes = (a, b) => Math.max(0, Math.floor((new Date(a) - new Date(b))
 const overGrace = (m) => (m > LATE_GRACE_MINUTES ? m : 0);
 const plannedStart = (s) => s.plannedStartAt ?? s.startAt;
 const isStale = (a, now) => now - a.checkInAt > MAX_OPEN_HOURS * HOUR;
-
-// ---------------- Mã QR ----------------
-
-function signWindow(store, window) {
-  return crypto.createHmac('sha256', process.env.JWT_ACCESS_SECRET).update(`attendance-qr:${store}:${window}`).digest('base64url');
-}
-
-/** Mã đang hiệu lực (không ghi mạng / không kiểm tra máy): dùng nội bộ + test. */
-export function currentQr(now = new Date()) {
-  const store = currentStoreId() ?? 'none';
-  const window = Math.floor(now.getTime() / QR_WINDOW_MS);
-  return { token: `DHCC.${store}.${window}.${signWindow(store, window)}`, refreshInMs: (window + 1) * QR_WINDOW_MS - now.getTime() };
-}
-
-/**
- * GET /attendance/qr: mã đang hiệu lực + còn bao lâu thì đổi + mạng của quán (đã che bớt).
- * Có ctx (request thật): ghi lại mạng của máy hiện mã (máy của quản lý / chủ quán).
- * Không có ctx (test gọi thẳng service): chỉ sinh mã.
- */
-export async function getQr(now = new Date(), ctx = null) {
-  if (!ctx) return currentQr(now);
-  const net = networkOf(ctx.ip);
-  if (ctx.actor && net) await recordKioskNetwork(ctx.actor.id, net, now);
-  const wifi = await loadStoreWifi();
-  return { ...currentQr(now), network: maskNetwork(net), fixedWifi: wifi.map((w) => w.label) };
-}
-
-// ---------------- Cùng mạng + gắn máy ----------------
-
-async function recordKioskNetwork(userId, net, now) {
-  const u = await User.findById(userId, { kioskNetworks: 1 }).lean();
-  const keep = (u?.kioskNetworks ?? []).filter((n) => n.net !== net && now - n.seenAt < KIOSK_FRESH_MS);
-  await User.updateOne({ _id: userId }, { $set: { kioskNetworks: [{ net, seenAt: now }, ...keep].slice(0, 4) } });
-}
 
 // ---------------- Wi-Fi cố định của quán ----------------
 // Lưu ở settings "<storeId>:attendanceWifi" = [{ net, label, addedAt, addedBy }]. net = mạng (utils/clientIp.js networkOf),
@@ -135,7 +95,7 @@ export async function addStoreWifi({ label }, ctx, now = new Date()) {
   return listStoreWifi(ctx);
 }
 
-/** DELETE /attendance/wifi/:id (shift.manage): bỏ 1 mạng đã lưu. Xoá hết → quay về cách cũ (cùng mạng với máy hiện mã). */
+/** DELETE /attendance/wifi/:id (shift.manage): bỏ 1 mạng đã lưu. Xoá hết → nhân viên chưa chấm công được cho tới khi lưu lại. */
 export async function removeStoreWifi(id, ctx) {
   const w = (await loadStoreWifi()).find((x) => wifiId(x.net) === id);
   if (!w) throw new AppError('NOT_FOUND', 'Không tìm thấy mạng Wi-Fi này');
@@ -152,31 +112,24 @@ export async function removeStoreWifi(id, ctx) {
   return listStoreWifi(ctx);
 }
 
-/**
- * Điện thoại phải dùng Wi-Fi của quán: 1 mạng đã lưu (Wi-Fi cố định), hoặc khi chưa lưu mạng nào thì cùng mạng với
- * 1 máy đang hiện mã. Trả selfOnly = chỉ khớp máy hiện mã của chính người quét (chỉ ở cách cũ).
- */
-async function assertStoreNetwork(ip, now, scannerId) {
-  const net = networkOf(ip);
+/** Điện thoại phải dùng 1 trong các mạng Wi-Fi quán đã lưu. */
+async function assertStoreNetwork(ip) {
   const wifi = await loadStoreWifi();
-  if (wifi.length) {
-    if (net && wifi.some((w) => w.net === net)) return { selfOnly: false };
-    throw new AppError(
-      'INVALID_STATE',
-      'Điện thoại chưa dùng Wi-Fi của quán. Hãy nối Wi-Fi của quán rồi quét lại. Nếu đã nối mà vẫn báo lỗi, có thể nhà mạng vừa đổi địa chỉ: nhờ quản lý mở "Wi-Fi của quán" và lưu lại mạng.',
-      [{ reason: 'NOT_STORE_NETWORK', mode: 'FIXED_WIFI' }],
-    );
-  }
-  const holders = net
-    ? await User.find({ ...storeFilter(), kioskNetworks: { $elemMatch: { net, seenAt: { $gte: new Date(now - KIOSK_FRESH_MS) } } } }, { _id: 1 }).lean()
-    : [];
-  if (!holders.length) {
-    throw new AppError('INVALID_STATE', 'Hãy kết nối Wi-Fi của quán để chấm công (điện thoại phải dùng cùng mạng với máy hiện mã QR).', [
-      { reason: 'NOT_STORE_NETWORK' },
+  if (!wifi.length) {
+    throw new AppError('INVALID_STATE', 'Quán chưa lưu Wi-Fi chấm công. Hãy nhờ quản lý hoặc chủ quán nối Wi-Fi của quán rồi mở "Lịch & Chấm công" → "Wi-Fi của quán" để lưu.', [
+      { reason: 'STORE_WIFI_NOT_SET' },
     ]);
   }
-  return { selfOnly: holders.every((h) => String(h._id) === String(scannerId)) };
+  const net = networkOf(ip);
+  if (net && wifi.some((w) => w.net === net)) return;
+  throw new AppError(
+    'INVALID_STATE',
+    'Điện thoại chưa dùng Wi-Fi của quán. Hãy tắt 4G, nối Wi-Fi của quán rồi thử lại. Nếu đã nối mà vẫn báo lỗi, có thể nhà mạng vừa đổi địa chỉ: nhờ quản lý mở "Wi-Fi của quán" và lưu lại mạng.',
+    [{ reason: 'NOT_STORE_NETWORK' }],
+  );
 }
+
+// ---------------- Gắn máy (2 chiều) ----------------
 
 const hashDevice = (id) => crypto.createHash('sha256').update(`attendance-device:${id}`).digest('hex');
 function deviceLabel(ua = '') {
@@ -185,36 +138,94 @@ function deviceLabel(ua = '') {
   return `${os} · ${browser}`;
 }
 
-/** Máy (mã máy trình duyệt tự sinh, gửi ở header X-Device-Id) phải là máy đã gắn; chưa gắn máy nào → gắn máy này. */
-async function assertDevice(userId, ctx, now) {
+/** Nhân viên khác của quán đang gắn máy này (tài khoản đã khoá / chuyển thành tài khoản quầy thì không tính). */
+const deviceOwner = (hash, userId) =>
+  User.findOne(
+    { ...storeFilter(), _id: { $ne: userId }, role: 'STAFF', status: 'ACTIVE', staffType: { $ne: 'COUNTER' }, 'attendanceDevice.hash': hash },
+    { fullName: 1, attendanceDevice: 1 },
+  )
+    .sort({ 'attendanceDevice.boundAt': 1, _id: 1 })
+    .lean();
+
+/** Báo chủ quán + quản lý (trừ chính người đó) về máy chấm công; cùng nội dung trong 10 phút chỉ báo 1 lần. */
+async function notifyDevice(userId, title, message) {
+  const since = new Date(Date.now() - DEVICE_ALERT_QUIET_MS);
+  for (const r of await reviewersOf(userId)) {
+    if (await Notification.exists({ userId: r._id, createdAt: { $gte: since }, referenceId: userId, message })) continue;
+    await notifySafe(r._id, { type: 'APPROVAL', title, message, referenceType: 'ATTENDANCE_DEVICE', referenceId: userId });
+  }
+}
+
+/**
+ * Máy (mã máy app tự sinh, gửi ở header X-Device-Id) phải là máy đã gắn với tài khoản này và không thuộc nhân viên khác.
+ * Chưa gắn máy nào → gắn máy này. Sai máy → chặn + báo chủ quán, quản lý.
+ */
+async function assertDevice(userId, action, ctx, now) {
   const id = ctx.deviceId;
   if (typeof id !== 'string' || id.length < 16 || id.length > 100) {
-    throw new AppError('VALIDATION_ERROR', 'Thiếu mã máy chấm công, hãy tải lại trang rồi thử lại', [{ field: 'header.X-Device-Id', reason: 'DEVICE_REQUIRED' }]);
+    throw new AppError('VALIDATION_ERROR', 'Thiếu mã máy chấm công, hãy mở lại ứng dụng rồi thử lại', [{ field: 'header.X-Device-Id', reason: 'DEVICE_REQUIRED' }]);
   }
   const hash = hashDevice(id);
-  const bound = await User.updateOne(
-    { _id: userId, 'attendanceDevice.hash': null },
-    { $set: { attendanceDevice: { hash, label: deviceLabel(ctx.userAgent ?? ''), boundAt: now } } },
+  const label = deviceLabel(ctx.userAgent ?? '');
+  const me = await User.findById(userId, { fullName: 1, attendanceDevice: 1 }).lean();
+  const mine = me?.attendanceDevice?.hash ?? null;
+  const name = me?.fullName ?? 'Nhân viên';
+  const doing = action === 'IN' ? 'vào ca' : 'tan ca';
+
+  const blockOther = async (owner) => {
+    await notifyDevice(
+      userId,
+      'Nghi chấm công hộ',
+      `${name} vừa thử ${doing} bằng điện thoại của ${owner.fullName ?? 'nhân viên khác'} (${label}). Hệ thống đã chặn, hãy kiểm tra lại với 2 người.`,
+    );
+    throw new AppError('INVALID_STATE', 'Điện thoại này đã gắn với tài khoản của nhân viên khác nên không chấm công được. Hệ thống đã báo quản lý. Hãy dùng điện thoại của bạn.', [
+      { reason: 'DEVICE_OF_OTHER' },
+    ]);
+  };
+
+  const owner = await deviceOwner(hash, userId);
+  // Dữ liệu cũ (trước 26/12/2026) có thể có 2 người cùng gắn 1 máy: người gắn trước được giữ
+  const keepMine = mine === hash && owner && me.attendanceDevice.boundAt <= owner.attendanceDevice.boundAt;
+  if (owner && !keepMine) await blockOther(owner);
+  if (mine === hash) return;
+
+  if (!mine) {
+    const bound = await User.updateOne({ _id: userId, 'attendanceDevice.hash': null }, { $set: { attendanceDevice: { hash, label, boundAt: now } } });
+    if (bound.modifiedCount) {
+      // 2 người cùng gắn 1 máy đúng lúc đó → bỏ gắn, chặn
+      const other = await deviceOwner(hash, userId);
+      if (other) {
+        await User.updateOne({ _id: userId, 'attendanceDevice.hash': hash }, { $set: { attendanceDevice: { hash: null, label: null, boundAt: null } } });
+        await blockOther(other);
+      }
+      await notifyDevice(userId, 'Gắn điện thoại chấm công mới', `${name} vừa gắn điện thoại ${label} để chấm công. Nếu đây không phải máy của ${name}, hãy bấm "Đổi máy" ở tab "Điện thoại chấm công".`);
+      return;
+    }
+    // Bấm 2 lần cùng lúc: lần kia vừa gắn xong
+    const again = await User.findById(userId, { attendanceDevice: 1 }).lean();
+    if (again?.attendanceDevice?.hash === hash) return;
+  }
+  await notifyDevice(
+    userId,
+    'Chấm công bằng điện thoại lạ',
+    `${name} vừa thử ${doing} bằng điện thoại chưa đăng ký (${label}). Hệ thống đã chặn. Nếu ${name} đổi điện thoại thật, hãy bấm "Đổi máy" ở tab "Điện thoại chấm công".`,
   );
-  if (bound.modifiedCount) return;
-  const u = await User.findById(userId, { attendanceDevice: 1 }).lean();
-  if (u?.attendanceDevice?.hash === hash) return;
   throw new AppError(
     'INVALID_STATE',
-    'Máy này chưa được đăng ký chấm công cho tài khoản của bạn. Hãy dùng máy đã đăng ký, hoặc nhờ chủ quán "Đổi máy chấm công".',
-    [{ reason: 'DEVICE_NOT_REGISTERED', registeredDevice: u?.attendanceDevice?.label ?? null }],
+    'Đây không phải điện thoại đã đăng ký chấm công của bạn. Hệ thống đã báo quản lý. Nếu bạn vừa đổi điện thoại hoặc cài lại ứng dụng, hãy nhờ quản lý bấm "Đổi máy" rồi thử lại.',
+    [{ reason: 'DEVICE_NOT_REGISTERED', registeredDevice: me?.attendanceDevice?.label ?? null }],
   );
 }
 
 /**
- * DELETE /attendance/devices/:userId (shift.manage: chủ quán, quản lý): bỏ máy đã gắn → lần chấm / hiện mã sau gắn máy mới.
+ * DELETE /attendance/devices/:userId (shift.manage: chủ quán, quản lý): bỏ máy đã gắn → lần chấm sau gắn máy mới.
  * Không tự đổi máy của mình (quản lý tự đổi thì gắn máy khác để chấm hộ được); chỉ đổi cho nhân viên (không cho chủ quán).
  */
 export async function resetDevice(userId, { actor, requestId }) {
   if (String(userId) === String(actor.id)) throw new AppError('FORBIDDEN', 'Không tự đổi máy chấm công của mình, hãy nhờ chủ quán');
   const u = await User.findOne({ _id: userId, role: 'STAFF', ...storeFilter() }, { attendanceDevice: 1 }).lean();
   if (!u) throw new AppError('NOT_FOUND', 'Không tìm thấy nhân viên');
-  await User.updateOne({ _id: u._id }, { $set: { attendanceDevice: { hash: null, label: null, boundAt: null }, kioskNetworks: [] } });
+  await User.updateOne({ _id: u._id }, { $set: { attendanceDevice: { hash: null, label: null, boundAt: null } } });
   await AuditLog.create({
     actorId: actor.id,
     action: 'ATTENDANCE_DEVICE_RESET',
@@ -225,26 +236,6 @@ export async function resetDevice(userId, { actor, requestId }) {
     requestId,
   });
   return { reset: true };
-}
-
-function assertQr(token, now) {
-  const [prefix, store, win, sig, extra] = token.split('.');
-  if (prefix !== 'DHCC' || !store || !/^\d+$/.test(win ?? '') || !sig || extra !== undefined) {
-    throw new AppError('VALIDATION_ERROR', 'Đây không phải mã chấm công', [{ reason: 'QR_INVALID' }]);
-  }
-  const given = Buffer.from(sig);
-  const expected = Buffer.from(signWindow(store, win));
-  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
-    // Đúng dạng mã nhưng sai chữ ký: thường do mã mở từ máy chủ khác (bản chạy thử trên máy tính ↔ trang web chính thức)
-    throw new AppError(
-      'VALIDATION_ERROR',
-      'Mã QR này không do máy chủ đang dùng tạo ra (thường do mở mã trên bản chạy thử ở máy tính). Hãy mở "Mã QR chấm công" trên cùng trang web với điện thoại rồi quét lại.',
-      [{ reason: 'QR_WRONG_SERVER' }],
-    );
-  }
-  if (store !== (currentStoreId() ?? 'none')) throw new AppError('VALIDATION_ERROR', 'Mã chấm công này của quán khác', [{ reason: 'QR_OTHER_STORE' }]);
-  const age = Math.floor(now.getTime() / QR_WINDOW_MS) - Number(win);
-  if (age < 0 || age > 1) throw new AppError('INVALID_STATE', 'Mã đã đổi, hãy quét lại mã đang hiện trên máy của quán', [{ reason: 'QR_EXPIRED' }]);
 }
 
 // ---------------- Nhân viên ----------------
@@ -307,7 +298,7 @@ async function findPlannedShift(userId, now) {
 
 const markMissing = (id) => Attendance.updateOne({ _id: id, status: 'OPEN' }, { $set: { status: 'MISSING_OUT' } });
 
-async function checkIn(userId, now, extraFlags = []) {
+async function checkIn(userId, now) {
   const open = await Attendance.findOne({ userId, status: 'OPEN' });
   if (open && !isStale(open, now)) throw new AppError('INVALID_STATE', 'Bạn đã vào ca rồi', [{ reason: 'ALREADY_CHECKED_IN' }]);
   if (open) await markMissing(open._id);
@@ -326,7 +317,7 @@ async function checkIn(userId, now, extraFlags = []) {
       plannedEndAt: shift?.plannedEndAt ?? null,
       checkInAt: now,
       lateMinutes: shift && !again ? overGrace(diffMinutes(now, plannedStart(shift))) : 0,
-      flags: [...(shift ? [] : ['OFF_SCHEDULE']), ...extraFlags],
+      flags: shift ? [] : ['OFF_SCHEDULE'],
     });
   } catch (err) {
     if (err?.code === 11000) throw new AppError('INVALID_STATE', 'Bạn đã vào ca rồi', [{ reason: 'ALREADY_CHECKED_IN' }]);
@@ -336,7 +327,7 @@ async function checkIn(userId, now, extraFlags = []) {
   return created;
 }
 
-async function checkOut(userId, now, extraFlags = []) {
+async function checkOut(userId, now) {
   const open = await Attendance.findOne({ userId, status: 'OPEN' });
   if (!open) throw new AppError('INVALID_STATE', 'Bạn chưa vào ca', [{ reason: 'NOT_CHECKED_IN' }]);
   if (isStale(open, now)) {
@@ -355,7 +346,7 @@ async function checkOut(userId, now, extraFlags = []) {
         overtimeMinutes: overtime,
         earlyMinutes: open.plannedEndAt ? overGrace(diffMinutes(open.plannedEndAt, now)) : 0,
       },
-      ...(overtime || extraFlags.length ? { $addToSet: { flags: { $each: [...(overtime ? ['OVERTIME_PENDING'] : []), ...extraFlags] } } } : {}),
+      ...(overtime ? { $addToSet: { flags: 'OVERTIME_PENDING' } } : {}),
     },
     { returnDocument: 'after' },
   );
@@ -368,16 +359,14 @@ async function checkOut(userId, now, extraFlags = []) {
   return closed;
 }
 
-/** POST /attendance/scan: vào ca (IN) / tan ca (OUT) bằng mã QR của quán. */
-export async function scan(actor, { token, action }, now = new Date(), ctx = {}) {
+/** POST /attendance/clock: vào ca (IN) / tan ca (OUT) trên Wi-Fi quán, bằng điện thoại đã gắn. */
+export async function clock(actor, { action }, now = new Date(), ctx = {}) {
   assertClocker(actor);
-  assertQr(token, now);
-  // Thứ tự: mạng trước rồi mới gắn máy (máy ở ngoài quán không bao giờ được gắn)
-  const { selfOnly } = await assertStoreNetwork(ctx.ip, now, actor.id);
-  await assertDevice(actor.id, ctx, now);
+  // Thứ tự: mạng trước rồi mới tới máy (máy ở ngoài quán không bao giờ được gắn)
+  await assertStoreNetwork(ctx.ip);
   const userId = new mongoose.Types.ObjectId(actor.id);
-  const flags = selfOnly ? ['SELF_QR'] : [];
-  const a = action === 'IN' ? await checkIn(userId, now, flags) : await checkOut(userId, now, flags);
+  await assertDevice(userId, action, ctx, now);
+  const a = action === 'IN' ? await checkIn(userId, now) : await checkOut(userId, now);
   emitToStoreStaff(currentStoreId(), 'attendance:changed', { workDate: a.workDate });
   return toAttendanceDTO(a);
 }
@@ -495,7 +484,7 @@ export async function getDayBoard({ date }, now = new Date()) {
       late: rows.filter((r) => r.lateMinutes > 0).length,
       notIn: count('NOT_IN', 'ABSENT'),
       missingOut: count('MISSING_OUT'),
-      // Cần xem lại: làm ngoài lịch / tăng ca chờ duyệt
+      // Cần xem lại: làm ngoài lịch / tăng ca chờ duyệt (SELF_QR: chỉ còn ở lượt chấm cũ thời dùng mã QR)
       review: rows.filter((r) => ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'SELF_QR'].some((f) => r.flags.includes(f))).length,
     },
     rows,

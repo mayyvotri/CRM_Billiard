@@ -1,4 +1,4 @@
-// Địa chỉ mạng thật của người gọi + so "cùng mạng" (chấm công phải cùng Wi-Fi với máy của quán).
+// Địa chỉ mạng thật của người gọi + so "cùng mạng" (chấm công phải dùng Wi-Fi quán đã lưu).
 //
 // Production: frontend gọi THẲNG Render (không qua Vercel) cho các API chấm công. Phía trước Render là Cloudflare,
 // Cloudflare tự ghi địa chỉ thật vào CF-Connecting-IP (client không giả được). Gọi qua Vercel thì địa chỉ này là của

@@ -30,7 +30,7 @@ const DEVICE = {
 export function demoStaff(now) {
   return [
     {
-      // Quản lý sảnh: tài khoản Nhân viên + quyền mẫu QUẢN LÝ → quản lý chấm công (xếp ca, duyệt công, hiện mã QR,
+      // Quản lý sảnh: tài khoản Nhân viên + quyền mẫu QUẢN LÝ → quản lý chấm công (xếp ca, duyệt công, Wi-Fi của quán,
       // đổi máy chấm công) + quản lý tài khoản nhân viên (staff.manage)
       code: 'NV-9001', template: 'MANAGER', role: 'STAFF', fullName: 'Nguyễn Quân (mẫu)', email: `quan${DEMO_EMAIL_DOMAIN}`,
       permissions: ['customer.viewFullPhone', 'point.adjust', 'point.view', 'shift.manage', 'staff.manage'],

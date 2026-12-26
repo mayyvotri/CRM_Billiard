@@ -27,10 +27,14 @@ export function initInstallPrompt() {
   })
 }
 
+/** Đang mở từ app đã cài (không phải tab trình duyệt) */
 const isStandalone = () =>
   Boolean(window.matchMedia?.('(display-mode: standalone)').matches) || (navigator as Navigator & { standalone?: boolean }).standalone === true
 // iPadOS báo là "MacIntel" nhưng có màn cảm ứng
 const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+
+/** Điện thoại / máy tính bảng đang mở bằng trình duyệt: chấm công phải mở từ app đã cài để không gắn nhầm máy. */
+export const isPhoneBrowser = () => !isStandalone() && (isIos() || /android/i.test(navigator.userAgent))
 
 export function getInstallMode(): InstallMode {
   if (installed || isStandalone()) return null
