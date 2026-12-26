@@ -13,13 +13,14 @@ info:
 
     Mọi thao tác ghi trả lại toàn bộ thiết lập (`RosterSetup`) để màn hình vẽ lại. Xoá = lưu trữ (không xoá hẳn);
     xoá vị trí thì bỏ vị trí đó khỏi định biên mọi ca. Mỗi thay đổi ghi audit `ROSTER_*`. Mỗi quán thiết lập riêng.
-    **Đợt 3: thứ 7 nhân viên đăng ký lịch tuần sau** (`/roster/signup`, tài khoản loại Nhân viên, kể cả quản lý):
-    - Tuần = thứ 2 → chủ nhật giờ VN; lịch đăng ký luôn là tuần sau. Mở cả ngày thứ 7 trước tuần đó (`OPEN`),
-      trước đó `NOT_OPEN` (không có lưới), từ chủ nhật `CLOSED` (xem được, không đổi được; quản lý xếp chỗ trống ở Đợt 4).
+    **Đợt 3: thứ 2 – thứ 7 nhân viên đăng ký lịch tuần sau** (`/roster/signup`, tài khoản loại Nhân viên, kể cả quản lý):
+    - Tuần = thứ 2 → chủ nhật giờ VN; lịch đăng ký luôn là tuần sau. Mở từ 00:00 thứ 2 tới hết thứ 7 của tuần trước đó (`OPEN`),
+      chủ nhật `CLOSED` (xem được, không đăng ký được; quản lý sắp xếp lại ở Đợt 4).
     - Lúc mở, hệ thống tạo các ca của tuần (`shifts` có `templateId`, `weekStart`, `slots`, `assignments`) từ ca mẫu + số người
       theo thứ; tới trước thứ 2, ca chưa ai đăng ký cập nhật theo thiết lập mới nhất, ca đã có người giữ nguyên.
     - Đăng ký = lịch chính thức luôn (`staffIds` của ca → chấm công, Lịch làm việc, bảng công dùng ngay), ai trước được trước
-      theo từng chỗ; không đăng ký 2 ca chồng giờ (ca tới hết khách coi như 8 tiếng). Huỷ được trong thứ 7.
+      theo từng chỗ; không đăng ký 2 ca chồng giờ (ca tới hết khách coi như 8 tiếng). 
+      Tự huỷ được trong 10 phút kể từ lúc đăng ký (kể cả khi vừa qua 24:00 thứ 7); sau đó ca giữ nguyên, chỉ quản lý đổi được.
     - Ca tới hết khách (`untilClose`): chấm công khớp ca, tính trễ theo giờ bắt đầu, công tính tới lúc tan ca, không có tăng ca.
     - Realtime: mỗi lần đăng ký / huỷ gửi `roster:changed` `{ weekStart }` cho nhân viên của quán.
     **Đợt 4: quản lý xếp lịch tuần** (`/roster/week`, shift.manage – chủ quán, quản lý):
@@ -50,7 +51,7 @@ paths:
                 data:
                   weekStart: '2026-12-28'
                   weekEnd: '2027-01-03'
-                  opensAt: '2026-12-25T17:00:00.000Z'
+                  opensAt: '2026-12-20T17:00:00.000Z'
                   closesAt: '2026-12-26T17:00:00.000Z'
                   status: OPEN
                   days:
@@ -64,7 +65,7 @@ paths:
                           untilClose: false
                           myPositionId: 6740f1c2a9b3e5d4c2a10001
                           slots:
-                            - { positionId: 6740f1c2a9b3e5d4c2a10001, positionName: Quầy, count: 1, left: 0, taken: [{ id: 6740f1c2a9b3e5d4c2a40001, fullName: Lê Mai, mine: true }] }
+                            - { positionId: 6740f1c2a9b3e5d4c2a10001, positionName: Quầy, count: 1, left: 0, taken: [{ id: 6740f1c2a9b3e5d4c2a40001, fullName: Lê Mai, mine: true, source: SIGNUP, changeLeftMs: 540000 }] }
                             - { positionId: 6740f1c2a9b3e5d4c2a10002, positionName: Chạy khu, count: 3, left: 3, taken: [] }
                   mine: { count: 1, minutes: 420, untilCloseCount: 0 }
                   summary: { slots: 4, filled: 1, missing: 3 }
@@ -74,7 +75,7 @@ paths:
     post:
       tags: [Roster]
       operationId: signUpShift
-      summary: Đăng ký 1 chỗ (ca + vị trí) của tuần sau (chỉ trong thứ 7)
+      summary: Đăng ký 1 chỗ (ca + vị trí) của tuần sau (thứ 2 – thứ 7)
       requestBody:
         required: true
         content:
@@ -94,12 +95,12 @@ paths:
     delete:
       tags: [Roster]
       operationId: cancelShiftSignup
-      summary: Huỷ chỗ đã đăng ký (chỉ trong thứ 7)
+      summary: Huỷ chỗ đã đăng ký (trong 10 phút kể từ lúc đăng ký)
       parameters: [{ name: shiftId, in: path, required: true, schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' } }]
       responses:
         '200': { description: Lưới sau khi huỷ, content: { application/json: { schema: { $ref: '#/components/schemas/SignupResponse' } } } }
         '404': { description: Chưa đăng ký ca này, $ref: '#/components/responses/Error' }
-        '409': { description: 'INVALID_STATE: SIGNUP_NOT_OPEN | SIGNUP_CLOSED', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: CHANGE_LOCKED (quá 10 phút, hoặc ca do quản lý xếp)', $ref: '#/components/responses/Error' }
   /roster/week:
     get:
       tags: [Roster]
@@ -319,8 +320,9 @@ components:
           properties:
             weekStart: { type: string, description: Thứ 2 của tuần sau (YYYY-MM-DD) }
             weekEnd: { type: string }
-            opensAt: { type: string, format: date-time, description: '00:00 thứ 7 giờ VN' }
+            opensAt: { type: string, format: date-time, description: '00:00 thứ 2 của tuần trước đó, giờ VN' }
             closesAt: { type: string, format: date-time, description: '24:00 thứ 7 giờ VN' }
+            templates: { type: array, description: 'Ca mẫu đang dùng, để vẽ khung bảng khi chưa có chỗ nào', items: { type: object, properties: { id: { type: string }, name: { type: string }, startTime: { type: string }, endTime: { type: [string, 'null'] } } } }
             status: { type: string, enum: [NOT_OPEN, OPEN, CLOSED] }
             days:
               type: array
@@ -350,7 +352,7 @@ components:
                               positionName: { type: string }
                               count: { type: integer }
                               left: { type: integer }
-                              taken: { type: array, items: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] }, mine: { type: boolean } } } }
+                              taken: { type: array, items: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] }, mine: { type: boolean }, source: { type: string, enum: [SIGNUP, MANAGER] }, changeLeftMs: { type: [integer, 'null'], description: 'Còn bao nhiêu ms người này tự huỷ được; null = đã giữ nguyên / quản lý xếp' } } } }
             mine:
               type: object
               properties:
@@ -366,6 +368,7 @@ components:
           properties:
             weekStart: { type: string }
             weekEnd: { type: string }
+            templates: { type: array, description: 'Ca mẫu đang dùng, để vẽ khung bảng khi chưa có chỗ nào', items: { type: object, properties: { id: { type: string }, name: { type: string }, startTime: { type: string }, endTime: { type: [string, 'null'] } } } }
             signupStatus: { type: string, enum: [NOT_OPEN, OPEN, CLOSED, STARTED] }
             opensAt: { type: string, format: date-time }
             published: { type: [object, 'null'], properties: { at: { type: string }, by: { type: [string, 'null'] }, count: { type: integer } } }
@@ -373,7 +376,7 @@ components:
             notified: { type: integer, description: Chỉ có khi chốt lịch }
             days:
               type: array
-              description: Như SignupResponse.days; mỗi ca thêm `started`, mỗi người trong `taken` thêm `source` (SIGNUP | MANAGER)
+              description: Như SignupResponse.days (không có `myPositionId`); mỗi ca thêm `started`
               items: { type: object }
     RosterSetupResponse:
       type: object

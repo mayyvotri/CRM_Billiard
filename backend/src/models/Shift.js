@@ -27,7 +27,7 @@ const closingSummarySchema = new mongoose.Schema(
 
 // Lịch tuần (23/12/2026): ca tạo từ ca mẫu (templateId) cho 1 tuần (weekStart = thứ 2, YYYY-MM-DD giờ VN).
 // slots = số chỗ từng vị trí (chép tên vị trí lúc tạo); assignments = ai làm vị trí nào
-// (SIGNUP: nhân viên tự đăng ký thứ 7 · MANAGER: quản lý xếp). staffIds luôn = danh sách userId trong assignments
+// (SIGNUP: nhân viên tự đăng ký · MANAGER: quản lý xếp). staffIds luôn = danh sách userId trong assignments
 // (chấm công, lịch của tôi, bảng công vẫn đọc staffIds như ca xếp tay).
 const slotSchema = new mongoose.Schema(
   {

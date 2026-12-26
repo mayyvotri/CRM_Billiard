@@ -30,6 +30,13 @@ async function nextShiftCode(at) {
   return `CA-${day}-${String(c.seq).padStart(2, '0')}`;
 }
 
+/** Vị trí của 1 người trong ca lịch tuần (ca xếp tay không có vị trí → bỏ trường). */
+function positionOf(s, userId) {
+  const a = (s.assignments ?? []).find((x) => x.userId.toString() === userId);
+  const slot = a && (s.slots ?? []).find((x) => x.positionId.toString() === a.positionId.toString());
+  return slot ? { positionName: slot.positionName } : {};
+}
+
 export function toShiftDTO(s, staffById = new Map()) {
   return {
     id: s._id.toString(),
@@ -41,7 +48,7 @@ export function toShiftDTO(s, staffById = new Map()) {
     plannedStartAt: iso(s.plannedStartAt),
     plannedEndAt: iso(s.plannedEndAt),
     endAt: iso(s.endAt),
-    staff: (s.staffIds ?? []).map((id) => ({ id: id.toString(), fullName: staffById.get(id.toString()) ?? null })),
+    staff: (s.staffIds ?? []).map((id) => ({ id: id.toString(), fullName: staffById.get(id.toString()) ?? null, ...positionOf(s, id.toString()) })),
     closingSummary: s.closingSummary ?? null,
   };
 }

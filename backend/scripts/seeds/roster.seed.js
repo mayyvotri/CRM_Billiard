@@ -13,10 +13,10 @@ import { DEMO_EMAIL_DOMAIN } from './users.seed.js';
 //   - định biên khác nhau theo thứ (thứ 2–6 ca tối 1 Quầy + 3 Chạy khu, thứ 7–CN 1 Quầy + 5 Chạy khu),
 //     ca chỉ làm vài ngày (Khuya: thứ 6–CN), ca chưa đặt định biên (Đêm cuối tuần).
 // Quán đã có ca mẫu mẫu này thì không tự tạo 3 ca mặc định nữa; reset xoá hết → lần mở sau tạo lại ca mặc định.
-// Đợt 3 (đăng ký thứ 7): tạo sẵn lịch TUẦN SAU (tính theo lúc chạy seed) từ các ca mẫu trên, có người đã đăng ký:
+// Đợt 3 (đăng ký thứ 2 – thứ 7): tạo sẵn lịch TUẦN SAU (tính theo lúc chạy seed) từ các ca mẫu trên, có người đã đăng ký:
 //   Huy: Ca tối thứ 2 (Quầy) + Ca khuya thứ 6 (Quầy → chỗ đã hết) · Quân: Ca sáng thứ 3 (Chạy khu) + Ca tối chủ nhật
 //   (Chạy khu, quản lý xếp). Còn nhiều chỗ trống → màn "Xếp lịch tuần" có chỗ để điền, chưa chốt lịch.
-//   Màn "Đăng ký lịch" chỉ hiện lưới vào thứ 7 (đang mở) và chủ nhật (đã khoá); ngày khác báo giờ mở.
+//   Màn "Đăng ký lịch" hiện lưới cả tuần: thứ 2 – thứ 7 đang mở, chủ nhật đã khoá.
 //   Lịch của tôi / Lịch & Chấm công tuần sau thấy ngay các ca này.
 const oid = (n) => new mongoose.Types.ObjectId(`d3a0e05e0000${String(n).padStart(12, '0')}`);
 const P = { quay: oid(1), khu: oid(2) };

@@ -18,7 +18,7 @@ const board = (over: Partial<WeekBoard> = {}): WeekBoard => ({
   weekStart: '2026-12-28',
   weekEnd: '2027-01-03',
   signupStatus: 'CLOSED',
-  opensAt: '2026-12-25T17:00:00.000Z',
+  opensAt: '2026-12-20T17:00:00.000Z',
   published: null,
   summary: { slots: 5, filled: 2, missing: 3 },
   days: [
@@ -29,7 +29,7 @@ const board = (over: Partial<WeekBoard> = {}): WeekBoard => ({
         {
           id: 's1', name: 'Ca tối', startAt: '2026-12-28T09:00:00.000Z', endAt: '2026-12-28T16:00:00.000Z', untilClose: false, started: false,
           slots: [
-            { positionId: 'p1', positionName: 'Quầy', count: 1, left: 0, taken: [{ id: 'u1', fullName: 'Lê Mai', mine: false, source: 'SIGNUP' }] },
+            { positionId: 'p1', positionName: 'Quầy', count: 1, left: 0, taken: [{ id: 'u1', fullName: 'Lê Mai', mine: false, source: 'SIGNUP', changeLeftMs: 300_000 }] },
             { positionId: 'p2', positionName: 'Chạy khu', count: 3, left: 3, taken: [] },
           ],
         },
@@ -63,16 +63,20 @@ const renderPage = (user: Record<string, unknown> = BOSS) => {
 }
 
 describe('Xếp lịch tuần', () => {
-  it('hiện tuần sau, số chỗ trống, người tự đăng ký / quản lý xếp; chỗ thiếu có nút "Xếp người"', async () => {
+  it('hiện tuần sau, số chỗ trống, người tự đăng ký / quản lý xếp; mỗi chỗ thiếu là 1 ô +', async () => {
     renderPage()
     expect(await screen.findByText('Còn 3 chỗ trống')).toBeInTheDocument()
     expect(screen.getByText('28/12 – 03/01')).toBeInTheDocument()
     expect(screen.getByText('Đã khoá đăng ký: xếp người vào chỗ còn trống')).toBeInTheDocument()
-    const mon = screen.getByRole('region', { name: 'Thứ 2 28/12' })
-    const quay = within(mon).getByRole('listitem', { name: 'Ca tối – Quầy' })
-    expect(quay).toHaveTextContent('Lê Mai· tự đăng ký')
-    expect(within(mon).getByRole('listitem', { name: 'Ca khuya – Quầy' })).toHaveTextContent('Võ Phát· quản lý xếp')
-    expect(within(mon).getByRole('listitem', { name: 'Ca tối – Chạy khu' })).toHaveTextContent('Chạy khu · 0/3 (thiếu 3)')
+    const table = screen.getByRole('table', { name: 'Bảng lịch tuần' })
+    const toi = within(table).getByRole('list', { name: 'Ca tối thứ 2 28/12' })
+    const mai = within(toi).getAllByRole('listitem')[0]
+    expect(mai).toHaveTextContent('Lê MaiQuầy16:00 – 23:00Tự đăng ký')
+    expect(mai).toHaveTextContent('Còn đổi được') // mới đăng ký, còn trong 10 phút
+    const khuya = within(table).getByRole('list', { name: 'Ca khuya thứ 2 28/12' })
+    expect(khuya).toHaveTextContent('Võ PhátQuầy22:00 – hết kháchQuản lý xếp')
+    expect(khuya).not.toHaveTextContent('Còn đổi được')
+    expect(within(toi).getAllByRole('button', { name: /^Xếp người vào Chạy khu/ })).toHaveLength(3)
     expect(weeks).toEqual([null]) // mặc định tuần sau do máy chủ chọn
   })
 
@@ -85,7 +89,7 @@ describe('Xếp lịch tuần', () => {
       }),
     )
     const user = renderPage()
-    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Chạy khu – Ca tối thứ 2 28/12' }))
+    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Chạy khu – Ca tối thứ 2 28/12 (chỗ 1)' }))
     const dlg = screen.getByRole('dialog', { name: 'Xếp người vào ca' })
     const list = await within(dlg).findByRole('list', { name: 'Chọn nhân viên' })
     expect(within(list).queryByText('Lê Mai')).not.toBeInTheDocument() // đã trong ca tối
@@ -134,7 +138,7 @@ describe('Xếp lịch tuần', () => {
       ),
     )
     const user = renderPage()
-    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Chạy khu – Ca tối thứ 2 28/12' }))
+    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Chạy khu – Ca tối thứ 2 28/12 (chỗ 1)' }))
     await user.click(await screen.findByRole('button', { name: 'Chọn Đặng Huy' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('đã có ca trùng giờ')
     await waitFor(() => expect(weeks.length).toBe(2))

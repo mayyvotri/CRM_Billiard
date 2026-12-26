@@ -28,7 +28,7 @@ export type Shift = {
   plannedStartAt?: string | null // giờ Boss xếp (startAt đổi thành giờ thực tế khi mở ca)
   plannedEndAt: string | null
   endAt: string | null
-  staff: { id: string; fullName: string | null }[]
+  staff: { id: string; fullName: string | null; positionName?: string }[] // positionName: chỉ có ở ca lịch tuần
   closingSummary: ClosingSummary | null
 }
 

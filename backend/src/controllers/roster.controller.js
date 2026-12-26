@@ -5,7 +5,7 @@ import { sendSuccess } from '../utils/response.js';
 const ctx = (req) => ({ actor: req.user, requestId: req.id });
 const id = (req) => req.validated.params.id;
 
-// Đợt 3: nhân viên đăng ký lịch tuần sau (thứ 7)
+// Đợt 3: nhân viên đăng ký lịch tuần sau (thứ 2 – thứ 7)
 export async function signup(req, res) {
   res.set('Cache-Control', 'no-store');
   return sendSuccess(res, await rosterService.getSignup(req.user));

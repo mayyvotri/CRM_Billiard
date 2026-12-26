@@ -72,6 +72,26 @@ describe('Thiết lập ca', () => {
     expect(body!.staffing).toContainEqual({ weekday: 7, positionId: 'p2', count: 2 })
   })
 
+  it('nút − / + hai bên ô: tăng giảm từng người, không xuống dưới 0 / quá 20; đổi xong lưu được', async () => {
+    const user = renderPage()
+    await user.click(await screen.findByRole('tab', { name: 'Ca tối' }))
+    const box = screen.getByLabelText('Quầy Thứ 2')
+    const minus = screen.getByRole('button', { name: 'Giảm Quầy Thứ 2' })
+    const plus = screen.getByRole('button', { name: 'Tăng Quầy Thứ 2' })
+    await user.click(plus)
+    expect(box).toHaveValue(2)
+    expect(screen.getByLabelText('Tổng Thứ 2')).toHaveTextContent('5')
+    expect(screen.getByRole('button', { name: 'Lưu số người' })).toBeEnabled()
+    await user.click(minus)
+    await user.click(minus)
+    expect(box).toHaveValue(0)
+    expect(minus).toBeDisabled()
+    await user.clear(box)
+    await user.type(box, '20')
+    expect(box).toHaveValue(20)
+    expect(plus).toBeDisabled()
+  })
+
   it('thêm vị trí; trùng tên → hiện lý do từ máy chủ; xoá vị trí phải xác nhận', async () => {
     let created = ''
     let archived = ''

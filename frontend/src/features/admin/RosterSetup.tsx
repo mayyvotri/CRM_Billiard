@@ -14,7 +14,7 @@ import { genericError, inputCls } from './adminUiUtils'
 // - vị trí làm việc (Quầy, Chạy khu…),
 // - ca mẫu (mặc định Sáng 08–16, Tối 16–23, Khuya 22–hết khách; sửa / thêm / xoá),
 // - định biên: mỗi ca, mỗi thứ cần bao nhiêu người ở từng vị trí (vd thứ 2 ca tối: 1 Quầy + 3 Chạy khu).
-// Lịch tuần sau (thứ 7 nhân viên đăng ký, chủ nhật quản lý xếp chỗ trống) tạo chỗ theo định biên này.
+// Lịch tuần sau (thứ 2 – thứ 7 nhân viên đăng ký, chủ nhật quản lý xếp chỗ trống) tạo chỗ theo định biên này.
 
 type Props = {
   user: { fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null }
@@ -64,7 +64,7 @@ export default function RosterSetup({ user, onLogout, onNavigate }: Props) {
         <div>
           <h1 className="text-headline-lg tracking-tight text-on-surface">Thiết lập ca</h1>
           <p className="mt-1 max-w-3xl text-body-sm text-on-surface-variant">
-            Đặt vị trí làm việc, giờ từng ca và số người cần cho mỗi ca theo từng thứ. Lịch tuần sau (nhân viên đăng ký vào thứ 7, quản lý xếp chỗ còn trống vào chủ nhật) tạo chỗ theo
+            Đặt vị trí làm việc, giờ từng ca và số người cần cho mỗi ca theo từng thứ. Lịch tuần sau (nhân viên đăng ký từ thứ 2 tới thứ 7, quản lý xếp chỗ còn trống vào chủ nhật) tạo chỗ theo
             thiết lập này.
           </p>
         </div>
@@ -384,7 +384,7 @@ function StaffingGrid({ template, positions, run }: { template: ShiftTemplate; p
         {template.name}: {templateTime(template)}
       </p>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] text-left text-body-sm">
+        <table className="w-full min-w-[1060px] text-left text-body-sm">
           <thead className="text-caption text-on-surface-variant">
             <tr>
               <th scope="col" className="py-space-xs pr-space-sm font-semibold">
@@ -400,21 +400,12 @@ function StaffingGrid({ template, positions, run }: { template: ShiftTemplate; p
           <tbody>
             {positions.map((p) => (
               <tr key={p.id} className="border-t border-surface-container">
-                <th scope="row" className="py-space-xs pr-space-sm font-semibold text-on-surface">
+                <th scope="row" className="sticky left-0 z-10 bg-[#0f121c] py-space-xs pr-space-sm font-semibold text-on-surface">
                   {p.name}
                 </th>
                 {WEEKDAYS.map((_, i) => (
                   <td key={i} className="px-1 py-space-xs">
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      max={20}
-                      aria-label={`${p.name} ${WEEKDAY_FULL[i]}`}
-                      value={valueOf(i + 1, p.id)}
-                      onChange={(e) => set(i + 1, p.id, e.target.value)}
-                      className={`${inputCls()} w-14 text-center`}
-                    />
+                    <CountStepper label={`${p.name} ${WEEKDAY_FULL[i]}`} value={valueOf(i + 1, p.id)} onChange={(v) => set(i + 1, p.id, v)} />
                   </td>
                 ))}
               </tr>
@@ -440,6 +431,33 @@ function StaffingGrid({ template, positions, run }: { template: ShiftTemplate; p
           {busy ? 'Đang lưu…' : 'Lưu số người'}
         </button>
       </div>
+    </div>
+  )
+}
+
+// Ô số người: nút − bên trái, + bên phải (44px cho dễ bấm trên điện thoại), vẫn gõ số trực tiếp được
+const MAX_COUNT = 20
+const countBtn = 'flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center text-on-surface hover:bg-surface-container-high active:bg-surface-container-highest disabled:cursor-not-allowed disabled:opacity-30'
+function CountStepper({ label, value, onChange }: { label: string; value: number; onChange: (v: string) => void }) {
+  return (
+    <div className="mx-auto flex w-fit items-center overflow-hidden rounded-lg border border-outline-variant bg-surface-container">
+      <button type="button" aria-label={`Giảm ${label}`} disabled={value <= 0} onClick={() => onChange(String(value - 1))} className={countBtn}>
+        <Icon name="remove" size={22} />
+      </button>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={0}
+        max={MAX_COUNT}
+        aria-label={label}
+        value={value}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-11 w-10 [appearance:textfield] bg-transparent text-center text-body-lg font-bold text-on-surface outline-none focus:bg-surface-container-high [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+      />
+      <button type="button" aria-label={`Tăng ${label}`} disabled={value >= MAX_COUNT} onClick={() => onChange(String(value + 1))} className={countBtn}>
+        <Icon name="add" size={22} />
+      </button>
     </div>
   )
 }

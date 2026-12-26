@@ -26,7 +26,7 @@ const defaultHandlers = [
   http.get('/api/v1/roster/signup', () =>
     HttpResponse.json({
       success: true,
-      data: { weekStart: '2026-12-28', weekEnd: '2027-01-03', opensAt: '2026-12-25T17:00:00.000Z', closesAt: '2026-12-26T17:00:00.000Z', status: 'NOT_OPEN', days: [], mine: { count: 0, minutes: 0, untilCloseCount: 0 } },
+      data: { weekStart: '2026-12-28', weekEnd: '2027-01-03', opensAt: '2026-12-20T17:00:00.000Z', closesAt: '2026-12-26T17:00:00.000Z', status: 'NOT_OPEN', days: [], mine: { count: 0, minutes: 0, untilCloseCount: 0 } },
     }),
   ),
   // Hạng của tôi (trang chủ khách): mặc định 404 → ẩn thẻ hạng

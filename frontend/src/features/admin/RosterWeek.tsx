@@ -8,6 +8,7 @@ import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { fmtTime } from '../customer/format'
+import WeekGrid, { ChangeCountdown } from '../staff/WeekGrid'
 import { addDays, dayMonth, fmtDuration, weekdayOf } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
@@ -15,7 +16,7 @@ import { Banner, CancelBtn, Modal } from './adminUi'
 import { genericError } from './adminUiUtils'
 
 // Màn "Xếp lịch tuần" (lịch tuần – Đợt 4, 23/12/2026): chủ quán + quản lý (shift.manage).
-// - Mặc định tuần sau: thứ 7 nhân viên tự đăng ký, chủ nhật quản lý xếp người vào chỗ còn trống, bỏ / đổi người, rồi "Chốt lịch tuần"
+// - Mặc định tuần sau: thứ 2 – thứ 7 nhân viên tự đăng ký, chủ nhật quản lý xếp người vào chỗ còn trống, bỏ / đổi người, rồi "Chốt lịch tuần"
 //   (báo cho mọi người có ca). Xem / sửa được cả tuần đang làm (thay người nghỉ) tới trước giờ bắt đầu ca.
 // - Máy chủ kiểm tra lại mọi luật (còn chỗ, trùng giờ…); màn này chỉ gợi ý trước (vd làm mờ người trùng giờ).
 
@@ -34,8 +35,8 @@ const HOUR = 3_600_000
 const endMs = (s: WeekShift) => (s.endAt ? Date.parse(s.endAt) : Date.parse(s.startAt) + 8 * HOUR) // tới hết khách: coi như 8 tiếng
 const shiftTime = (s: WeekShift) => `${fmtTime(s.startAt)} – ${s.untilClose ? 'hết khách' : s.endAt ? fmtTime(s.endAt) : ''}`
 const STATUS_TEXT: Record<WeekBoard['signupStatus'], string> = {
-  NOT_OPEN: 'Chưa mở đăng ký (mở vào thứ 7)',
-  OPEN: 'Nhân viên đang đăng ký (hết hôm nay)',
+  NOT_OPEN: 'Chưa mở đăng ký (mở từ thứ 2 của tuần trước đó)',
+  OPEN: 'Nhân viên đang đăng ký (tới hết thứ 7)',
   CLOSED: 'Đã khoá đăng ký: xếp người vào chỗ còn trống',
   STARTED: 'Tuần đang làm: chỉ đổi được ca chưa bắt đầu',
 }
@@ -85,6 +86,8 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
     setWeek(addDays(data.weekStart, n * 7))
   }
 
+  // Tuần sau: luôn vẽ khung bảng, kể cả khi chưa nhập số người
+  const nextWeek = data?.signupStatus === 'OPEN' || data?.signupStatus === 'CLOSED'
   const label = (s: WeekShift, date: string) => `${s.name} ${weekdayOf(date).toLowerCase()} ${dayMonth(date)}`
   return (
     <AdminLayout page="rosterWeek" user={user} onNavigate={onNavigate} onLogout={onLogout}>
@@ -93,7 +96,7 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
           <div>
             <h1 className="text-headline-lg tracking-tight text-on-surface">Xếp lịch tuần</h1>
             <p className="mt-1 max-w-3xl text-body-sm text-on-surface-variant">
-              Thứ 7 nhân viên tự đăng ký, chủ nhật xếp người vào chỗ còn trống rồi bấm "Chốt lịch tuần" để báo cho mọi người. Mỗi lần xếp hoặc bỏ ai, người đó nhận thông báo.
+              Thứ 2 – thứ 7 nhân viên tự đăng ký lịch tuần sau, chủ nhật sắp xếp lại, thêm người vào chỗ còn trống rồi bấm "Chốt lịch tuần" để báo cho mọi người. Mỗi lần xếp hoặc bỏ ai, người đó nhận thông báo.
             </p>
           </div>
           <button type="button" onClick={() => onNavigate('rosterSetup')} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-4 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
@@ -150,68 +153,37 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
           <p className={`${card} text-center text-body-sm text-on-surface-variant`}>
             {data.signupStatus === 'NOT_OPEN' || data.signupStatus === 'STARTED'
               ? 'Tuần này không có lịch tạo từ ca mẫu.'
-              : 'Chưa có ca nào cần người. Vào Thiết lập ca để nhập số người cho từng ca.'}
+              : 'Chưa có ô nào để đăng ký: vào Thiết lập ca, thêm vị trí rồi nhập số người cần cho từng ca.'}
           </p>
         )}
 
-        {data && data.summary.slots > 0 && (
-          <div className="grid grid-cols-1 gap-space-md xl:grid-cols-2">
-            {data.days
-              .filter((d) => d.shifts.length)
-              .map((d) => (
-                <section key={d.date} aria-label={`${weekdayOf(d.date)} ${dayMonth(d.date)}`} className={`${card} space-y-space-sm`}>
-                  <h2 className="text-body-lg font-bold text-on-surface">
-                    {weekdayOf(d.date)} · {dayMonth(d.date)}
-                  </h2>
-                  {d.shifts.map((s) => (
-                    <div key={s.id} className="rounded-xl bg-surface-container p-space-sm">
-                      <p className="text-body-sm font-semibold text-on-surface">
-                        {s.name} <span className="font-normal text-on-surface-variant">{shiftTime(s)}</span>
-                        {s.started && <span className="ml-2 text-caption text-on-surface-variant">(đã bắt đầu)</span>}
-                      </p>
-                      <ul className="mt-space-xs space-y-space-xs">
-                        {s.slots.map((sl) => (
-                          <li key={sl.positionId} aria-label={`${s.name} – ${sl.positionName}`} className="space-y-1">
-                            <p className={`text-caption font-semibold ${sl.left ? 'text-error' : 'text-on-surface-variant'}`}>
-                              {sl.positionName} · {sl.count - sl.left}/{sl.count}
-                              {sl.left > 0 && ` (thiếu ${sl.left})`}
-                            </p>
-                            <div className="flex flex-wrap gap-space-xs">
-                              {sl.taken.map((t) => (
-                                <span key={t.id} className="flex items-center gap-1 rounded-full bg-surface-container-lowest py-0.5 pr-1 pl-2.5 text-caption text-on-surface">
-                                  {t.fullName ?? 'Nhân viên'}
-                                  <span className="text-on-surface-variant">· {t.source === 'MANAGER' ? 'quản lý xếp' : 'tự đăng ký'}</span>
-                                  {!s.started && (
-                                    <button
-                                      type="button"
-                                      aria-label={`Bỏ ${t.fullName ?? 'nhân viên'} khỏi ${label(s, d.date)}`}
-                                      onClick={() => setRemove({ shift: s, person: t, positionName: sl.positionName, date: d.date })}
-                                      className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-error"
-                                    >
-                                      <Icon name="close" size={14} />
-                                    </button>
-                                  )}
-                                </span>
-                              ))}
-                              {!s.started && sl.left > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setPick({ shift: s, slot: sl, date: d.date })}
-                                  aria-label={`Xếp người vào ${sl.positionName} – ${label(s, d.date)}`}
-                                  className="flex cursor-pointer items-center gap-1 rounded-full border border-dashed border-error/60 px-2.5 py-0.5 text-caption font-semibold text-error hover:bg-error-container/30"
-                                >
-                                  <Icon name="person_add" size={14} /> Xếp người
-                                </button>
-                              )}
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </section>
-              ))}
-          </div>
+        {data && (data.summary.slots > 0 || nextWeek) && (
+          <WeekGrid
+            label="Bảng lịch tuần"
+            days={data.days}
+            baseRows={data.summary.slots === 0 ? data.templates : undefined}
+            pickLabel="Xếp người vào"
+            canPick={(s) => !s.started && !busy}
+            onPick={(shift, slot, date) => setPick({ shift, slot, date })}
+            personFooter={(t, s, sl, date) => (
+              <span className="mt-1 flex items-end justify-between gap-1 text-caption text-on-surface-variant">
+                <span>
+                  {t.source === 'MANAGER' ? 'Quản lý xếp' : 'Tự đăng ký'}
+                  <ChangeCountdown until={t.changeUntil}>{(left) => <span className="block font-semibold text-on-surface">Còn đổi được {left}</span>}</ChangeCountdown>
+                </span>
+                {!s.started && (
+                  <button
+                    type="button"
+                    aria-label={`Bỏ ${t.fullName ?? 'nhân viên'} khỏi ${label(s, date)}`}
+                    onClick={() => setRemove({ shift: s, person: t, positionName: sl.positionName, date })}
+                    className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-surface-container-high hover:text-error"
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                )}
+              </span>
+            )}
+          />
         )}
       </div>
 

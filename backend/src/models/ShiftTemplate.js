@@ -5,7 +5,7 @@ import { tenantPlugin } from './plugins/tenant.plugin.js';
 // - Giờ là giờ VN dạng "HH:mm". endTime null = làm tới hết khách (tính công theo giờ tan ca thực tế, không có tăng ca).
 //   endTime ≤ startTime = ca qua đêm (kết thúc hôm sau).
 // - staffing = định biên theo từng thứ: mỗi dòng { weekday (1 = thứ 2 … 7 = chủ nhật), positionId, count }.
-//   Lịch tuần (đăng ký thứ 7, xếp ca chủ nhật) tạo các chỗ trống theo định biên này.
+//   Lịch tuần (đăng ký thứ 2 – thứ 7, xếp ca chủ nhật) tạo các chỗ trống theo định biên này.
 // - defaultKey: 3 ca mặc định tạo tự động khi quán chưa có ca mẫu nào (unique theo quán → không tạo trùng khi 2 người mở cùng lúc).
 // - Xoá = lưu trữ (archivedAt).
 export const DEFAULT_KEYS = ['MORNING', 'EVENING', 'NIGHT'];

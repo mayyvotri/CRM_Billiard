@@ -19,7 +19,7 @@ import {
 } from '../validators/roster.validator.js';
 
 // Nhóm /roster: lịch tuần (23/12/2026).
-// - Đợt 3: nhân viên (tài khoản loại Nhân viên, service kiểm tra) đăng ký lịch tuần sau vào thứ 7.
+// - Đợt 3: nhân viên (tài khoản loại Nhân viên, service kiểm tra) đăng ký lịch tuần sau từ thứ 2 tới hết thứ 7.
 // - Đợt 2: thiết lập ca mẫu, vị trí, định biên (chủ quán + quản lý: shift.manage).
 // - Đợt 4: chủ quán + quản lý xếp chỗ còn trống, bỏ / đổi người, chốt lịch tuần (shift.manage).
 const router = Router();

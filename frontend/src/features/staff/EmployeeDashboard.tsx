@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { FLAG_LABEL, getMyMonth, getMyRequests, getMyToday } from '../../api/attendance'
 import type { Attendance, MyMonth, MyToday } from '../../api/attendance'
+import type { SignupSlot } from '../../api/roster'
 import { getMyWeek } from '../../api/shifts'
+import type { Shift } from '../../api/shifts'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import type { AdminPage } from '../admin/AdminLayout'
@@ -13,6 +15,7 @@ import ClockDialog from './ClockDialog'
 import ManagerToday from './ManagerToday'
 import { SignupReminder } from './ShiftSignup'
 import StaffLayout from './StaffLayout'
+import WeekGrid from './WeekGrid'
 import { isShiftManager } from './workspace'
 import { addDays, addMonths, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, weekdayOf } from './workFormat'
 
@@ -99,7 +102,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
           </section>
         </>
       )}
-      {page === 'mySchedule' && <WeekSchedule userId={user.id} onLogout={onLogout} heading />}
+      {page === 'mySchedule' && <WeekSchedule userId={user.id} onLogout={onLogout} onSignup={() => onNavigate('shiftSignup')} />}
 
       {clock && <ClockDialog action={clock} onClose={() => setClock(null)} onDone={done} onLogout={onLogout} />}
       {fixing && (
@@ -276,9 +279,19 @@ function Stepper({ label, unit, onStep }: { label: string; unit: string; onStep:
 
 // ---------------- Lịch làm việc ----------------
 
-function WeekSchedule({ userId, onLogout, heading = false }: { userId: string; onLogout: () => void; heading?: boolean }) {
+// Ca của tôi → ô trên bảng tuần (WeekGrid): mỗi người trong ca 1 ô, ô của mình đứng đầu và được tô màu
+function toGridShift(s: Shift, userId: string) {
+  const people = [...s.staff].sort((a, b) => Number(b.id === userId) - Number(a.id === userId))
+  const slots: SignupSlot[] = people.map((p) => ({ positionId: p.id, positionName: p.positionName ?? '', count: 1, left: 0, taken: [{ id: p.id, fullName: p.fullName, mine: p.id === userId }] }))
+  return { id: s.id, name: s.name, startAt: s.plannedStartAt ?? s.startAt, endAt: s.plannedEndAt, untilClose: !s.plannedEndAt, slots }
+}
+
+// Có onSignup = màn "Lịch làm việc" (vẽ bảng cả tuần); không có = thẻ gọn trên Dashboard (danh sách)
+
+function WeekSchedule({ userId, onLogout, onSignup }: { userId: string; onLogout: () => void; onSignup?: () => void }) {
   const [monday, setMonday] = useState(() => mondayOf(vnDateKey(new Date())))
   const { data, error } = useLoad(monday, (s) => getMyWeek(monday, s), onLogout)
+  const heading = !!onSignup
   const Title = heading ? 'h1' : 'h2'
   return (
     <section aria-label="Lịch làm việc" className={cardCls}>
@@ -291,7 +304,16 @@ function WeekSchedule({ userId, onLogout, heading = false }: { userId: string; o
       </div>
       <Banner msg={error} />
       {!data && !error && <p className="text-body-sm text-on-surface-variant">Đang tải…</p>}
-      {data && (
+      {data && onSignup && (
+        <div className="space-y-space-md">
+          {data.days.every((d) => d.shifts.length === 0) && <p className="text-body-sm text-on-surface-variant">Bạn chưa có ca nào trong tuần này.</p>}
+          <WeekGrid label="Bảng lịch làm việc" days={data.days.map((d) => ({ date: d.date, shifts: d.shifts.map((s) => toGridShift(s, userId)) }))} />
+          <button type="button" onClick={onSignup} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary">
+            <Icon name="event_available" size={18} /> Đăng ký lịch tuần sau
+          </button>
+        </div>
+      )}
+      {data && !onSignup && (
         <ul className="space-y-1">
           {data.days.map((d) => (
             <li key={d.date} aria-label={`${weekdayOf(d.date)} ${dayMonth(d.date)}`} className={`flex gap-space-md rounded-xl p-space-sm ${d.isToday ? 'bg-primary-container/20' : ''}`}>

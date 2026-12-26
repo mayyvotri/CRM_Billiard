@@ -6,14 +6,15 @@ import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import type { AdminPage } from '../admin/AdminLayout'
-import { Banner } from '../admin/adminUi'
+import { Banner, CancelBtn, Modal } from '../admin/adminUi'
 import { genericError } from '../admin/adminUiUtils'
-import { fmtTime } from '../customer/format'
 import StaffLayout from './StaffLayout'
-import { dayMonth, fmtDuration, weekdayOf } from './workFormat'
+import WeekGrid, { ChangeCountdown } from './WeekGrid'
+import { addDays, dayMonth, fmtDuration, fmtRange, weekdayOf } from './workFormat'
 
-// Màn "Đăng ký lịch" (lịch tuần – Đợt 3, 23/12/2026): thứ 7 nhân viên chọn chỗ (ca + vị trí) cho tuần sau.
-// Đăng ký là có lịch luôn, ai trước được trước; huỷ được tới hết thứ 7. Chủ nhật khoá, quản lý xếp chỗ còn trống.
+// Màn "Đăng ký lịch" (lịch tuần – Đợt 3, 23/12/2026): thứ 2 – thứ 7 nhân viên chọn chỗ (ca + vị trí) cho tuần sau.
+// Bảng tuần (WeekGrid): bấm ô + → xác nhận làm ca → có lịch luôn, ai trước được trước. Có 10 phút để huỷ, sau đó giữ nguyên.
+// Chủ nhật khoá, quản lý xếp chỗ còn trống.
 // Người khác đăng ký / huỷ → máy chủ gửi "roster:changed" → tải lại để thấy số chỗ còn lại mới nhất.
 
 type Props = {
@@ -22,15 +23,14 @@ type Props = {
   onNavigate: (page: AdminPage) => void
 }
 
-const card = 'rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm'
 const vnDay = (iso: string) => new Date(new Date(iso).getTime() + 7 * 3_600_000).toISOString().slice(0, 10)
-const shiftTime = (s: SignupShift) => `${fmtTime(s.startAt)} – ${s.untilClose ? 'hết khách' : s.endAt ? fmtTime(s.endAt) : ''}`
 
 export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
   const { data: loaded, error, reload } = useLoad('shiftSignup', getSignup, onLogout)
   const [fresh, setFresh] = useState<SignupWeek | null>(null)
   const data = fresh ?? loaded
-  const [busy, setBusy] = useState<string | null>(null) // "<ca>:<vị trí>" đang gửi
+  const [busy, setBusy] = useState(false)
+  const [pick, setPick] = useState<{ shift: SignupShift; slot: SignupSlot; date: string } | null>(null) // ô + vừa bấm, chờ xác nhận
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null)
   // Người khác vừa đăng ký / huỷ → tải lại (bỏ kết quả cũ của mình để lấy số chỗ mới nhất)
   useSocketEvent('roster:changed', () => {
@@ -38,8 +38,8 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
     reload()
   })
 
-  async function act(key: string, fn: () => Promise<SignupWeek>, ok: string) {
-    setBusy(key)
+  async function act(fn: () => Promise<SignupWeek>, ok: string) {
+    setBusy(true)
     setMsg(null)
     try {
       setFresh(await fn())
@@ -55,10 +55,11 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
       setFresh(null)
       reload()
     } finally {
-      setBusy(null)
+      setBusy(false)
     }
   }
 
+  const empty = !!data && data.days.every((d) => d.shifts.length === 0)
   const label = (s: SignupShift, date: string) => `${s.name} ${weekdayOf(date).toLowerCase()} ${dayMonth(date)}`
   return (
     <StaffLayout page="shiftSignup" user={user} onNavigate={onNavigate} onLogout={onLogout}>
@@ -67,7 +68,7 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
           <h1 className="text-headline-lg tracking-tight text-on-surface">Đăng ký lịch tuần sau</h1>
           {data && (
             <p className="mt-1 text-body-sm text-on-surface-variant">
-              Tuần {dayMonth(data.weekStart)} – {dayMonth(data.weekEnd)}. Đăng ký là có lịch luôn, ai đăng ký trước được trước.
+              Tuần {dayMonth(data.weekStart)} – {dayMonth(data.weekEnd)}. Bấm ô có dấu + để nhận ca, ai đăng ký trước được trước.
             </p>
           )}
         </div>
@@ -90,43 +91,71 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
               {data.mine.minutes > 0 && ` · ${fmtDuration(data.mine.minutes)}`}
               {data.mine.untilCloseCount > 0 && ` (+ ${data.mine.untilCloseCount} ca tới hết khách)`}
             </p>
-            {data.days.every((d) => d.shifts.length === 0) ? (
-              <p className={`${card} text-center text-body-sm text-on-surface-variant`}>Tuần sau chưa có ca nào cần người. Hãy báo quản lý.</p>
-            ) : (
-              <div className="grid grid-cols-1 gap-space-md lg:grid-cols-2">
-                {data.days
-                  .filter((d) => d.shifts.length > 0)
-                  .map((d) => (
-                    <section key={d.date} aria-label={`${weekdayOf(d.date)} ${dayMonth(d.date)}`} className={`${card} space-y-space-sm`}>
-                      <h2 className="text-body-lg font-bold text-on-surface">
-                        {weekdayOf(d.date)} · {dayMonth(d.date)}
-                      </h2>
-                      {d.shifts.map((s) => (
-                        <div key={s.id} className={`rounded-xl p-space-sm ${s.myPositionId ? 'bg-emerald-500/10 ring-1 ring-emerald-500/40' : 'bg-surface-container'}`}>
-                          <p className="text-body-sm font-semibold text-on-surface">
-                            {s.name} <span className="font-normal text-on-surface-variant">{shiftTime(s)}</span>                          </p>
-                          <ul className="mt-space-xs space-y-space-xs">
-                            {s.slots.map((sl) => (
-                              <SlotRow
-                                key={sl.positionId}
-                                slot={sl}
-                                shift={s}
-                                open={data.status === 'OPEN'}
-                                busy={busy === `${s.id}:${sl.positionId}`}
-                                onSign={() => void act(`${s.id}:${sl.positionId}`, () => signUpShift(s.id, sl.positionId), `Đã đăng ký ${sl.positionName} – ${label(s, d.date)}.`)}
-                                onCancel={() => void act(`${s.id}:${sl.positionId}`, () => cancelShiftSignup(s.id), `Đã huỷ ${sl.positionName} – ${label(s, d.date)}.`)}
-                              />
-                            ))}
-                          </ul>
-                        </div>
-                      ))}
-                    </section>
-                  ))}
+            {empty && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-space-sm rounded-xl bg-tertiary-fixed px-space-md py-2.5 text-body-sm text-on-tertiary-fixed-variant">
+                <p>Quán chưa nhập số người cần cho từng ca nên chưa có ô + để đăng ký.{user.canManageShifts ? '' : ' Hãy báo quản lý vào "Thiết lập ca".'}</p>
+                {user.canManageShifts && (
+                  <button type="button" onClick={() => onNavigate('rosterSetup')} className="cursor-pointer rounded-lg bg-primary-container px-3 py-1.5 font-semibold text-on-primary hover:bg-primary">
+                    Mở Thiết lập ca
+                  </button>
+                )}
               </div>
             )}
+            <WeekGrid
+              label="Bảng đăng ký lịch tuần sau"
+              days={data.days}
+              baseRows={empty ? data.templates : undefined}
+              pickLabel="Đăng ký"
+              canPick={(s) => data.status === 'OPEN' && !s.myPositionId && !busy}
+              onPick={(shift, slot, date) => setPick({ shift, slot, date })}
+              personFooter={(t, s, sl, date) =>
+                t.mine && (
+                  <ChangeCountdown until={t.changeUntil} fallback={<span className="mt-1 text-caption font-semibold text-on-surface">Ca của bạn</span>}>
+                    {(left) => (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={`Huỷ ${label(s, date)}`}
+                        onClick={() => void act(() => cancelShiftSignup(s.id), `Đã huỷ ${sl.positionName} – ${label(s, date)}.`)}
+                        className="mt-1 cursor-pointer self-start rounded-md bg-surface-container-high px-2 py-1 text-caption font-semibold text-error disabled:opacity-60"
+                      >
+                        Huỷ · còn {left}
+                      </button>
+                    )}
+                  </ChangeCountdown>
+                )
+              }
+            />
           </>
         )}
       </div>
+      {pick && (
+        <Modal
+          title="Làm ca này?"
+          icon="event_available"
+          iconCls="bg-primary-container text-on-primary"
+          onClose={() => setPick(null)}
+          onSubmit={(e) => {
+            e.preventDefault()
+            const p = pick
+            setPick(null)
+            void act(() => signUpShift(p.shift.id, p.slot.positionId), `Đã đăng ký ${p.slot.positionName} – ${label(p.shift, p.date)}. Bạn có 10 phút để đổi ý.`)
+          }}
+          footer={
+            <>
+              <CancelBtn onClose={() => setPick(null)} label="Để sau" />
+              <button type="submit" className="cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary">
+                Xác nhận làm ca
+              </button>
+            </>
+          }
+        >
+          <p className="text-body-sm text-on-surface">
+            <b>{pick.slot.positionName}</b> – {label(pick.shift, pick.date)} ({fmtRange(pick.shift.startAt, pick.shift.endAt)}).
+          </p>
+          <p className="text-body-sm text-on-surface-variant">Bạn có 10 phút để huỷ. Sau đó ca được giữ nguyên, cần đổi phải báo quản lý.</p>
+        </Modal>
+      )}
     </StaffLayout>
   )
 }
@@ -135,9 +164,9 @@ function StatusNote({ data }: { data: SignupWeek }) {
   const opens = vnDay(data.opensAt)
   const text =
     data.status === 'NOT_OPEN'
-      ? `Lịch tuần sau mở đăng ký vào ${weekdayOf(opens).toLowerCase()} ${dayMonth(opens)} (cả ngày). Tới hôm đó hãy vào đây chọn ca và vị trí.`
+      ? `Lịch tuần sau mở đăng ký vào ${weekdayOf(opens).toLowerCase()} ${dayMonth(opens)}. Tới hôm đó hãy vào đây chọn ca và vị trí.`
       : data.status === 'OPEN'
-        ? 'Đang mở đăng ký tới hết hôm nay (thứ 7). Huỷ được tới hết hôm nay.'
+        ? `Đang mở đăng ký tới hết thứ 7 (${dayMonth(addDays(data.weekStart, -2))}). Đăng ký xong có 10 phút để đổi ý, sau đó ca được giữ nguyên.`
         : data.published
           ? 'Lịch tuần sau đã chốt. Lịch của bạn có trong mục Lịch làm việc; cần đổi hãy báo quản lý.'
           : 'Đã khoá đăng ký. Quản lý sẽ xếp các chỗ còn trống, cần đổi lịch hãy báo quản lý.'
@@ -149,43 +178,7 @@ function StatusNote({ data }: { data: SignupWeek }) {
   )
 }
 
-function SlotRow({ slot, shift, open, busy, onSign, onCancel }: { slot: SignupSlot; shift: SignupShift; open: boolean; busy: boolean; onSign: () => void; onCancel: () => void }) {
-  const mine = shift.myPositionId === slot.positionId
-  const names = slot.taken.map((t) => (t.mine ? 'Bạn' : (t.fullName ?? 'Nhân viên'))).join(', ')
-  return (
-    <li aria-label={`${shift.name} – ${slot.positionName}`} className="flex flex-wrap items-center justify-between gap-space-sm">
-      <div className="min-w-0">
-        <p className="text-body-sm text-on-surface">
-          <span className="font-semibold">{slot.positionName}</span> · {slot.left > 0 ? `còn ${slot.left}/${slot.count} chỗ` : `đủ ${slot.count} người`}
-        </p>
-        {names && <p className="truncate text-caption text-on-surface-variant">{names}</p>}
-      </div>
-      {mine ? (
-        open ? (
-          <button type="button" disabled={busy} onClick={onCancel} className="cursor-pointer rounded-lg bg-surface-container-high px-3 py-1.5 text-body-sm font-semibold text-error disabled:opacity-60">
-            {busy ? 'Đang huỷ…' : 'Huỷ'}
-          </button>
-        ) : (
-          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-caption font-semibold text-on-surface">Ca của bạn</span>
-        )
-      ) : (
-        open &&
-        !shift.myPositionId && (
-          <button
-            type="button"
-            disabled={busy || slot.left === 0}
-            onClick={onSign}
-            className="cursor-pointer rounded-lg bg-primary-container px-3 py-1.5 text-body-sm font-semibold text-on-primary hover:bg-primary disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {busy ? 'Đang gửi…' : slot.left === 0 ? 'Hết chỗ' : 'Đăng ký'}
-          </button>
-        )
-      )}
-    </li>
-  )
-}
-
-/** Thẻ nhắc trên Dashboard nhân viên: chỉ hiện khi đang mở đăng ký (thứ 7). */
+/** Thẻ nhắc trên Dashboard nhân viên: chỉ hiện khi đang mở đăng ký (thứ 2 – thứ 7). */
 export function SignupReminder({ onLogout, onOpen }: { onLogout: () => void; onOpen: () => void }) {
   const { data } = useLoad('signupReminder', getSignup, onLogout)
   if (data?.status !== 'OPEN') return null
@@ -193,7 +186,7 @@ export function SignupReminder({ onLogout, onOpen }: { onLogout: () => void; onO
     <section aria-label="Đăng ký lịch tuần sau" className="flex flex-wrap items-center justify-between gap-space-sm rounded-2xl bg-emerald-500/15 p-space-md">
       <p className="flex items-center gap-space-sm text-body-sm text-on-surface">
         <Icon name="event_available" size={20} />
-        Đang mở đăng ký lịch tuần {dayMonth(data.weekStart)} – {dayMonth(data.weekEnd)} tới hết hôm nay. Bạn đã đăng ký {data.mine.count} ca.
+        Đang mở đăng ký lịch tuần {dayMonth(data.weekStart)} – {dayMonth(data.weekEnd)} tới hết thứ 7. Bạn đã đăng ký {data.mine.count} ca.
       </p>
       <button type="button" onClick={onOpen} className="cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary">
         Đăng ký ngay
