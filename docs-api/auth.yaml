@@ -239,9 +239,11 @@ paths:
     post:
       tags: [Auth]
       operationId: login
-      summary: Đăng nhập bằng email và mật khẩu (UC-02)
+      summary: Đăng nhập bằng email hoặc SĐT và mật khẩu (UC-02)
       description: |
         Dùng cho mọi vai trò (CUSTOMER, STAFF, BOSS). Điều hướng theo `data.user.role`.
+        Gửi `email` hoặc `phone` (có cả 2 thì dùng `email`). `phone` **chỉ dành cho nhân viên (STAFF) và khách mở tài khoản tại quầy, không có email**; lần đầu `password` là
+        mã OTP 6 số quản lý cấp (hiệu lực 10 phút).
         Sai mật khẩu 5 lần liên tiếp → tài khoản tạm khoá 15 phút.
       requestBody:
         required: true
@@ -249,11 +251,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [email, password]
+              required: [password]
               properties:
                 email: { type: string, format: email }
+                phone: { type: string, description: 'SĐT VN, nhân viên hoặc khách không có email' }
+                accountType: { type: string, enum: [STAFF, CUSTOMER], description: 'Chỉ gửi lại sau 409 CHOOSE_ACCOUNT' }
                 password: { type: string }
-            example: { email: nguyenvana@gmail.com, password: Matkhau1! }
+            examples:
+              email: { value: { email: nguyenvana@gmail.com, password: Matkhau1! } }
+              staffPhone: { value: { phone: '0918234567', password: '482913' } }
       responses:
         '200':
           description: Đăng nhập thành công
@@ -267,12 +273,13 @@ paths:
           content:
             application/json:
               schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
-              example: { success: false, error: { code: UNAUTHENTICATED, message: Email hoặc mật khẩu không đúng } }
+              example: { success: false, error: { code: UNAUTHENTICATED, message: Số điện thoại / email hoặc mật khẩu không đúng } }
         '409':
           description: |
             INVALID_STATE – mật khẩu đúng nhưng chưa cấp token. Phân biệt bằng `details[0].reason`:
             - `EMAIL_NOT_VERIFIED`: chưa xác thực email → chuyển sang màn nhập mã (có thể gọi resend-code).
-            - `PASSWORD_CHANGE_REQUIRED` (M32): nhân viên đang dùng mật khẩu tạm → chuyển sang form đổi mật khẩu,
+            - `CHOOSE_ACCOUNT` (kèm `accountTypes`): SĐT vừa là nhân viên vừa là khách và cùng mật khẩu → người dùng chọn, gửi lại kèm `accountType`.
+            - `PASSWORD_CHANGE_REQUIRED` (M32, kèm `role`; CUSTOMER → hiện dòng đồng ý điều khoản): nhân viên / khách mở tại quầy đang dùng mật khẩu tạm → chuyển sang form đổi mật khẩu,
               gọi `POST /auth/change-temp-password` với mật khẩu vừa nhập làm `currentPassword`.
             - `TWO_FACTOR_REQUIRED` (M32): Boss khi bật chính sách 2FA; mã 6 số đã gửi tới email
               (`details[0].codeExpiresIn` giây) → hiện ô nhập mã, gọi `POST /auth/login/2fa`.
@@ -306,7 +313,7 @@ paths:
             ACCOUNT_LOCKED. Phân biệt bằng `details[0].reason`:
             - `TOO_MANY_FAILED_LOGINS`: tạm khoá; `details[0].lockedUntil` là thời điểm mở khoá (ISO UTC) → hiển thị đếm ngược.
             - `ACCOUNT_DISABLED`: bị quản lý khoá → hướng dẫn liên hệ quán.
-            - `TEMP_PASSWORD_EXPIRED` (M32): mật khẩu tạm quá 24h → nhờ quản lý cấp lại.
+            - `TEMP_PASSWORD_EXPIRED` (M32): mã OTP quá 10 phút (nhân viên) / mật khẩu mặc định quá 24h (khách mở tại quầy) / mật khẩu tạm quá 24h (chủ quán) → nhờ cấp lại.
           content:
             application/json:
               schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
@@ -327,7 +334,7 @@ paths:
     post:
       tags: [Auth]
       operationId: changeTempPassword
-      summary: Đổi mật khẩu tạm ở lần đăng nhập đầu của nhân viên (M32, UC-08)
+      summary: Đổi mật khẩu tạm ở lần đăng nhập đầu của nhân viên / khách mở tại quầy (M32, UC-08, UC-60)
       description: |
         Gọi sau khi `POST /auth/login` trả `409 PASSWORD_CHANGE_REQUIRED`. Không cần token.
         `newPassword` theo quy tắc mật khẩu chung (≥ 8 ký tự, chữ đầu in hoa, có số, có ký tự đặc biệt)
@@ -339,12 +346,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [email, currentPassword, newPassword]
+              required: [currentPassword, newPassword]
               properties:
                 email: { type: string, format: email }
-                currentPassword: { type: string, description: Mật khẩu tạm Boss cấp }
+                phone: { type: string, description: 'Nhân viên / khách đăng nhập bằng SĐT; gửi email hoặc phone' }
+                accountType: { type: string, enum: [STAFF, CUSTOMER] }
+                currentPassword: { type: string, description: Mã OTP 6 số / mật khẩu tạm được cấp. Sai 5 lần → khoá 15 phút như đăng nhập }
                 newPassword: { type: string, minLength: 8, maxLength: 72 }
-            example: { email: mai.le@diemhen.vn, currentPassword: 'Tam@12345', newPassword: 'Moi@12345' }
+            example: { phone: '0918234567', currentPassword: '482913', newPassword: 'Moi@12345' }
       responses:
         '200':
           description: Đổi thành công, đã đăng nhập
@@ -358,7 +367,7 @@ paths:
           content:
             application/json:
               schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
-              example: { success: false, error: { code: UNAUTHENTICATED, message: Email hoặc mật khẩu không đúng } }
+              example: { success: false, error: { code: UNAUTHENTICATED, message: Số điện thoại / email hoặc mật khẩu không đúng } }
         '409':
           description: INVALID_STATE – tài khoản không dùng mật khẩu tạm / đã đổi rồi; hoặc `TWO_FACTOR_REQUIRED` (Boss).
           content:
@@ -825,7 +834,7 @@ components:
       required: [id, email, fullName, phone, role, customerId, customerCode, store]
       properties:
         id: { type: string }
-        email: { type: string }
+        email: { type: [string, 'null'], description: 'null = nhân viên / khách không có email' }
         fullName: { type: string }
         phone: { type: [string, 'null'] }
         role: { type: string, enum: [ADMIN, BOSS, STAFF, CUSTOMER], description: 'ADMIN = quản trị hệ thống; BOSS = chủ quán' }

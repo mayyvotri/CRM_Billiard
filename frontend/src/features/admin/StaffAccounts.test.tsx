@@ -9,6 +9,7 @@ import StaffAccounts from './StaffAccounts'
 const API = '/api/v1/users'
 const BOSS = { fullName: 'Trần Hoàng Long', role: 'BOSS' }
 const NOW = new Date().toISOString()
+const in10min = () => new Date(Date.now() + 600_000).toISOString()
 
 const STAFF_DEFAULT = ['customer.read', 'customer.write', 'invoice.attachCustomer', 'invoice.cancel', 'invoice.create', 'invoice.pay', 'invoice.update', 'report.shift', 'reward.verify', 'voucher.verify']
 const MANAGER_DEFAULT = [...STAFF_DEFAULT, 'customer.viewFullPhone', 'point.adjust', 'point.view', 'shift.manage'].sort()
@@ -249,8 +250,8 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     server.use(http.post(API, () => { spy(); return ok({}) }))
     const { user } = renderPage()
     const drawer = await openCreate(user)
-    await user.type(within(drawer).getByLabelText(/Email công việc/), 'abc@')
-    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Gửi thông tin' }))
+    await user.type(within(drawer).getByLabelText(/^Email/), 'abc@')
+    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Lấy mã QR' }))
     expect(within(drawer).getByText('Họ tên từ 2 đến 100 ký tự.')).toBeInTheDocument()
     expect(within(drawer).getByText('Số điện thoại không hợp lệ.')).toBeInTheDocument()
     expect(within(drawer).getByText('Email không hợp lệ.')).toBeInTheDocument()
@@ -258,15 +259,12 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     expect(spy).not.toHaveBeenCalled()
   })
 
-  it('TC-M32-07/22: mật khẩu tạm tự sinh đủ mạnh, "Tạo ngẫu nhiên" đổi giá trị; chọn QUẢN LÝ → ma trận theo mẫu; quyền CHỈ BOSS bị khóa', async () => {
+  it('TC-M32-07/22: không còn ô mật khẩu tạm (máy chủ sinh OTP); chọn QUẢN LÝ → ma trận theo mẫu; quyền CHỈ BOSS bị khóa', async () => {
     useApi()
     const { user } = renderPage()
     const drawer = await openCreate(user)
-    const pw = within(drawer).getByLabelText('Mật khẩu tạm thời') as HTMLInputElement
-    expect(pw.value).toMatch(/^[A-Z](?=.*\d)(?=.*[^A-Za-z0-9]).{11}$/)
-    const first = pw.value
-    await user.click(within(drawer).getByRole('button', { name: /Tạo ngẫu nhiên/ }))
-    expect(pw.value).not.toBe(first)
+    expect(within(drawer).queryByLabelText(/Mật khẩu tạm/)).not.toBeInTheDocument()
+    expect(within(drawer).getByRole('note')).toHaveTextContent('hiện mã QR')
 
     expect(within(drawer).getByRole('radio', { name: /STAFF/ })).toHaveAttribute('aria-checked', 'true')
     expect(within(drawer).getByLabelText(/Xem đầy đủ số điện thoại khách/)).not.toBeChecked()
@@ -278,42 +276,38 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     expect(within(drawer).getByText('CẦN BOSS')).toBeInTheDocument()
   })
 
-  it('TC-M32-06/25: tạo thành công → gửi đúng body, hiện mật khẩu tạm 1 lần, báo đã gửi email, tải lại danh sách', async () => {
+  it('TC-M32-06/25: tạo thành công → gửi đúng body (không cần email), hiện mã QR + mã OTP 6 số, tải lại danh sách', async () => {
     const calls = useApi()
     let sent: Record<string, unknown> = {}
     server.use(
       http.post(API, async ({ request }) => {
         sent = (await request.json()) as Record<string, unknown>
-        return ok({ user: staff('9', { fullName: 'Phạm Nhật Minh', email: 'minh@diemhen.vn', mustChangePassword: true }), tempPassword: sent.tempPassword }, { credentialsSent: true }, 201)
+        return ok({ user: staff('9', { fullName: 'Phạm Nhật Minh', email: null, phone: '0918234567', mustChangePassword: true, tempPasswordExpiresAt: in10min() }), tempPassword: '482913' }, { credentialsSent: false }, 201)
       }),
     )
     const { user } = renderPage()
     const drawer = await openCreate(user)
     await user.type(within(drawer).getByLabelText(/Họ và tên nhân viên/), '  Phạm Nhật Minh ')
-    await user.type(within(drawer).getByLabelText(/Số điện thoại liên hệ/), '0918 234 567')
-    await user.type(within(drawer).getByLabelText(/Email công việc/), 'minh@diemhen.vn')
+    await user.type(within(drawer).getByLabelText(/Số điện thoại \(đăng nhập\)/), '0918 234 567')
     await user.click(within(drawer).getByLabelText(/Hủy hóa đơn/)) // thu hồi 1 quyền mặc định
     // Loại tài khoản: mặc định Nhân viên → chọn Tài khoản quầy
     const kind = within(drawer).getByRole('radiogroup', { name: 'Loại tài khoản' })
     expect(within(kind).getByRole('radio', { name: /^Nhân viên/ })).toHaveAttribute('aria-checked', 'true')
     await user.click(within(kind).getByRole('radio', { name: /^Tài khoản quầy/ }))
-    const tempPassword = (within(drawer).getByLabelText('Mật khẩu tạm thời') as HTMLInputElement).value
     const before = calls.list.length
-    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Gửi thông tin' }))
+    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Lấy mã QR' }))
 
     const dlg = await screen.findByRole('dialog', { name: 'Đã tạo tài khoản nhân viên' })
-    expect(within(dlg).getByLabelText('Mật khẩu tạm')).toHaveValue(tempPassword)
-    expect(within(dlg).getByRole('status')).toHaveTextContent('Đã gửi thông tin đăng nhập tới minh@diemhen.vn.')
+    expect(within(dlg).getByLabelText('Mã đăng nhập')).toHaveTextContent('482913')
+    expect(within(dlg).getByText('0918 234 567')).toBeInTheDocument()
+    expect(within(dlg).getByTitle('Mã QR đăng nhập')).toBeInTheDocument()
+    expect(within(dlg).getByText(/^(10:00|09:5\d)$/)).toBeInTheDocument()
     expect(sent).toEqual({
       fullName: 'Phạm Nhật Minh',
       phone: '0918 234 567',
-      email: 'minh@diemhen.vn',
       template: 'STAFF',
       permissions: STAFF_DEFAULT.filter((p) => p !== 'invoice.cancel').sort(),
       staffType: 'COUNTER',
-      tempPassword,
-      requirePasswordChange: true,
-      sendCredentials: true,
     })
     await waitFor(() => expect(calls.list.length).toBeGreaterThan(before))
     expect(screen.getAllByRole('status').some((s) => s.textContent?.includes('Đã tạo tài khoản nhân viên Phạm Nhật Minh (#NV-0009).'))).toBe(true)
@@ -326,11 +320,11 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     const { user } = renderPage()
     const drawer = await openCreate(user)
     await user.type(within(drawer).getByLabelText(/Họ và tên nhân viên/), 'Boss Hai')
-    await user.type(within(drawer).getByLabelText(/Số điện thoại liên hệ/), '0918234567')
-    await user.type(within(drawer).getByLabelText(/Email công việc/), 'boss2@diemhen.vn')
+    await user.type(within(drawer).getByLabelText(/Số điện thoại \(đăng nhập\)/), '0918234567')
+    await user.type(within(drawer).getByLabelText(/^Email/), 'boss2@diemhen.vn')
     await user.click(within(drawer).getByRole('radio', { name: /BOSS/ }))
     expect(within(drawer).getByText('Tài khoản BOSS luôn có toàn quyền hệ thống.')).toBeInTheDocument()
-    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Gửi thông tin' }))
+    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Lấy mã QR' }))
     const dlg = await screen.findByRole('dialog', { name: 'Đã tạo tài khoản nhân viên' })
     expect(sent.template).toBe('BOSS')
     expect('permissions' in sent).toBe(false)
@@ -343,11 +337,11 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     const { user } = renderPage()
     const drawer = await openCreate(user)
     await user.type(within(drawer).getByLabelText(/Họ và tên nhân viên/), 'Phạm Minh')
-    await user.type(within(drawer).getByLabelText(/Số điện thoại liên hệ/), '0918234567')
-    await user.type(within(drawer).getByLabelText(/Email công việc/), 'mai@diemhen.vn')
-    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Gửi thông tin' }))
+    await user.type(within(drawer).getByLabelText(/Số điện thoại \(đăng nhập\)/), '0918234567')
+    await user.type(within(drawer).getByLabelText(/^Email/), 'mai@diemhen.vn')
+    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Lấy mã QR' }))
     expect(await within(drawer).findByText('Email đã được dùng cho tài khoản khác')).toBeInTheDocument()
-    expect(within(drawer).getByLabelText(/Email công việc/)).toHaveAttribute('aria-invalid', 'true')
+    expect(within(drawer).getByLabelText(/^Email/)).toHaveAttribute('aria-invalid', 'true')
   })
 
   it('TC-M32-23: 400 VALIDATION_ERROR có forbidden → banner quyền CHỈ BOSS', async () => {
@@ -356,9 +350,9 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     const { user } = renderPage()
     const drawer = await openCreate(user)
     await user.type(within(drawer).getByLabelText(/Họ và tên nhân viên/), 'Phạm Minh')
-    await user.type(within(drawer).getByLabelText(/Số điện thoại liên hệ/), '0918234567')
-    await user.type(within(drawer).getByLabelText(/Email công việc/), 'minh@diemhen.vn')
-    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Gửi thông tin' }))
+    await user.type(within(drawer).getByLabelText(/Số điện thoại \(đăng nhập\)/), '0918234567')
+    await user.type(within(drawer).getByLabelText(/^Email/), 'minh@diemhen.vn')
+    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Lấy mã QR' }))
     expect(await within(drawer).findByRole('alert')).toHaveTextContent('Quyền chỉ dành cho Boss, không cấp được cho nhân viên: point.approve.')
   })
 
@@ -369,9 +363,9 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     const { user } = renderPage()
     const drawer = await openCreate(user)
     await user.type(within(drawer).getByLabelText(/Họ và tên nhân viên/), 'Phạm Minh')
-    await user.type(within(drawer).getByLabelText(/Số điện thoại liên hệ/), '0918234567')
-    await user.type(within(drawer).getByLabelText(/Email công việc/), 'minh@diemhen.vn')
-    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Gửi thông tin' }))
+    await user.type(within(drawer).getByLabelText(/Số điện thoại \(đăng nhập\)/), '0918234567')
+    await user.type(within(drawer).getByLabelText(/^Email/), 'minh@diemhen.vn')
+    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Lấy mã QR' }))
     const busy = within(drawer).getByRole('button', { name: 'Đang lưu...' })
     expect(busy).toBeDisabled()
     await user.click(busy)
@@ -400,7 +394,7 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     await user.click(screen.getByRole('button', { name: 'Chỉnh sửa Lê Thị Mai' }))
     let drawer = screen.getByRole('dialog', { name: 'Chỉnh Sửa Nhân Viên & Phân Quyền' })
     await within(drawer).findByLabelText(/Xem danh sách & tra cứu hội viên/)
-    expect(within(drawer).getByLabelText(/Email công việc/)).toHaveAttribute('readonly')
+    expect(within(drawer).getByLabelText(/^Email/)).toHaveAttribute('readonly')
     expect(within(drawer).getByText('Mã NV: #NV-0002')).toBeInTheDocument()
     expect(within(drawer).getByRole('radio', { name: /BOSS/ })).toBeDisabled()
 
@@ -559,7 +553,30 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
   })
 
   // ---------------- Cấp mật khẩu tạm, nhật ký truy cập ----------------
-  it('TC-M32-13: "Cấp mật khẩu tạm" → hiện mật khẩu mới 1 lần', async () => {
+  it('nhân viên: "Cấp mật khẩu tạm" → mã QR; hết 10 phút ẩn mã cũ, "Tạo mã mới" lấy mã khác', async () => {
+    useApi()
+    let calls = 0
+    server.use(
+      http.post(`${API}/:id/reset-password`, () => {
+        calls += 1
+        // Lần 1: mã đã hết hạn; lần 2: mã mới còn 10 phút
+        return ok({ user: { ...mai, mustChangePassword: true, tempPasswordExpiresAt: calls === 1 ? '2026-01-01T00:00:00.000Z' : in10min() }, tempPassword: calls === 1 ? '111111' : '222222' }, { credentialsSent: false, revokedSessions: 1 })
+      }),
+    )
+    const { user } = renderPage()
+    await screen.findByText('Lê Thị Mai')
+    await user.click(within(row('Lê Thị Mai')).getByRole('button', { name: /Thao tác khác/ }))
+    await user.click(screen.getByRole('menuitem', { name: 'Cấp mật khẩu tạm' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Cấp mật khẩu tạm mới' })).getByRole('button', { name: 'Cấp mật khẩu tạm' }))
+    const dlg = await screen.findByRole('dialog', { name: 'Đã cấp mật khẩu tạm mới' })
+    expect(within(dlg).getByRole('status')).toHaveTextContent('Mã đã hết hạn')
+    expect(within(dlg).queryByText('111111')).not.toBeInTheDocument()
+    await user.click(within(dlg).getByRole('button', { name: /Tạo mã mới/ }))
+    expect(await within(dlg).findByLabelText('Mã đăng nhập')).toHaveTextContent('222222')
+    expect(calls).toBe(2)
+  })
+
+  it('TC-M32-13: chủ quán: "Cấp mật khẩu tạm" → hiện mật khẩu mới 1 lần', async () => {
     useApi()
     server.use(http.post(`${API}/:id/reset-password`, () => ok({ user: { ...mai, mustChangePassword: true }, tempPassword: 'Hn4#tWq8ZbLm' }, { credentialsSent: true, revokedSessions: 1 })))
     const { user } = renderPage()
@@ -667,10 +684,10 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     expect(within(drawer).queryByRole('radiogroup', { name: 'Vai trò chính' })).not.toBeInTheDocument()
     expect(within(drawer).queryByText(/Ma trận quyền/)).not.toBeInTheDocument()
     await user.type(within(drawer).getByLabelText(/Họ và tên nhân viên/), 'Ngô Bảo')
-    await user.type(within(drawer).getByLabelText(/Số điện thoại liên hệ/), '0912345678')
-    await user.type(within(drawer).getByLabelText(/Email công việc/), 'bao@diemhen.vn')
+    await user.type(within(drawer).getByLabelText(/Số điện thoại \(đăng nhập\)/), '0912345678')
+    await user.type(within(drawer).getByLabelText(/^Email/), 'bao@diemhen.vn')
     await user.click(within(drawer).getByRole('radio', { name: /^Tài khoản quầy/ }))
-    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Gửi thông tin' }))
+    await user.click(within(drawer).getByRole('button', { name: 'Tạo tài khoản & Lấy mã QR' }))
     await waitFor(() => expect(body.template).toBe('STAFF'))
     expect(body.staffType).toBe('COUNTER')
     expect(body).not.toHaveProperty('permissions')

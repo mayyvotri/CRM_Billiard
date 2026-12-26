@@ -147,7 +147,7 @@ describe('App: luồng auth theo Stitch', () => {
     )
     const u = userEvent.setup()
     render(<App />)
-    await u.type(screen.getByLabelText('Địa chỉ Email'), 'nguyenvana@gmail.com')
+    await u.type(screen.getByLabelText('Số điện thoại hoặc Email'), 'nguyenvana@gmail.com')
     await u.type(screen.getByLabelText('Mật khẩu'), 'Matkhau1!')
     await u.click(screen.getByRole('button', { name: 'Đăng nhập' }))
 
@@ -175,7 +175,7 @@ describe('App: luồng auth theo Stitch', () => {
     )
     const u = userEvent.setup()
     render(<App />)
-    await u.type(screen.getByLabelText('Địa chỉ Email'), 'boss@gmail.com')
+    await u.type(screen.getByLabelText('Số điện thoại hoặc Email'), 'boss@gmail.com')
     await u.type(screen.getByLabelText('Mật khẩu'), 'Matkhau1!')
     await u.click(screen.getByRole('button', { name: 'Đăng nhập' }))
     expect(await screen.findByRole('heading', { name: 'Chưa có dữ liệu vận hành trong chu kỳ này' })).toBeInTheDocument()
@@ -229,7 +229,7 @@ describe('App: luồng auth theo Stitch', () => {
     )
     const u = userEvent.setup()
     render(<App />)
-    await u.type(screen.getByLabelText('Địa chỉ Email'), 'staff@gmail.com')
+    await u.type(screen.getByLabelText('Số điện thoại hoặc Email'), 'staff@gmail.com')
     await u.type(screen.getByLabelText('Mật khẩu'), 'Matkhau1!')
     await u.click(screen.getByRole('button', { name: 'Đăng nhập' }))
     expect(await screen.findByRole('heading', { level: 1, name: /Mai 👋/ })).toBeInTheDocument()
@@ -347,7 +347,7 @@ describe('App: luồng auth theo Stitch', () => {
     )
     const u = userEvent.setup()
     render(<App />)
-    await u.type(screen.getByLabelText('Địa chỉ Email'), 'boss@gmail.com')
+    await u.type(screen.getByLabelText('Số điện thoại hoặc Email'), 'boss@gmail.com')
     await u.type(screen.getByLabelText('Mật khẩu'), 'Matkhau1!')
     await u.click(screen.getByRole('button', { name: 'Đăng nhập' }))
 
@@ -358,5 +358,16 @@ describe('App: luồng auth theo Stitch', () => {
     expect(dlg).not.toHaveTextContent('tích điểm')
     await u.click(screen.getByRole('button', { name: 'Đúng, số của tôi' }))
     expect(await screen.findByRole('heading', { name: 'Chưa có dữ liệu vận hành trong chu kỳ này' })).toBeInTheDocument()
+  })
+
+  it('quét mã QR đăng nhập nhân viên: mở Đăng nhập điền sẵn SĐT + mã (kể cả máy đang có phiên khác), xoá mã khỏi thanh địa chỉ', async () => {
+    localStorage.setItem('accessToken', 'phien-cu')
+    window.history.replaceState(null, '', `/#dang-nhap?sdt=0918234567&ma=482913&het=${Date.now() + 600_000}`)
+    render(<App />)
+    expect(await screen.findByLabelText('Số điện thoại hoặc Email')).toHaveValue('0918234567')
+    expect(screen.getByLabelText('Mật khẩu')).toHaveValue('482913')
+    expect(window.location.hash).toBe('')
+    expect(localStorage.getItem('accessToken')).toBe('phien-cu') // chỉ bị thay khi đăng nhập xong
+    localStorage.clear()
   })
 })

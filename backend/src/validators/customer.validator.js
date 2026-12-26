@@ -5,11 +5,13 @@ import { normalizePhone } from '../utils/phone.js';
 // UC-12: Tạo hồ sơ khách hàng tại quầy.
 // Chỉ nhận các trường được phép; trường lạ (pointBalance, status, customerCode...) bị bỏ qua.
 export const createCustomerSchema = z.object({
+  // Không bắt buộc (27/12/2026): tạo khách chỉ cần SĐT, bỏ trống thì hồ sơ mang tên "Khách <3 số cuối>"
   fullName: z
-    .string({ error: 'Họ tên là bắt buộc' })
+    .string({ error: 'Họ tên phải là chữ' })
     .trim()
     .min(2, 'Họ tên tối thiểu 2 ký tự')
-    .max(100, 'Họ tên tối đa 100 ký tự'),
+    .max(100, 'Họ tên tối đa 100 ký tự')
+    .optional(),
   phone: z
     .string({ error: 'Số điện thoại là bắt buộc' })
     .transform((value, ctx) => {
@@ -94,6 +96,11 @@ export const updateCustomerSchema = z.object({
     .enum(FAVORITE_GAMES, { error: `favoriteGame chỉ nhận: ${FAVORITE_GAMES.join(', ')}` })
     .nullable()
     .optional(),
+});
+
+// UC-60: mở tài khoản đăng nhập / đặt lại mật khẩu cho khách tại quầy
+export const resetCustomerPasswordSchema = z.object({
+  linkAccount: z.boolean({ error: 'linkAccount phải là true hoặc false' }).optional(),
 });
 
 export const POINT_TX_TYPES = ['EARN', 'REDEEM', 'CLAIM_VOUCHER', 'REVERSAL', 'REDEEM_REFUND', 'ADJUSTMENT', 'MERGE_IN', 'MERGE_OUT'];

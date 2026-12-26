@@ -151,7 +151,8 @@ describe('Dữ liệu mẫu', () => {
       await runSeeds({ only: ['customers'] });
       const all = await Customer.find().sort({ customerCode: 1 });
       assert.equal(all.length, 10);
-      assert.ok(all.every((c) => /^KH9000\d{2}$/.test(c.customerCode) && c.userId === null));
+      assert.ok(all.every((c) => /^KH9000\d{2}$/.test(c.customerCode) && (c.userId !== null) === (c.customerCode === 'KH900002')));
+      assert.equal(await User.countDocuments({ role: 'CUSTOMER', email: null, phone: '0390000002' }), 1);
       assert.deepEqual(
         Object.fromEntries(['ACTIVE', 'LOCKED', 'MERGED', 'ANONYMIZED'].map((st) => [st, all.filter((c) => c.status === st).length])),
         { ACTIVE: 7, LOCKED: 1, MERGED: 1, ANONYMIZED: 1 },
@@ -386,8 +387,8 @@ describe('Dữ liệu mẫu', () => {
       await runSeeds({ only: ['users'] });
       const BOSS = `Bearer ${signToken({ role: 'BOSS', userId: realBoss._id })}`;
       const res = await request(app).get('/api/v1/users').query({ limit: 50 }).set('Authorization', BOSS);
-      const demo = res.body.data.filter((u) => u.email.endsWith('@demo.diemhen.vn'));
-      assert.equal(demo.length, 7);
+      const demo = res.body.data.filter((u) => u.fullName.endsWith('(mẫu)'));
+      assert.equal(demo.length, 8);
       assert.ok(by8(demo)['NV-9001'].extraPermissions.includes('staff.manage'));
       assert.deepEqual([...new Set(demo.map((u) => u.presence))].sort(), ['LOCKED', 'OFFLINE', 'ONLINE', 'ON_SHIFT']);
       assert.deepEqual([...new Set(demo.map((u) => u.template))].sort(), ['BOSS', 'MANAGER', 'STAFF']);
@@ -404,6 +405,10 @@ describe('Dữ liệu mẫu', () => {
       assert.equal((await login('mai@demo.diemhen.vn', 'Demo@12345')).status, 200);
       assert.equal((await login('minh@demo.diemhen.vn', 'Tam@12345')).body.error.details[0].reason, 'PASSWORD_CHANGE_REQUIRED');
       assert.equal((await login('phat@demo.diemhen.vn', 'Demo@12345')).status, 423);
+      // Nhân viên không có email: đăng nhập bằng SĐT + mã OTP
+      assert.equal(by['NV-9008'].email, null);
+      const otp = await request(app).post('/api/v1/auth/login').send({ phone: '0390090008', password: '246810' });
+      assert.equal(otp.body.error.details[0].reason, 'PASSWORD_CHANGE_REQUIRED');
 
       // Seed không sửa bộ đếm mã NV thật
       assert.equal(await mongoose.connection.db.collection('counters').countDocuments({ _id: 'employeeCode' }), 0);

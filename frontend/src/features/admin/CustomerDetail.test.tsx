@@ -133,7 +133,7 @@ describe('CustomerDetail (M20)', () => {
     expect(profile).toHaveTextContent('Pocket Lỗ 9 bóng / 10 bóng')
     expect(profile).toHaveTextContent('Ghi chú: Khách quen bàn P.02')
     // Khách đã kích hoạt → không có nút cấp mã
-    expect(within(profile).queryByRole('button', { name: /Cấp mã kích hoạt/ })).not.toBeInTheDocument()
+    expect(within(profile).queryByRole('button', { name: /Mở tài khoản/ })).not.toBeInTheDocument()
 
     expect(screen.getByTestId('kpi-points')).toHaveTextContent('1.250 điểm')
     const kpi = screen.getByRole('region', { name: 'Chỉ số khách hàng' })
@@ -257,17 +257,58 @@ describe('CustomerDetail (M20)', () => {
     expect(onNavigate).toHaveBeenCalledWith('customers')
   })
 
-  it('khách chưa kích hoạt → nút "Cấp mã kích hoạt" (Sắp ra mắt); đang khóa tích điểm → nhãn', async () => {
+  it('khách chưa kích hoạt → nút "Mở tài khoản"; đang khóa tích điểm → nhãn', async () => {
     useApi({ detail: { hasAccount: false, pointsLock: { locked: true, reason: 'Nghi gian lận', lockedAt: new Date().toISOString() } } })
     renderDetail()
     await screen.findByRole('heading', { level: 1 })
-    expect(screen.getByRole('button', { name: /Cấp mã kích hoạt/ })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('button', { name: /Mở tài khoản/ })).toBeEnabled()
     expect(screen.getByText('Đang khóa tích điểm')).toBeInTheDocument()
     expect(screen.getByText('Chưa kích hoạt')).toBeInTheDocument()
   })
 })
 
 describe('Modal M20', () => {
+  const customerDTO = { id: ID, customerCode: 'KH000123', fullName: 'Nguyễn Văn Minh', phone: '0987***321', hasAccount: true }
+  const loginOk = (tempPassword: string | null) => HttpResponse.json({ success: true, data: { customer: customerDTO, linked: !tempPassword, tempPassword, expiresAt: tempPassword ? new Date(Date.now() + 86_400_000).toISOString() : null } })
+
+  it('UC-60: khách quên mật khẩu → menu "Đặt lại mật khẩu" → xác nhận → mật khẩu 1', async () => {
+    useApi({ detail: { hasAccount: true, phone: '0987***321' } })
+    const bodies: unknown[] = []
+    server.use(
+      http.post(`/api/v1/customers/${ID}/reset-password`, async ({ request }) => {
+        bodies.push(await request.json())
+        return loginOk('1')
+      }),
+    )
+    const { user } = renderDetail({ user: STAFF })
+    await user.click(await screen.findByRole('button', { name: 'Thao tác khác' }))
+    await user.click(screen.getByRole('menuitem', { name: /Đặt lại mật khẩu/ }))
+    expect(bodies).toEqual([]) // chưa xác nhận thì chưa đặt lại
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Đặt lại mật khẩu' }))
+    expect(await screen.findByRole('status', { name: 'Thông tin đăng nhập' })).toHaveTextContent('Mật khẩu: 1')
+    expect(bodies).toEqual([{}])
+  })
+
+  it('UC-60: số đã có tài khoản khách → hỏi, "Đúng" gửi linkAccount = true', async () => {
+    useApi({ detail: { hasAccount: false } })
+    const bodies: unknown[] = []
+    server.use(
+      http.post(`/api/v1/customers/${ID}/reset-password`, async ({ request }) => {
+        bodies.push(await request.json())
+        return bodies.length === 1
+          ? HttpResponse.json({ success: false, error: { code: 'INVALID_STATE', message: 'x', details: [{ reason: 'PHONE_HAS_ACCOUNT', maskedEmail: 'mi***@gmail.com' }] } }, { status: 409 })
+          : loginOk(null)
+      }),
+    )
+    const { user } = renderDetail()
+    await user.click(await screen.findByRole('button', { name: /Mở tài khoản/ }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Mở tài khoản' }))
+    expect(await screen.findByText('mi***@gmail.com')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Đúng, dùng tài khoản đó' }))
+    expect(await screen.findByText(/Đã gắn thẻ hội viên này/)).toBeInTheDocument()
+    expect(bodies[1]).toEqual({ linkAccount: true })
+  })
+
   it('TC-M20-03: sửa hồ sơ → PATCH chỉ trường đổi; SĐT trùng → lỗi dưới ô', async () => {
     useApi()
     const bodies: unknown[] = []

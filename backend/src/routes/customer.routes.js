@@ -9,6 +9,7 @@ import {
   counterRedeemSchema,
   createCustomerSchema,
   customerIdParamsSchema,
+  resetCustomerPasswordSchema,
   customerPointTxQuerySchema,
   customerRedemptionsQuerySchema,
   customerVouchersQuerySchema,
@@ -67,6 +68,15 @@ router.patch(
   authorize('customer.write'),
   validate({ ...params, body: updateCustomerSchema }),
   asyncHandler(customerController.updateCustomer),
+);
+
+// UC-60: mở tài khoản đăng nhập bằng SĐT cho khách không có Gmail / đặt lại mật khẩu
+router.post(
+  '/:id/reset-password',
+  authenticate,
+  authorize('customer.write'),
+  validate({ ...params, body: resetCustomerPasswordSchema }),
+  asyncHandler(customerController.resetCustomerPassword),
 );
 
 // UC-16: các tab lịch sử

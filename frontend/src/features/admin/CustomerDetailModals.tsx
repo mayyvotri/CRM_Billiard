@@ -8,12 +8,14 @@ import {
   listCustomers,
   listVoucherTemplates,
   mergeCustomers,
+  resetCustomerPassword,
   setPointsLock,
   updateCustomer,
 } from '../../api/customers'
 import type {
   AdjustPointsResult,
   AdjustReasonType,
+  Customer,
   CustomerDetail,
   CustomerListItem,
   FavoriteGame,
@@ -27,7 +29,7 @@ import { isVnPhone } from '../../utils/validators'
 import { fmtPoints, tierLabel } from '../customer/format'
 
 // Các hộp thoại của màn M20 (Stitch "Chi Tiết Khách Hàng" c2c335b6…): sửa hồ sơ (UC-13), điều chỉnh điểm (UC-30),
-// gộp hồ sơ (UC-61), tặng voucher (UC-76), khoá / mở khoá tích điểm.
+// gộp hồ sơ (UC-61), tặng voucher (UC-76), khoá / mở khoá tích điểm, mở tài khoản / đặt lại mật khẩu tại quầy (UC-60).
 
 const fmtPhone = (p: string) => (/^\d{10}$/.test(p) ? `${p.slice(0, 4)} ${p.slice(4, 7)} ${p.slice(7)}` : p)
 const todayKey = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
@@ -792,5 +794,112 @@ export function PointsLockModal({ customer, onClose, onDone }: { customer: Custo
         </div>
       )}
     </Modal>
+  )
+}
+
+// ---------------- UC-60: mở tài khoản đăng nhập bằng SĐT cho khách không có Gmail / đặt lại mật khẩu ----------------
+
+// Xác nhận → mật khẩu về mặc định, khách đăng nhập bằng SĐT rồi đặt mật khẩu mới.
+// Số đã có tài khoản khách → hỏi khách rồi gắn thẻ vào tài khoản đó hoặc tạo mới.
+export function CustomerLoginDialog({
+  customer,
+  onChanged,
+  onClose,
+}: {
+  customer: Pick<Customer, 'id' | 'fullName' | 'customerCode' | 'phone' | 'hasAccount'>
+  onChanged?: (c: Customer) => void
+  onClose: () => void
+}) {
+  const [resetting] = useState(customer.hasAccount)
+  const [banner, setBanner] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [other, setOther] = useState<{ email: string | null } | null>(null) // tài khoản khách đã có của số này
+  const [result, setResult] = useState<{ tempPassword: string | null } | null>(null)
+  const phone = fmtPhone(customer.phone ?? '')
+
+  async function run(linkAccount?: boolean) {
+    if (saving) return
+    setSaving(true)
+    setBanner(null)
+    try {
+      const r = await resetCustomerPassword(customer.id, linkAccount === undefined ? {} : { linkAccount })
+      setResult(r)
+      onChanged?.(r.customer)
+    } catch (err) {
+      const d = err instanceof ApiError ? err.details[0] : undefined
+      if (d?.reason === 'PHONE_HAS_ACCOUNT') setOther({ email: (d.maskedEmail as string | null) ?? null })
+      else setBanner(genericError(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const primaryBtn = 'cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary disabled:opacity-60'
+  return (
+    <Modal
+      title={resetting ? 'Đặt lại mật khẩu' : 'Mở tài khoản đăng nhập'}
+      subtitle={`${customer.fullName} · #${customer.customerCode}`}
+      icon="key"
+      iconCls="bg-primary-container text-on-primary"
+      onClose={onClose}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (result) onClose()
+        else void run(other ? true : undefined)
+      }}
+      footer={
+        result ? (
+          <button type="submit" className={primaryBtn}>
+            Xong
+          </button>
+        ) : (
+          <>
+            <CancelBtn onClose={onClose} />
+            {other?.email && (
+              <button type="button" disabled={saving} onClick={() => void run(false)} className="cursor-pointer rounded-lg bg-surface-container px-4 py-2 text-body-sm font-medium text-on-surface hover:bg-surface-container-high disabled:opacity-60">
+                Không phải, tạo mới
+              </button>
+            )}
+            <button type="submit" disabled={saving} className={primaryBtn}>
+              {saving ? 'Đang xử lý…' : other ? 'Đúng, dùng tài khoản đó' : resetting ? 'Đặt lại mật khẩu' : 'Mở tài khoản'}
+            </button>
+          </>
+        )
+      }
+    >
+      <Banner msg={banner} />
+      {result?.tempPassword ? (
+        <CustomerLoginInfo phone={phone} password={result.tempPassword} />
+      ) : result ? (
+        <p role="status" className="text-body-sm text-on-surface">
+          Đã gắn thẻ hội viên này vào tài khoản sẵn có của khách. Khách đăng nhập như bình thường.
+        </p>
+      ) : other ? (
+        <p role="status" className="text-body-sm text-on-surface">
+          Số {phone} đã có tài khoản khách hàng{other.email ? <> dùng email <strong>{other.email}</strong></> : ' đăng nhập bằng số điện thoại này'}. Hỏi khách xem đó có phải tài khoản của họ không.
+        </p>
+      ) : (
+        <p className="text-body-sm text-on-surface-variant">
+          {resetting
+            ? 'Mật khẩu của khách sẽ về mặc định, các máy đang đăng nhập bị đăng xuất. Lần đăng nhập tới khách phải đặt mật khẩu mới.'
+            : `Dành cho khách không có Gmail. Khách đăng nhập bằng số ${phone} và mật khẩu mặc định, rồi tự đặt mật khẩu mới.`}
+        </p>
+      )}
+    </Modal>
+  )
+}
+
+// Thông tin thu ngân đọc cho khách (dùng ở hộp thoại trên và màn tạo khách)
+export function CustomerLoginInfo({ phone, password }: { phone: string; password: string }) {
+  return (
+    <div role="status" aria-label="Thông tin đăng nhập" className="space-y-1 rounded-xl bg-surface-container-low p-space-md text-body-sm text-on-surface">
+      <p>
+        Số điện thoại: <strong>{phone}</strong>
+      </p>
+      <p>
+        Mật khẩu: <strong className="font-mono text-body-semibold text-primary">{password}</strong>
+      </p>
+      <p className="text-caption text-on-surface-variant">Khách đăng nhập trong 24 giờ và đặt mật khẩu mới. Quá hạn thì đặt lại mật khẩu cho khách.</p>
+    </div>
   )
 }

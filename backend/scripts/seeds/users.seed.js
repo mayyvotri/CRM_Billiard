@@ -7,12 +7,13 @@ import { DAY, DEMO_PREFIX, HOUR, MINUTE, UPSERT } from './_helpers.js';
 import { storeFilter } from '../../src/utils/tenant.js';
 
 // Dữ liệu mẫu cho module Users – M32 Tài khoản nhân viên (UC-08, UC-09).
-// 7 tài khoản nội bộ giả, đủ trạng thái hiển thị trên bảng:
+// 8 tài khoản nội bộ giả, đủ trạng thái hiển thị trên bảng:
 //   presence ON_SHIFT (trong ca mở) / ONLINE (có phiên mới) / OFFLINE / LOCKED (có lý do khóa),
 //   mẫu quyền BOSS / STAFF / MANAGER, tài khoản đang dùng mật khẩu tạm (phải đổi lần đầu),
 //   tài khoản có ma trận quyền tùy chỉnh (thu hồi + cấp thêm).
 //
 // - Email đuôi @demo.diemhen.vn (khoá upsert + khoá reset), SĐT dải 039009xxxx, đều là dữ liệu giả.
+//   Tài khoản không có email (đăng nhập bằng SĐT): khoá theo SĐT.
 // - Mã NV dải NV-9xxx: mã thật sinh từ collection counters (NV-0001…), seed KHÔNG sửa counters.
 // - Mật khẩu đăng nhập thử: Demo@12345; tài khoản mật khẩu tạm: Tam@12345 (đăng nhập sẽ bị bắt đổi).
 // - Phiên đăng nhập mẫu có refreshTokenHash giả → không dùng để làm mới token được.
@@ -20,6 +21,7 @@ import { storeFilter } from '../../src/utils/tenant.js';
 export const DEMO_EMAIL_DOMAIN = '@demo.diemhen.vn';
 export const DEMO_PASSWORD = 'Demo@12345';
 export const DEMO_TEMP_PASSWORD = 'Tam@12345';
+export const DEMO_LOGIN_OTP = '246810'; // mã OTP của nhân viên không có email, hiệu lực 10 phút sau khi chạy seed
 const DEMO_SHIFT_NAME = `${DEMO_PREFIX}Ca tối (nhân viên mẫu)`;
 const DEVICE = {
   posMac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36',
@@ -70,20 +72,26 @@ export function demoStaff(now) {
       phone: '0390090007', position: 'Đồng sở hữu', state: 'OFFLINE',
       session: { ip: '118.69.182.11', ua: DEVICE.posMac, ago: 5 * DAY, revoked: true }, createdDaysAgo: 500,
     },
+    {
+      // Vừa tạo bằng SĐT, chưa quét mã QR: không có email, đang chờ đăng nhập bằng OTP 6 số
+      code: 'NV-9008', template: 'STAFF', role: 'STAFF', fullName: 'Bùi Gia Bảo (mẫu)', email: null,
+      phone: '0390090008', position: 'Phục vụ thử việc', state: 'OFFLINE', otp: true, createdDaysAgo: 0,
+    },
   ].map((s) => ({ ...s, createdAt: new Date(now - s.createdDaysAgo * DAY) }));
 }
 
 // Tài khoản mẫu đã bỏ (23/12/2026: bỏ loại "Máy chấm công") – reset vẫn xoá nếu DB dev còn
 const RETIRED_EMAILS = [`kiosk${DEMO_EMAIL_DOMAIN}`];
-const demoEmails = (now) => [...demoStaff(now).map((s) => s.email), ...RETIRED_EMAILS];
+const demoEmails = (now) => [...demoStaff(now).map((s) => s.email).filter(Boolean), ...RETIRED_EMAILS];
+const NO_EMAIL_PHONES = ['0390090008'];
 
 export default {
   name: 'users',
-  description: 'M32: 7 tài khoản nhân viên mẫu (trong ca / online / offline / đã khóa / mật khẩu tạm / quyền tùy chỉnh / Boss phụ; 4 tài khoản quầy + 2 nhân viên, 1 là quản lý)',
+  description: 'M32: 8 tài khoản nhân viên mẫu (trong ca / online / offline / đã khóa / mật khẩu tạm / chờ quét mã OTP, không email / quyền tùy chỉnh / Boss phụ; 4 tài khoản quầy + 3 nhân viên, 1 là quản lý)',
   dependsOn: [],
 
   async seed({ now }) {
-    const [passwordHash, tempHash] = await Promise.all([bcrypt.hash(DEMO_PASSWORD, 10), bcrypt.hash(DEMO_TEMP_PASSWORD, 10)]);
+    const [passwordHash, tempHash, otpHash] = await Promise.all([DEMO_PASSWORD, DEMO_TEMP_PASSWORD, DEMO_LOGIN_OTP].map((p) => bcrypt.hash(p, 10)));
     const staff = demoStaff(now);
     const ids = {};
     let sessions = 0;
@@ -91,21 +99,21 @@ export default {
     for (const s of staff) {
       const locked = s.state === 'LOCKED';
       const user = await User.findOneAndUpdate(
-        { email: s.email },
+        s.email ? { email: s.email } : { phone: s.phone, role: 'STAFF' },
         {
           $set: {
             fullName: s.fullName,
             phone: s.phone,
-            passwordHash: s.tempPassword ? tempHash : passwordHash,
+            passwordHash: s.otp ? otpHash : s.tempPassword ? tempHash : passwordHash,
             role: s.role,
             // Thu ngân = tài khoản quầy; quản lý sàn / phục vụ = nhân viên (Dashboard Nhân viên)
             staffType: s.role === 'STAFF' ? (s.staffType ?? 'EMPLOYEE') : null,
             permissions: s.permissions ?? [],
             revokedPermissions: s.revokedPermissions ?? [],
             status: locked ? 'LOCKED' : 'ACTIVE',
-            emailVerifiedAt: s.createdAt,
-            mustChangePassword: Boolean(s.tempPassword),
-            tempPasswordExpiresAt: s.tempPassword ? new Date(now + 20 * HOUR) : null,
+            emailVerifiedAt: s.email ? s.createdAt : null,
+            mustChangePassword: Boolean(s.tempPassword || s.otp),
+            tempPasswordExpiresAt: s.otp ? new Date(now + 10 * MINUTE) : s.tempPassword ? new Date(now + 20 * HOUR) : null,
             lockReason: locked ? s.lockReason : null,
             lockedAt: locked ? new Date(now - s.lockedAgo) : null,
             lastLoginAt: s.session ? new Date(now - s.session.ago) : null,
@@ -161,7 +169,10 @@ export default {
   },
 
   async reset({ now }) {
-    const users = await User.find({ email: { $in: demoEmails(now) } }, { _id: 1 });
+    const users = await User.find(
+      { $or: [{ email: { $in: demoEmails(now) } }, { phone: { $in: NO_EMAIL_PHONES }, role: 'STAFF', fullName: /\(mẫu\)$/ }] },
+      { _id: 1 },
+    );
     const userIds = users.map((u) => u._id);
     const [s, p, sh, u] = await Promise.all([
       Session.deleteMany({ userId: { $in: userIds } }),

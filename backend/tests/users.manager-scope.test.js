@@ -87,8 +87,14 @@ describe('Quản lý (staff.manage) quản lý tài khoản nhân viên', () => 
     assert.equal(upd.body.data.staffType, 'COUNTER');
     const lock = await as(MGR).patch(`/${counter._id}/status`, { status: 'LOCKED', reason: 'Nghỉ việc' });
     assert.equal(lock.status, 200);
-    const reset = await as(MGR).post(`/${plain._id}/reset-password`, { requirePasswordChange: true, sendCredentials: false });
+    // Chưa có SĐT thì không đăng nhập bằng mã OTP được → phải bổ sung trước
+    const noPhone = await as(MGR).post(`/${plain._id}/reset-password`, {});
+    assert.equal(noPhone.status, 409);
+    assert.equal(noPhone.body.error.details[0].reason, 'NO_PHONE');
+    assert.equal((await as(MGR).patch(`/${plain._id}`, { phone: '0912000333' })).status, 200);
+    const reset = await as(MGR).post(`/${plain._id}/reset-password`, {});
     assert.equal(reset.status, 200);
+    assert.match(reset.body.data.tempPassword, /^\d{6}$/);
     assert.equal((await as(MGR).get(`/${plain._id}/sessions`)).status, 200);
   });
 

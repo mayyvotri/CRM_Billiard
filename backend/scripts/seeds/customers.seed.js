@@ -1,11 +1,14 @@
 import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
+import { User } from '../../src/models/User.js';
 import { Customer } from '../../src/models/Customer.js';
 import { CustomerVoucher } from '../../src/models/CustomerVoucher.js';
 import { PointTransaction } from '../../src/models/PointTransaction.js';
 import { DAY, DEMO_PREFIX, HOUR, UPSERT } from './_helpers.js';
 
 // Dữ liệu mẫu cho module Customers (UC-11 tìm/lọc, UC-12 tạo tại quầy, UC-14 chi tiết, gộp/khoá/ẩn danh).
-// 10 hồ sơ (userId = null), đủ trạng thái hiển thị:
+// 10 hồ sơ, đủ trạng thái hiển thị. Chỉ KH900002 có tài khoản: quầy mở bằng SĐT, không email
+// (đăng nhập 0390000002 / Demo@12345); còn lại userId = null (chưa mở tài khoản):
 //   ACTIVE (khách quen, điểm rất cao, khách mới 0 điểm, sinh nhật trong tháng, chưa có ngày sinh),
 //   LOCKED, MERGED (gộp vào KH900001), ANONYMIZED; KH900009 có điểm sắp hết hạn (365 ngày không giao dịch);
 //   KH900010 chưa có SĐT (phone = null) như khách đăng ký bằng Google chưa bổ sung số (20/12/2026).
@@ -17,6 +20,10 @@ import { DAY, DEMO_PREFIX, HOUR, UPSERT } from './_helpers.js';
 // - Mỗi khách có sổ điểm riêng (DEMO-<mã>-Cxx): pointBalance = tổng sổ điểm, chuỗi số dư liên tục.
 //   totalPointsEarned = tổng điểm cộng; totalPointsSpent = điểm dùng đổi quà/voucher (REDEEM, CLAIM_VOUCHER).
 //   totalSpent / totalVisits đặt trực tiếp (chưa có module hóa đơn).
+
+const LOGIN_CODE = 'KH900002';
+const LOGIN_USER = { phone: '0390000002', role: 'CUSTOMER', fullName: 'Lê Hoàng Phúc' }; // khoá upsert + reset
+const LOGIN_PASSWORD = 'Demo@12345';
 
 export const DEMO_CUSTOMER_CODES = Array.from({ length: 10 }, (_, i) => `KH9000${String(i + 1).padStart(2, '0')}`);
 
@@ -187,6 +194,11 @@ export default {
   dependsOn: [],
 
   async seed({ now, refs }) {
+    const loginUser = await User.findOneAndUpdate(
+      LOGIN_USER,
+      { $set: { passwordHash: await bcrypt.hash(LOGIN_PASSWORD, 10), status: 'ACTIVE', mustChangePassword: false, tempPasswordExpiresAt: null, failedLoginCount: 0, lockedUntil: null } },
+      UPSERT,
+    );
     refs.customers = {};
     let txCount = 0;
     for (const { ledger, mergedIntoCode, createdDaysAgo, ...data } of demoCustomers(now)) {
@@ -199,7 +211,7 @@ export default {
             status: 'ACTIVE',
             ...data,
             ...t,
-            userId: null,
+            userId: data.customerCode === LOGIN_CODE ? loginUser._id : null,
             customerTier: 'MEMBER',
             mergedInto: mergedIntoCode ? refs.customers[mergedIntoCode] : null,
             createdAt,
@@ -243,6 +255,7 @@ export default {
     const tx = await PointTransaction.deleteMany({ customerId: { $in: ids } });
     const cv = await CustomerVoucher.deleteMany({ customerId: { $in: ids } });
     const cs = await Customer.deleteMany({ _id: { $in: ids } });
+    await User.deleteMany({ ...LOGIN_USER, email: null });
     return { 'khách mẫu': cs.deletedCount, 'giao dịch điểm': tx.deletedCount, 'voucher của khách': cv.deletedCount };
   },
 };

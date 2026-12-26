@@ -230,6 +230,7 @@ export default function ForgotPasswordForm({ initialEmail = '', onBackToLogin }:
               <div className="space-y-2 pb-1 text-center">
                 <h1 className="text-[26px] font-bold tracking-tight text-white sm:text-[28px]">Quên mật khẩu</h1>
                 <p className="text-body-sm text-slate-300">Nhập địa chỉ Gmail đã đăng ký để nhận mã xác minh đặt lại mật khẩu.</p>
+                <p className="text-caption text-slate-400">Đăng nhập bằng số điện thoại, không có Gmail: nhờ quầy hoặc quản lý đặt lại mật khẩu.</p>
               </div>
               <form onSubmit={handleEmailSubmit} noValidate className="space-y-space-md">
                 <GlassField

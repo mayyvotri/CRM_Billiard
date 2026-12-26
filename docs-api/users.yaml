@@ -32,8 +32,8 @@ info:
       Riêng **khóa tài khoản có hiệu lực ngay**: mọi request bằng token cũ trả `401` (`ACCOUNT_DISABLED`).
     - `presence`: `LOCKED` (đã khóa) > `ON_SHIFT` (đang trong ca mở) > `ONLINE` (có phiên đăng nhập
       được cấp/làm mới trong 2 giờ qua) > `OFFLINE`.
-    - Mật khẩu tạm chỉ trả về **đúng 1 lần** trong response tạo / cấp lại; hết hạn sau 24 giờ nếu
-      `requirePasswordChange = true` (nhân viên phải đổi ở lần đăng nhập đầu – xem `POST /auth/change-temp-password`).
+    - Mật khẩu tạm chỉ trả về **đúng 1 lần** trong response tạo / cấp lại; nhân viên: mã OTP 6 số hết hạn sau 10 phút;
+      chủ quán / tự đặt `tempPassword`: hết hạn sau 24 giờ nếu `requirePasswordChange = true` (phải đổi ở lần đăng nhập đầu – xem `POST /auth/change-temp-password`).
 servers:
   - url: http://localhost:5001/api/v1
     description: Local
@@ -163,8 +163,11 @@ paths:
         Tạo User + StaffProfile trong 1 transaction, mã NV tự sinh (`NV-0001`...), ghi audit `USER_CREATE`.
         Trường lạ (`role`, `status`, `employeeCode`...) bị bỏ qua; role suy ra từ `template`.
         - `permissions` không gửi → dùng quyền mặc định của template (BOSS luôn toàn quyền, bỏ qua `permissions`).
-        - `tempPassword` không gửi → server sinh ngẫu nhiên 12 ký tự đủ mạnh.
-        - `sendCredentials = true` → gửi email thông tin đăng nhập; gửi lỗi vẫn tạo tài khoản, `meta.credentialsSent = false`.
+        - Nhân viên đăng nhập bằng **SĐT**; `email` không bắt buộc (27/12/2026).
+        - `tempPassword` không gửi (giao diện dùng cách này) → server sinh **mã OTP 6 số, hiệu lực 10 phút**, luôn bắt đổi mật khẩu,
+          không gửi email. Giao diện hiện mã QR (link `/#nhan-vien?sdt=...&ma=...&het=...`, phần sau `#` không gửi lên máy chủ);
+          nhân viên quét, đăng nhập bằng SĐT + mã rồi đặt mật khẩu mới (`POST /auth/change-temp-password`).
+        - Tự gửi `tempPassword`: hết hạn sau 24 giờ; `sendCredentials = true` và có email → gửi email thông tin đăng nhập; gửi lỗi vẫn tạo tài khoản, `meta.credentialsSent = false`.
       security: [{ BearerAuth: [] }]
       requestBody:
         required: true
@@ -174,15 +177,12 @@ paths:
             example:
               fullName: Phạm Nhật Minh
               phone: 0918 234 567
-              email: minh.pham@diemhenbilliards.vn
               template: STAFF
               position: Thu ngân ca tối
               staffType: COUNTER
-              requirePasswordChange: true
-              sendCredentials: true
       responses:
         '201':
-          description: Đã tạo; `data.tempPassword` chỉ hiển thị 1 lần (nút "Sao chép")
+          description: Đã tạo; `data.tempPassword` (mã OTP 6 số) chỉ trả 1 lần, hết hạn lúc `data.user.tempPasswordExpiresAt`
           content:
             application/json:
               schema:
@@ -198,8 +198,8 @@ paths:
                   meta: { type: object, properties: { credentialsSent: { type: boolean } } }
               example:
                 success: true
-                data: { user: { $ref: '#/components/examples/StaffUserValue' }, tempPassword: 'Kx7@mPq2Ra9t' }
-                meta: { credentialsSent: true }
+                data: { user: { $ref: '#/components/examples/StaffUserValue' }, tempPassword: '482913' }
+                meta: { credentialsSent: false }
         '400':
           description: |
             VALIDATION_ERROR – thiếu/sai trường, mật khẩu tạm yếu, quyền không có trong danh mục,
@@ -228,7 +228,7 @@ paths:
         '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
         '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
         '409':
-          description: DUPLICATE – email hoặc SĐT đã dùng cho tài khoản khác (`details[0].field` = `body.email` / `body.phone`).
+          description: DUPLICATE – email đã dùng cho tài khoản khác, hoặc SĐT đã dùng cho tài khoản nội bộ khác; SĐT trùng khách hàng thì được (`details[0].field` = `body.email` / `body.phone`).
           content:
             application/json:
               schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
@@ -461,6 +461,8 @@ paths:
       summary: Cấp lại mật khẩu tạm (TC-M32-13)
       description: |
         Sinh mật khẩu tạm mới (trả 1 lần), mật khẩu cũ mất hiệu lực, thu hồi mọi phiên, audit `USER_RESET_PASSWORD`.
+        Nhân viên: mã OTP 6 số, 10 phút, luôn bắt đổi mật khẩu, không gửi email. Chủ quán: mật khẩu tạm 12 ký tự, 24 giờ, gửi email.
+        Nhân viên chưa có SĐT → 409 `NO_PHONE` (bổ sung SĐT trước).
         Không áp dụng cho chính mình (`SELF_RESET`) hoặc tài khoản đang khóa (`ACCOUNT_LOCKED`) → 409.
       security: [{ BearerAuth: [] }]
       requestBody:
@@ -479,13 +481,13 @@ paths:
             application/json:
               example:
                 success: true
-                data: { user: { $ref: '#/components/examples/StaffUserValue' }, tempPassword: 'Hn4#tWq8ZbLm' }
-                meta: { credentialsSent: true, revokedSessions: 1 }
+                data: { user: { $ref: '#/components/examples/StaffUserValue' }, tempPassword: '305718' }
+                meta: { credentialsSent: false, revokedSessions: 1 }
         '401': { $ref: './customers.yaml#/components/responses/Unauthenticated' }
         '403': { $ref: './customers.yaml#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: INVALID_STATE – `SELF_RESET` hoặc `ACCOUNT_LOCKED`
+          description: INVALID_STATE – `SELF_RESET`, `ACCOUNT_LOCKED` hoặc `NO_PHONE`
           content:
             application/json:
               schema: { $ref: './customers.yaml#/components/schemas/ErrorResponse' }
@@ -533,8 +535,8 @@ components:
         id: { type: string }
         employeeCode: { type: [string, 'null'], description: 'NV-0001; null với tài khoản tạo trước M32' }
         fullName: { type: string }
-        email: { type: string }
-        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'], description: 'null = nhân viên không có email' }
+        phone: { type: [string, 'null'], description: 'Nhân viên đăng nhập bằng số này' }
         role: { type: string, enum: [BOSS, STAFF] }
         template: { type: string, enum: [BOSS, STAFF, MANAGER] }
         templateLabel: { type: string, example: Thu ngân / Staff }
@@ -574,16 +576,16 @@ components:
         bossTwoFactorRequired: { type: boolean }
     CreateUserRequest:
       type: object
-      required: [fullName, phone, email]
+      required: [fullName, phone]
       properties:
         fullName: { type: string, minLength: 2, maxLength: 100 }
-        phone: { type: string, description: 'SĐT VN, chuẩn hoá về 0xxxxxxxxx' }
-        email: { type: string, format: email, description: Email công việc (dùng để đăng nhập) }
+        phone: { type: string, description: 'SĐT VN, chuẩn hoá về 0xxxxxxxxx; dùng để đăng nhập' }
+        email: { type: string, format: email, description: Không bắt buộc }
         template: { type: string, enum: [BOSS, STAFF, MANAGER], default: STAFF }
         position: { type: string, maxLength: 60 }
         staffType: { type: string, enum: [COUNTER, EMPLOYEE], default: EMPLOYEE, description: 'Loại tài khoản (bỏ qua với chủ quán)' }
         permissions: { type: array, items: { type: string } }
-        tempPassword: { type: string, description: 'Theo quy tắc mật khẩu; bỏ trống để server tự sinh' }
+        tempPassword: { type: string, description: 'Theo quy tắc mật khẩu; bỏ trống → mã OTP 6 số, 10 phút (2 trường dưới không có tác dụng)' }
         requirePasswordChange: { type: boolean, default: true }
         sendCredentials: { type: boolean, default: true }
     PermissionCatalog:

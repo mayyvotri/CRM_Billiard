@@ -8,7 +8,8 @@ export const USER_STATUS = ['PENDING_VERIFICATION', 'ACTIVE', 'LOCKED', 'INACTIV
 const userSchema = new mongoose.Schema(
   {
     fullName: { type: String, required: true, trim: true },
-    email: { type: String, required: true, lowercase: true, trim: true },
+    // Nhân viên và khách mở tài khoản tại quầy không bắt buộc có email (27/12/2026): đăng nhập bằng SĐT. Admin / chủ quán vẫn cần email.
+    email: { type: String, required: [function emailRequired() { return ![ROLES.STAFF, ROLES.CUSTOMER].includes(this.role); }, 'Email là bắt buộc'], lowercase: true, trim: true },
     phone: { type: String, default: null },
     // Địa chỉ tự nhập ở Hồ sơ cá nhân (UC-07), 1 ô tự do, không bắt buộc
     address: { type: String, trim: true, maxlength: 255, default: null },
@@ -38,7 +39,8 @@ const userSchema = new mongoose.Schema(
     passwordChangedAt: { type: Date, default: null },
 
     // M32 (UC-08): tài khoản nhân viên tạo bằng mật khẩu tạm.
-    // mustChangePassword = true -> lần đăng nhập đầu phải đổi mật khẩu; mật khẩu tạm hết hạn sau 24h
+    // mustChangePassword = true -> lần đăng nhập đầu phải đổi mật khẩu.
+    // Nhân viên: mã OTP 6 số, hiệu lực 10 phút (quét mã QR); khách mở tại quầy: mật khẩu mặc định, 24 giờ; chủ quán: mật khẩu tạm 24h
     mustChangePassword: { type: Boolean, default: false },
     tempPasswordExpiresAt: { type: Date, default: null },
     // M32 (UC-09): thông tin khóa tài khoản
@@ -63,7 +65,11 @@ const userSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-userSchema.index({ email: 1 }, { unique: true });
+// Email không trùng, chỉ xét tài khoản CÓ email (nhân viên có thể không có). Tên khác index cũ "email_1" (unique cho cả
+// tài khoản không email) để tạo song song được; index cũ được gỡ ở user.service.js (allowAccountsWithoutEmail).
+userSchema.index({ email: 1 }, { name: 'email_unique_when_set', unique: true, partialFilterExpression: { email: { $gt: '' } } });
+// Đăng nhập bằng SĐT (nhân viên, khách không có email)
+userSchema.index({ phone: 1 });
 userSchema.index({ storeId: 1, role: 1 });
 // Một tài khoản Google (provider + sub) chỉ gắn với một user (UC-03, UC-04)
 userSchema.index(

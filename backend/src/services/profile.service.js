@@ -59,7 +59,7 @@ async function toProfileDTO(user, actor) {
   ]);
   return {
     id: user._id.toString(),
-    email: user.email,
+    email: user.email ?? null,
     fullName: user.fullName,
     phone: user.phone ?? null,
     address: user.address ?? null,
@@ -131,6 +131,10 @@ export function requestPhoneChange(actor, { phone }) {
     if (phone === user.phone) {
       const message = 'Số điện thoại mới trùng số hiện tại';
       throw new AppError('VALIDATION_ERROR', message, [{ field: 'body.phone', message }]);
+    }
+    // Mã xác nhận gửi qua email: không có email thì nhờ quán (nhân viên: Tài khoản nhân viên; khách: chủ quán sửa hồ sơ khách)
+    if (!user.email) {
+      throw new AppError('INVALID_STATE', 'Tài khoản chưa có email nhận mã, hãy nhờ quán đổi số điện thoại giúp', [{ reason: 'NO_EMAIL' }]);
     }
     await assertPhoneAvailable(user, phone);
     const last = await VerificationCode.findOne({ target: user.email, purpose: 'PHONE_CHANGE' }).sort({ createdAt: -1 });

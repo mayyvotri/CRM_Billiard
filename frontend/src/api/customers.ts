@@ -60,7 +60,7 @@ export async function listCustomers(query: ListCustomersQuery, signal?: AbortSig
 
 // components.schemas.CreateCustomerRequest
 export type CreateCustomerRequest = {
-  fullName: string // 2–100
+  fullName?: string // 2–100; bỏ trống → "Khách <3 số cuối>"
   phone: string // SĐT VN, backend chuẩn hoá
   birthday?: string // YYYY-MM-DD, không ở tương lai
   note?: string // ≤ 500
@@ -133,6 +133,15 @@ export type UpdateCustomerRequest = {
 export async function updateCustomer(id: string, input: UpdateCustomerRequest) {
   const { body } = await apiRequest<Customer, { changed: string[] }>(`/customers/${id}`, { method: 'PATCH', body: input })
   return { customer: body.data, changed: body.meta?.changed ?? [] }
+}
+
+// POST /customers/:id/reset-password (resetCustomerPassword, UC-60): mở tài khoản đăng nhập bằng SĐT / đặt lại mật khẩu mặc định.
+// linked = true: đã gắn vào tài khoản khách có sẵn, mật khẩu giữ nguyên. Lỗi 409: PHONE_HAS_ACCOUNT (gửi lại linkAccount),
+// HAS_EMAIL, NO_PHONE, ACCOUNT_LOCKED, ALREADY_MEMBER, CONCURRENT_UPDATE.
+export type CustomerPasswordReset = { customer: Customer; linked: boolean; tempPassword: string | null; expiresAt: string | null }
+export async function resetCustomerPassword(id: string, input: { linkAccount?: boolean } = {}) {
+  const { body } = await apiRequest<CustomerPasswordReset>(`/customers/${id}/reset-password`, { method: 'POST', body: input })
+  return body.data
 }
 
 // GET /customers/:id/point-transactions (UC-16)

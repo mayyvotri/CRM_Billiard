@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useTransition } from 'react'
-import { restoreSession } from './api/auth'
-import type { AuthUser } from './api/auth'
+import { readLoginInvite, restoreSession } from './api/auth'
+import type { AuthUser, LoginInvite } from './api/auth'
 import { clearTokens, getSavedSession, isAccessTokenFresh, LAST_VIEW_KEY, updateSavedUser } from './api/client'
 import { disconnectRealtime } from './realtime/socket'
 import type { AdminPage } from './features/admin/AdminLayout'
@@ -57,7 +57,7 @@ const VoucherHunt = lazy(() => import('./features/customer/VoucherHunt'))
 
 // Tạm thời chưa có router: chuyển màn bằng state
 type View =
-  | { name: 'login' }
+  | { name: 'login'; invite?: LoginInvite } // invite: nhân viên / khách vừa quét mã QR đăng nhập lần đầu
   | { name: 'restoring' } // tải lại trang: đang khôi phục phiên đăng nhập
   | { name: 'register' }
   | { name: 'verify'; email: string; cooldown: number }
@@ -113,6 +113,9 @@ function restoredView(user: AuthUser): View {
 
 // Mở app: còn phiên đăng nhập → vào thẳng (access token còn hạn) hoặc khôi phục bằng refresh token
 function initialView(): View {
+  // Quét mã QR quản lý đưa → luôn mở Đăng nhập (kể cả máy đang có phiên của người khác; phiên đó chỉ bị thay khi đăng nhập xong)
+  const invite = readLoginInvite()
+  if (invite) return { name: 'login', invite }
   const saved = getSavedSession<AuthUser>()
   if (!saved) return { name: 'login' }
   if (saved.user && isAccessTokenFresh()) return restoredView(saved.user)
@@ -167,6 +170,20 @@ export default function App() {
     updateSavedUser(next)
     show(next)
   }
+
+  // Mã QR đăng nhập nhân viên: đọc xong thì xoá khỏi thanh địa chỉ / lịch sử. App đang mở sẵn mà link đổi phần # → mở lại Đăng nhập
+  useEffect(() => {
+    const clear = () => window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
+    if (readLoginInvite()) clear()
+    const onHash = () => {
+      const invite = readLoginInvite()
+      if (!invite) return
+      clear()
+      setViewNow({ name: 'login', invite })
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
 
   // Ghi nhớ màn đang mở (bỏ user và thông báo tạm) để F5 quay lại đúng chỗ
   useEffect(() => {
@@ -234,8 +251,9 @@ export default function App() {
       // Thẻ lật Stitch: mặt trước Đăng nhập, mặt sau Đăng ký. key: đổi view thì dựng lại đúng mặt
       return (
         <LoginForm
-          key={view.name}
+          key={view.name === 'login' ? `login-${view.invite?.code ?? ''}` : view.name}
           initialMode={view.name}
+          invite={view.name === 'login' ? view.invite : null}
           onSuccess={goHome}
           onForgotPassword={() => setView({ name: 'forgot' })}
           // Đăng nhập nhưng chưa xác thực: mã cũ có thể đã hết hạn → cho gửi lại ngay

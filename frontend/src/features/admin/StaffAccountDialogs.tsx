@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { QRCodeSVG } from 'qrcode.react'
+import { loginInviteUrl } from '../../api/auth'
 import { resetAttendanceDevice } from '../../api/attendance'
 import { ApiError } from '../../api/client'
 import {
@@ -14,31 +16,15 @@ import {
 } from '../../api/users'
 import type { StaffType, PermissionCatalog, PermissionFlag, StaffTemplate, StaffUser, UserSession } from '../../api/users'
 import { Icon } from '../../components/Icon'
-import { EMAIL_RE, PASSWORD_RULES, isVnPhone } from '../../utils/validators'
-import { fmtRelative, fmtDate, fmtTime } from '../customer/format'
+import { EMAIL_RE, isVnPhone } from '../../utils/validators'
+import { mmss } from '../../utils/stitch'
+import { fmtPhone, fmtRelative, fmtDate, fmtTime } from '../customer/format'
 import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
 import { genericError } from './adminUiUtils'
 
 // Ngăn kéo "Thêm Nhân Viên & Phân Quyền" + các hộp thoại của M32 (Stitch 109d38d0e6da4096a02049552d818dc5).
 
 // ---------------------------------------------------------------- tiện ích
-
-// Mật khẩu tạm 12 ký tự theo quy tắc mật khẩu (chữ in hoa đầu, có số, có ký tự đặc biệt)
-function randomTempPassword() {
-  const rand = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n
-  const pick = (s: string) => s[rand(s.length)]
-  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
-  const lower = 'abcdefghijkmnpqrstuvwxyz'
-  const digits = '23456789'
-  const special = '@#!$%&*'
-  const rest = [pick(lower), pick(lower), pick(digits), pick(digits), pick(special)]
-  while (rest.length < 11) rest.push(pick(upper + lower + digits))
-  for (let i = rest.length - 1; i > 0; i -= 1) {
-    const j = rand(i + 1)
-    ;[rest[i], rest[j]] = [rest[j], rest[i]]
-  }
-  return pick(upper) + rest.join('')
-}
 
 async function copyText(text: string) {
   try {
@@ -84,7 +70,7 @@ const STAFF_TYPE_CARDS: { key: StaffType; icon: string; hint: string }[] = [
 ]
 
 type DrawerMode = { kind: 'create' } | { kind: 'edit'; user: StaffUser }
-type FormField = 'fullName' | 'phone' | 'email' | 'position' | 'tempPassword'
+type FormField = 'fullName' | 'phone' | 'email' | 'position'
 type FieldErrors = Partial<Record<FormField, string>>
 
 export type DrawerResult =
@@ -103,12 +89,9 @@ export function StaffDrawer({ mode, onClose, onSaved, limited = false }: { mode:
   const [template, setTemplate] = useState<StaffTemplate>(editing?.template ?? 'STAFF')
   // Loại tài khoản (chỉ nhân viên): tài khoản quầy → Dashboard Quầy; nhân viên → Dashboard Nhân viên (mặc định)
   const [staffType, setStaffType] = useState<StaffType>(editing?.staffType ?? 'EMPLOYEE')
-  const [tempPassword, setTempPassword] = useState(() => (editing ? '' : randomTempPassword()))
-  const [requireChange, setRequireChange] = useState(true)
   const [perms, setPerms] = useState<Set<string> | null>(editing ? new Set(editing.permissions) : null)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [formError, setFormError] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
@@ -156,12 +139,8 @@ export function StaffDrawer({ mode, onClose, onSaved, limited = false }: { mode:
     const name = fullName.trim()
     if (name.length < 2 || name.length > 100) e.fullName = 'Họ tên từ 2 đến 100 ký tự.'
     if (!isVnPhone(phone)) e.phone = 'Số điện thoại không hợp lệ.'
-    if (!editing && !EMAIL_RE.test(email.trim())) e.email = 'Email không hợp lệ.'
+    if (!editing && email.trim() && !EMAIL_RE.test(email.trim())) e.email = 'Email không hợp lệ.'
     if (position.trim().length > 60) e.position = 'Chức danh tối đa 60 ký tự.'
-    if (!editing) {
-      const failed = PASSWORD_RULES.filter((r) => !r.test(tempPassword))
-      if (failed.length) e.tempPassword = `Mật khẩu tạm chưa đạt: ${failed.map((r) => r.label.toLowerCase()).join(', ')}.`
-    }
     return e
   }
 
@@ -170,7 +149,7 @@ export function StaffDrawer({ mode, onClose, onSaved, limited = false }: { mode:
       const fe: FieldErrors = {}
       for (const d of err.details) {
         const key = d.field?.split('.').pop()
-        if (key && ['fullName', 'phone', 'email', 'position', 'tempPassword'].includes(key) && d.message) fe[key as FormField] = d.message
+        if (key && ['fullName', 'phone', 'email', 'position'].includes(key) && d.message) fe[key as FormField] = d.message
       }
       setErrors(fe)
       const forbidden = err.details.find((d) => Array.isArray(d.forbidden))?.forbidden as string[] | undefined
@@ -200,13 +179,10 @@ export function StaffDrawer({ mode, onClose, onSaved, limited = false }: { mode:
         const res = await createUser({
           fullName: fullName.trim(),
           phone: phone.trim(),
-          email: email.trim(),
+          ...(email.trim() ? { email: email.trim() } : {}),
           template,
           ...(position.trim() ? { position: position.trim() } : {}),
           ...(isBossTarget ? {} : limited ? { staffType } : { permissions, staffType }),
-          tempPassword,
-          requirePasswordChange: requireChange,
-          sendCredentials: true,
         })
         onSaved({ kind: 'created', ...res })
         return
@@ -288,17 +264,17 @@ export function StaffDrawer({ mode, onClose, onSaved, limited = false }: { mode:
               <Field id="staff-fullName" label="Họ và tên nhân viên" required error={errors.fullName} className="col-span-2">
                 <input id="staff-fullName" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Phạm Nhật Minh" {...a11y('staff-fullName', errors.fullName)} className={fieldCls(!!errors.fullName)} />
               </Field>
-              <Field id="staff-phone" label="Số điện thoại liên hệ" required error={errors.phone}>
+              <Field id="staff-phone" label="Số điện thoại (đăng nhập)" required error={errors.phone}>
                 <input id="staff-phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0918 234 567" {...a11y('staff-phone', errors.phone)} className={fieldCls(!!errors.phone)} />
               </Field>
-              <Field id="staff-email" label="Email công việc (Đăng nhập)" required={!editing} error={errors.email}>
+              <Field id="staff-email" label="Email (không bắt buộc)" error={errors.email}>
                 <input
                   id="staff-email"
                   type="email"
                   value={email}
                   readOnly={!!editing}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="minh.pham@diemhen.vn"
+                  placeholder={editing ? 'Chưa có email' : 'minh.pham@gmail.com'}
                   {...a11y('staff-email', errors.email)}
                   className={`${fieldCls(!!errors.email)} ${editing ? 'cursor-not-allowed text-on-surface-variant' : ''}`}
                 />
@@ -388,46 +364,10 @@ export function StaffDrawer({ mode, onClose, onSaved, limited = false }: { mode:
               </>
             )}
             {!editing && (
-              <div className="space-y-space-xs rounded-xl bg-surface-container-low p-space-sm">
-                <div className="flex items-center justify-between">
-                  <label htmlFor="staff-tempPassword" className="text-caption font-semibold text-on-surface">
-                    Mật khẩu tạm thời
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTempPassword(randomTempPassword())
-                      setCopied(false)
-                    }}
-                    className="flex cursor-pointer items-center gap-1 text-caption font-semibold text-primary-container hover:underline"
-                  >
-                    <Icon name="bolt" size={16} />
-                    Tạo ngẫu nhiên
-                  </button>
-                </div>
-                <div className="flex gap-space-sm">
-                  <input
-                    id="staff-tempPassword"
-                    value={tempPassword}
-                    onChange={(e) => setTempPassword(e.target.value)}
-                    {...a11y('staff-tempPassword', errors.tempPassword)}
-                    className={`${fieldCls(!!errors.tempPassword)} bg-surface-container-lowest font-mono font-semibold text-primary`}
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => setCopied(await copyText(tempPassword))}
-                    className="flex h-11 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-surface-container-lowest px-space-sm text-body-sm text-on-surface hover:bg-surface-container"
-                  >
-                    <Icon name={copied ? 'done' : 'content_copy'} size={18} />
-                    {copied ? 'Đã sao chép' : 'Sao chép'}
-                  </button>
-                </div>
-                <FieldError id="staff-tempPassword-error" msg={errors.tempPassword} />
-                <label className="flex cursor-pointer items-center gap-2 text-caption text-on-surface-variant">
-                  <input type="checkbox" checked={requireChange} onChange={(e) => setRequireChange(e.target.checked)} className="h-4 w-4 accent-primary-container" />
-                  Yêu cầu nhân viên đổi mật khẩu ngay trong lần đăng nhập đầu tiên (mật khẩu tạm hết hạn sau 24 giờ).
-                </label>
-              </div>
+              <p role="note" className="flex items-start gap-2 rounded-xl bg-surface-container-low p-space-sm text-caption text-on-surface-variant">
+                <Icon name="qr_code_2" size={20} className="shrink-0 text-primary-container" />
+                Lưu xong màn hình hiện mã QR. Nhân viên quét bằng camera điện thoại để thấy mã đăng nhập 6 số (hiệu lực 10 phút), đăng nhập bằng số điện thoại rồi tự đặt mật khẩu.
+              </p>
             )}
           </section>
 
@@ -500,7 +440,7 @@ export function StaffDrawer({ mode, onClose, onSaved, limited = false }: { mode:
             className="flex h-11 cursor-pointer items-center gap-2 rounded-lg bg-primary-container px-space-md text-body-sm font-semibold text-on-primary shadow-md hover:bg-primary disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Icon name={editing ? 'save' : 'how_to_reg'} size={18} />
-            {submitting ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Tạo tài khoản & Gửi thông tin'}
+            {submitting ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Tạo tài khoản & Lấy mã QR'}
           </button>
         </div>
       </form>
@@ -728,7 +668,10 @@ export function ResetPasswordDialog({
     >
       <Banner msg={error} />
       <p className="text-body-sm text-on-surface-variant">
-        Mật khẩu hiện tại sẽ mất hiệu lực và mọi phiên đăng nhập của nhân viên bị thu hồi. Mật khẩu tạm mới được gửi qua email, hết hạn sau 24 giờ.
+        Mật khẩu hiện tại sẽ mất hiệu lực và tài khoản bị đăng xuất khỏi mọi thiết bị.{' '}
+        {user.role === 'STAFF'
+          ? 'Màn hình sẽ hiện mã QR để nhân viên quét lấy mã đăng nhập 6 số, hiệu lực 10 phút.'
+          : 'Mật khẩu tạm mới được gửi qua email, hết hạn sau 24 giờ.'}
       </p>
     </Modal>
   )
@@ -736,19 +679,100 @@ export function ResetPasswordDialog({
 
 // ---------------------------------------------------------------- Mật khẩu tạm (hiện 1 lần)
 
-export function TempPasswordDialog({
-  user,
-  tempPassword,
-  credentialsSent,
-  title,
-  onClose,
-}: {
-  user: StaffUser
-  tempPassword: string
-  credentialsSent: boolean
-  title: string
-  onClose: () => void
-}) {
+type TempPasswordProps = { user: StaffUser; tempPassword: string; credentialsSent: boolean; title: string; onClose: () => void }
+
+// Nhân viên → mã OTP 6 số + mã QR; chủ quán → mật khẩu tạm 24h (gửi email)
+export function TempPasswordDialog(props: TempPasswordProps) {
+  return /^\d{6}$/.test(props.tempPassword) && props.user.phone ? <LoginCodeDialog {...props} /> : <OwnerTempPasswordDialog {...props} />
+}
+
+const secondsLeft = (until: number) => Math.max(0, Math.ceil((until - Date.now()) / 1000))
+
+// Mã QR cho nhân viên quét: mở trang Đăng nhập đã điền sẵn SĐT + mã. Hết 10 phút → tạo mã mới ngay tại đây.
+function LoginCodeDialog({ user, tempPassword, title, onClose }: TempPasswordProps) {
+  const phone = user.phone ?? ''
+  const [issued, setIssued] = useState(() => ({ code: tempPassword, until: new Date(user.tempPasswordExpiresAt ?? Date.now()).getTime() }))
+  const [left, setLeft] = useState(() => secondsLeft(issued.until))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // Tính theo giờ thật (không trừ dần) để màn hình tắt / chạy nền vẫn đúng
+  useEffect(() => {
+    const t = setInterval(() => setLeft(secondsLeft(issued.until)), 1000)
+    return () => clearInterval(t)
+  }, [issued.until])
+
+  async function renew() {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const r = await resetUserPassword(user.id)
+      const until = new Date(r.user.tempPasswordExpiresAt ?? Date.now()).getTime()
+      setIssued({ code: r.tempPassword, until })
+      setLeft(secondsLeft(until))
+    } catch (err) {
+      setError(genericError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      title={title}
+      subtitle={`${user.fullName} · Mã NV #${user.employeeCode ?? '—'}`}
+      icon="qr_code_2"
+      iconCls="bg-primary-container text-on-primary"
+      onClose={onClose}
+      onSubmit={(e) => {
+        e.preventDefault()
+        onClose()
+      }}
+      footer={
+        <button type="submit" className="cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary">
+          Xong
+        </button>
+      }
+    >
+      <Banner msg={error} />
+      {left > 0 ? (
+        <div className="flex flex-col items-center gap-space-sm text-center">
+          <p className="text-body-sm text-on-surface-variant">Đưa nhân viên quét mã này bằng camera điện thoại.</p>
+          <div className="rounded-2xl bg-white p-3">
+            <QRCodeSVG value={loginInviteUrl({ phone, code: issued.code, expiresAt: issued.until })} size={208} level="M" marginSize={1} title="Mã QR đăng nhập" />
+          </div>
+          <p className="text-body-sm text-on-surface-variant">
+            Số điện thoại <strong className="text-on-surface">{fmtPhone(phone)}</strong> · Mã đăng nhập
+          </p>
+          <p aria-label="Mã đăng nhập" className="font-mono text-[34px] leading-tight font-bold tracking-[0.25em] text-primary select-all">
+            {issued.code}
+          </p>
+          <p className="text-caption text-on-surface-variant">
+            Còn hiệu lực <span className="font-mono font-semibold text-on-surface">{mmss(left)}</span>. Đăng nhập xong nhân viên phải đặt mật khẩu mới.
+          </p>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center gap-space-sm py-space-md text-center">
+          <p role="status" className="text-body-sm text-on-surface">
+            Mã đã hết hạn sau 10 phút. Nếu nhân viên chưa đăng nhập, hãy tạo mã mới.
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void renew()}
+            className="flex h-11 cursor-pointer items-center gap-2 rounded-lg bg-surface-container px-space-md text-body-sm font-semibold text-primary hover:bg-surface-container-high disabled:cursor-wait disabled:opacity-60"
+          >
+            <Icon name="refresh" size={18} />
+            {busy ? 'Đang tạo…' : 'Tạo mã mới'}
+          </button>
+        </div>
+      )}
+    </Modal>
+  )
+}
+
+function OwnerTempPasswordDialog({ user, tempPassword, credentialsSent, title, onClose }: TempPasswordProps) {
   const [copied, setCopied] = useState(false)
   return (
     <Modal
@@ -810,7 +834,7 @@ export function SessionsDialog({ user, onClose }: { user: StaffUser; onClose: ()
     <Modal
       wide
       title="Nhật ký truy cập"
-      subtitle={`${user.fullName} · ${user.email}`}
+      subtitle={`${user.fullName} · ${user.email ?? user.phone ?? ''}`}
       icon="history"
       iconCls="bg-surface-container text-primary-container"
       onClose={onClose}

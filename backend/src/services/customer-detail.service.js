@@ -1,17 +1,22 @@
 import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
 import { AuditLog } from '../models/AuditLog.js';
 import { Customer } from '../models/Customer.js';
 import { CustomerVoucher } from '../models/CustomerVoucher.js';
 import { PointAdjustmentRequest } from '../models/PointAdjustmentRequest.js';
 import { PointTransaction } from '../models/PointTransaction.js';
 import { RewardRedemption } from '../models/RewardRedemption.js';
+import { Session } from '../models/Session.js';
+import { User } from '../models/User.js';
 import { Voucher } from '../models/Voucher.js';
 import { AppError } from '../utils/AppError.js';
+import { ROLES } from '../utils/permissions.js';
 import { maskPhone } from '../utils/phone.js';
 import { newVoucherCode } from './campaign.service.js';
 import { toCustomerDTO } from './customer.service.js';
 import { notifySafe } from './notification.service.js';
 import { toRedemptionDTO } from './reward.service.js';
+import { allowAccountsWithoutEmail, tempPasswordExpiry } from './user.service.js';
 import { toMyVoucherDTO } from './voucher.service.js';
 
 // Màn M20 "Chi tiết khách hàng" (Boss / Staff): UC-14 xem, UC-13 sửa, UC-16 lịch sử, khoá tích điểm, UC-76 gán voucher.
@@ -154,6 +159,10 @@ export async function updateCustomer(id, input, { actor, requestId }) {
     if (dup) throw new AppError('DUPLICATE', 'Số điện thoại đã thuộc hồ sơ khác', [{ field: 'body.phone', message: 'Số điện thoại đã tồn tại' }]);
   }
 
+  // Khách đăng nhập bằng SĐT (tài khoản không có email): đổi số trên hồ sơ thì số đăng nhập cũng đổi theo
+  const loginUser = changed.includes('phone') && c.userId ? await User.findOne({ _id: c.userId, email: null }) : null;
+  if (loginUser) await assertLoginPhoneFree(input.phone, loginUser._id);
+
   // Audit: SĐT luôn che; chỉ ghi các trường đổi
   const auditValue = (k, v) => (k === 'phone' ? maskPhone(v) : v);
   const before = Object.fromEntries(changed.map((k) => [k, auditValue(k, current[k])]));
@@ -163,6 +172,7 @@ export async function updateCustomer(id, input, { actor, requestId }) {
     await mongoose.connection.transaction(async (session) => {
       for (const k of changed) c[k] = k === 'birthday' ? (input[k] ? new Date(input[k]) : null) : input[k];
       await c.save({ session });
+      if (loginUser) await User.updateOne({ _id: loginUser._id }, { $set: { phone: input.phone } }, { session });
       await AuditLog.create(
         [{ actorId: actor.id, action: 'CUSTOMER_UPDATE', entityType: 'Customer', entityId: c._id, before, after, requestId }],
         { session },
@@ -176,6 +186,108 @@ export async function updateCustomer(id, input, { actor, requestId }) {
     throw err;
   }
   return { customer: c, changed };
+}
+
+// ---------------- UC-60: mở tài khoản đăng nhập / đặt lại mật khẩu cho khách tại quầy (27/12/2026) ----------------
+
+// Mật khẩu mặc định do quán chọn: khách đăng nhập SĐT + mật khẩu này rồi bắt buộc đặt mật khẩu mới.
+// Ai biết SĐT cũng đoán được, nên chỉ dùng được trong 24 giờ (như mật khẩu tạm khác); quá hạn thì quầy đặt lại.
+const CUSTOMER_DEFAULT_PASSWORD = '1';
+
+const bcryptRounds = () => Number(process.env.BCRYPT_ROUNDS) || 12;
+const maskEmail = (e) => e.replace(/^(.{2}).*(@.*)$/, '$1***$2');
+const invalidState = (message, detail) => new AppError('INVALID_STATE', message, [detail]);
+
+// Mỗi SĐT chỉ ứng với 1 tài khoản khách đăng nhập bằng SĐT (không email), ở mọi quán
+async function assertLoginPhoneFree(phone, excludeId) {
+  if (await User.exists({ _id: { $ne: excludeId }, role: ROLES.CUSTOMER, email: null, phone })) {
+    const message = 'Số điện thoại đã là số đăng nhập của khách khác';
+    throw new AppError('DUPLICATE', message, [{ field: 'body.phone', message }]);
+  }
+}
+
+/**
+ * Khách không có Gmail: mở tài khoản đăng nhập bằng SĐT trên hồ sơ + mật khẩu mặc định (24 giờ, bắt đổi mật khẩu).
+ * Gọi lại với khách đã có tài khoản kiểu này = đặt lại về mật khẩu mặc định (quên mật khẩu), thu hồi phiên cũ.
+ * - Số đó đã có tài khoản khách ở quán khác -> 409 PHONE_HAS_ACCOUNT, thu ngân hỏi khách rồi gửi lại linkAccount:
+ *   true = gắn thẻ hội viên này vào tài khoản đó (khách dùng mật khẩu đang có); false = không phải của khách -> tạo mới
+ *   (chỉ khi tài khoản kia đăng nhập bằng email).
+ * Khách có email tự lấy lại mật khẩu qua email, quầy không đặt lại được.
+ * @returns {{ customer, linked: boolean, tempPassword: string | null, expiresAt: Date | null }}
+ */
+export async function resetCustomerPassword(id, { linkAccount }, { actor, requestId }) {
+  const c = await findCustomerOr404(id);
+  assertLive(c);
+  if (!c.phone) throw invalidState('Khách chưa có số điện thoại, hãy bổ sung số trước', { reason: 'NO_PHONE' });
+  const { phone } = c;
+
+  const audit = (action, after, session) =>
+    AuditLog.create([{ actorId: actor.id, action, entityType: 'Customer', entityId: c._id, after, requestId }], { session });
+  const concurrent = () => invalidState('Hồ sơ vừa được thay đổi, vui lòng tải lại', { reason: 'CONCURRENT_UPDATE' });
+
+  const current = c.userId ? await User.findById(c.userId) : null;
+  if (current?.email) {
+    throw invalidState('Khách đăng nhập bằng email. Hãy hướng dẫn khách bấm "Quên mật khẩu" để tự đặt lại.', {
+      reason: 'HAS_EMAIL',
+      maskedEmail: maskEmail(current.email),
+    });
+  }
+  if (current && current.status !== 'ACTIVE') throw invalidState('Tài khoản của khách đang bị khoá', { reason: 'ACCOUNT_LOCKED' });
+
+  if (!current) {
+    const others = await User.find({ phone, role: ROLES.CUSTOMER, status: { $ne: 'PENDING_VERIFICATION' } }).sort({ lastLoginAt: -1 });
+    const other = others.find((u) => !u.email) ?? others[0];
+    if (other && (linkAccount === undefined || (linkAccount === false && !other.email))) {
+      throw invalidState('Số điện thoại này đã có tài khoản khách hàng', {
+        reason: 'PHONE_HAS_ACCOUNT',
+        maskedEmail: other.email ? maskEmail(other.email) : null,
+      });
+    }
+    if (other && linkAccount) {
+      if (other.status !== 'ACTIVE') throw invalidState('Tài khoản của khách đang bị khoá', { reason: 'ACCOUNT_LOCKED' });
+      try {
+        await mongoose.connection.transaction(async (session) => {
+          const res = await Customer.updateOne({ _id: c._id, userId: null }, { $set: { userId: other._id } }, { session });
+          if (res.modifiedCount !== 1) throw concurrent();
+          await audit('CUSTOMER_ACCOUNT_LINK', { customerCode: c.customerCode }, session);
+        });
+      } catch (err) {
+        // unique {userId, storeId}: tài khoản đó đã có thẻ hội viên khác ở quán này
+        if (err?.code === 11000) throw invalidState('Tài khoản đó đã có hồ sơ hội viên khác tại quán, hãy gộp 2 hồ sơ', { reason: 'ALREADY_MEMBER' });
+        throw err;
+      }
+      return { customer: await findCustomerOr404(id), linked: true, tempPassword: null, expiresAt: null };
+    }
+    await allowAccountsWithoutEmail();
+  } else if (current.phone !== phone) {
+    await assertLoginPhoneFree(phone, current._id); // hồ sơ gộp / số lệch: đưa số đăng nhập về đúng số trên hồ sơ
+  }
+
+  const now = new Date();
+  const expiresAt = tempPasswordExpiry(now, false);
+  const credentials = {
+    phone,
+    passwordHash: await bcrypt.hash(CUSTOMER_DEFAULT_PASSWORD, bcryptRounds()),
+    passwordChangedAt: now,
+    mustChangePassword: true,
+    tempPasswordExpiresAt: expiresAt,
+    failedLoginCount: 0,
+    lockedUntil: null,
+  };
+  await mongoose.connection.transaction(async (session) => {
+    if (current) {
+      await User.updateOne({ _id: current._id }, { $set: credentials }, { session });
+      const res = await Session.updateMany({ userId: current._id, revokedAt: null }, { $set: { revokedAt: now, revokeReason: 'PASSWORD_RESET' } }, { session });
+      await audit('CUSTOMER_PASSWORD_RESET', { customerCode: c.customerCode, revokedSessions: res.modifiedCount }, session);
+      return;
+    }
+    const [user] = await User.create([{ ...credentials, fullName: c.fullName, role: ROLES.CUSTOMER, status: 'ACTIVE', lastStoreId: c.storeId ?? null }], { session });
+    // Có điều kiện userId = null: 2 quầy bấm cùng lúc chỉ 1 bên tạo được
+    const res = await Customer.updateOne({ _id: c._id, userId: null }, { $set: { userId: user._id } }, { session });
+    if (res.modifiedCount !== 1) throw concurrent();
+    await audit('CUSTOMER_ACCOUNT_CREATE', { customerCode: c.customerCode }, session);
+  });
+  return { customer: await findCustomerOr404(id), linked: false, tempPassword: CUSTOMER_DEFAULT_PASSWORD, expiresAt };
 }
 
 // ---------------- UC-16: các tab lịch sử ----------------

@@ -60,11 +60,28 @@ export const verifyEmailSchema = z.object({
 
 export const resendCodeSchema = z.object({ email });
 
+// Định danh đăng nhập: email (mọi vai trò) hoặc phone (nhân viên, khách không có email; 27/12/2026). Phải có 1 trong 2; có cả 2 thì dùng email.
+const loginId = {
+  email: email.optional(),
+  phone: phone.optional(),
+  // Một số có cả tài khoản nhân viên và khách, trùng mật khẩu → người dùng chọn (409 CHOOSE_ACCOUNT)
+  accountType: z.enum(['STAFF', 'CUSTOMER'], { error: 'accountType chỉ nhận: STAFF, CUSTOMER' }).optional(),
+};
+const requireLoginId = (schema) =>
+  schema.refine((v) => Boolean(v.email || v.phone), {
+    path: ['email'],
+    error: 'Vui lòng nhập số điện thoại hoặc email',
+    // Báo cùng lúc với lỗi của các ô khác; email / SĐT sai định dạng thì đã có lỗi riêng
+    when: (payload) => !payload.issues.some((i) => ['email', 'phone'].includes(i.path?.[0])),
+  });
+
 // UC-02: Đăng nhập. Không áp quy tắc mật khẩu ở đây (tài khoản Staff/Boss có thể tạo theo quy tắc khác).
-export const loginSchema = z.object({
-  email,
-  password: z.string({ error: 'Mật khẩu là bắt buộc' }).min(1, 'Mật khẩu là bắt buộc').max(72),
-});
+export const loginSchema = requireLoginId(
+  z.object({
+    ...loginId,
+    password: z.string({ error: 'Mật khẩu là bắt buộc' }).min(1, 'Mật khẩu là bắt buộc').max(72),
+  }),
+);
 
 export const refreshSchema = z.object({
   refreshToken: z.string({ error: 'Refresh token là bắt buộc' }).min(1, 'Refresh token là bắt buộc'),
@@ -86,11 +103,13 @@ export const resetPasswordSchema = z.object({
 });
 
 // M32 (UC-08): đổi mật khẩu tạm ở lần đăng nhập đầu của nhân viên
-export const changeTempPasswordSchema = z.object({
-  email,
-  currentPassword: z.string({ error: 'Mật khẩu tạm là bắt buộc' }).min(1, 'Mật khẩu tạm là bắt buộc').max(72),
-  newPassword: passwordRule,
-});
+export const changeTempPasswordSchema = requireLoginId(
+  z.object({
+    ...loginId,
+    currentPassword: z.string({ error: 'Mật khẩu tạm là bắt buộc' }).min(1, 'Mật khẩu tạm là bắt buộc').max(72),
+    newPassword: passwordRule,
+  }),
+);
 
 // M32: bước 2 đăng nhập Boss khi bật 2FA
 export const loginTwoFactorSchema = z.object({

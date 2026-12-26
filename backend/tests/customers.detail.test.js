@@ -2,12 +2,14 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import request from 'supertest';
+import bcrypt from 'bcryptjs';
 import { Types } from 'mongoose';
 import { startTestDB, stopTestDB, clearDB, signToken } from './setup.js';
 import app from '../src/app.js';
 import { AuditLog } from '../src/models/AuditLog.js';
 import { Campaign } from '../src/models/Campaign.js';
 import { CampaignClaim } from '../src/models/CampaignClaim.js';
+import { Consent } from '../src/models/Consent.js';
 import { Customer } from '../src/models/Customer.js';
 import { CustomerVoucher } from '../src/models/CustomerVoucher.js';
 import { Notification } from '../src/models/Notification.js';
@@ -15,6 +17,7 @@ import { PointAdjustmentRequest } from '../src/models/PointAdjustmentRequest.js'
 import { PointTransaction } from '../src/models/PointTransaction.js';
 import { Reward } from '../src/models/Reward.js';
 import { RewardRedemption } from '../src/models/RewardRedemption.js';
+import { Session } from '../src/models/Session.js';
 import { User } from '../src/models/User.js';
 import { Voucher } from '../src/models/Voucher.js';
 
@@ -444,6 +447,146 @@ describe('M20 – Chi tiết khách hàng', () => {
       const { p, s } = await setup();
       const res = await merge({ primaryId: p._id.toString(), secondaryId: s._id.toString(), reason: 'Gộp hồ sơ trùng', confirmCode: p.customerCode }, STAFF);
       assert.equal(res.status, 403);
+    });
+  });
+
+  describe('POST /customers/:id/reset-password (UC-60) – mở tài khoản tại quầy', () => {
+    const issue = (c, body = {}, token = STAFF) => request(app).post(`${BASE}/${c._id}/reset-password`).set('Authorization', token).send(body);
+    const login = (phone, password, extra = {}) => request(app).post('/api/v1/auth/login').send({ phone, password, ...extra });
+    const change = (phone, currentPassword, newPassword) =>
+      request(app).post('/api/v1/auth/change-temp-password').send({ phone, currentPassword, newPassword });
+    const reasonOf = (res) => res.body.error.details[0].reason;
+    const staffUser = async (phone, password) =>
+      User.create({ fullName: 'Nhân viên A', phone, role: 'STAFF', status: 'ACTIVE', passwordHash: await bcrypt.hash(password, 4) });
+
+    it('200: SĐT + mật khẩu 1 → bắt đặt mật khẩu → vào đúng hồ sơ, điểm giữ nguyên; ghi đồng ý điều khoản; audit không chứa SĐT', async () => {
+      const c = await make({ pointBalance: 320 });
+      const res = await issue(c);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const { tempPassword, expiresAt, linked, customer } = res.body.data;
+      assert.equal(tempPassword, '1');
+      assert.equal(linked, false);
+      assert.equal(customer.hasAccount, true);
+      const left = new Date(expiresAt) - Date.now();
+      assert.ok(left > 23 * 3600_000 && left <= 24 * 3600_000);
+
+      const first = await login(c.phone, tempPassword);
+      assert.equal(first.status, 409);
+      assert.equal(reasonOf(first), 'PASSWORD_CHANGE_REQUIRED');
+      assert.equal(first.body.error.details[0].role, 'CUSTOMER');
+      const user = await User.findOne({ phone: c.phone });
+      assert.equal(await Consent.countDocuments({ userId: user._id }), 0);
+
+      const done = await change(c.phone, tempPassword, 'Khach@12345');
+      assert.equal(done.status, 200, JSON.stringify(done.body));
+      assert.ok(await Consent.exists({ userId: user._id, type: 'TERMS' }));
+      const me = await request(app).get('/api/v1/me/dashboard').set('Authorization', `Bearer ${done.body.data.accessToken}`);
+      assert.equal(me.status, 200, JSON.stringify(me.body));
+      assert.ok(JSON.stringify(me.body).includes(c.customerCode));
+      assert.equal((await Customer.findById(c._id)).pointBalance, 320);
+      assert.equal((await login(c.phone, 'Khach@12345')).status, 200);
+
+      const log = JSON.stringify(await AuditLog.findOne({ action: 'CUSTOMER_ACCOUNT_CREATE' }).lean());
+      assert.ok(!log.includes(c.phone));
+    });
+
+    it('quên mật khẩu → đặt lại về 1: phiên cũ bị thu hồi, mật khẩu cũ hết dùng, vẫn 1 tài khoản', async () => {
+      const c = await make();
+      const a = await issue(c);
+      await change(c.phone, a.body.data.tempPassword, 'Khach@12345');
+      const b = await issue(c);
+      assert.equal(b.status, 200);
+      assert.equal(await Session.countDocuments({ revokedAt: null }), 0);
+      assert.equal((await login(c.phone, 'Khach@12345')).status, 401);
+      assert.equal(reasonOf(await login(c.phone, b.body.data.tempPassword)), 'PASSWORD_CHANGE_REQUIRED');
+      assert.equal(await User.countDocuments({ role: 'CUSTOMER' }), 1);
+    });
+
+    it('2 quầy bấm cùng lúc → chỉ 1 tài khoản', async () => {
+      const c = await make();
+      const rs = await Promise.all([issue(c), issue(c)]);
+      assert.ok(rs.some((r) => r.status === 200));
+      assert.equal(await User.countDocuments({ role: 'CUSTOMER' }), 1);
+    });
+
+    it('chặn: chưa có SĐT 409, khách có email 409 HAS_EMAIL (che email), hồ sơ đã gộp', async () => {
+      const noPhone = await make({ phone: null });
+      assert.equal(reasonOf(await issue(noPhone)), 'NO_PHONE');
+      const u = await User.create({ fullName: 'Khách Gmail', email: 'khachgmail@gmail.com', role: 'CUSTOMER', status: 'ACTIVE' });
+      const g = await make({ userId: u._id });
+      const res = await issue(g);
+      assert.equal(reasonOf(res), 'HAS_EMAIL');
+      assert.ok(!JSON.stringify(res.body).includes('khachgmail@'));
+      const merged = await make({ status: 'MERGED' });
+      assert.ok((await issue(merged)).status >= 400);
+    });
+
+    it('SĐT đã có tài khoản khách: hỏi trước; true = gắn vào tài khoản đó, false = tạo mới', async () => {
+      const c = await make();
+      const u = await User.create({ fullName: 'Khách Gmail', email: 'abcdef@gmail.com', phone: c.phone, role: 'CUSTOMER', status: 'ACTIVE' });
+      const ask = await issue(c);
+      assert.equal(ask.status, 409);
+      assert.equal(reasonOf(ask), 'PHONE_HAS_ACCOUNT');
+      assert.equal(ask.body.error.details[0].maskedEmail, 'ab***@gmail.com');
+      const linked = await issue(c, { linkAccount: true });
+      assert.equal(linked.status, 200);
+      assert.equal(linked.body.data.linked, true);
+      assert.equal(linked.body.data.tempPassword, null);
+      assert.equal(String((await Customer.findById(c._id)).userId), String(u._id));
+
+      const d = await make();
+      await User.create({ fullName: 'Người khác', email: 'xyz@gmail.com', phone: d.phone, role: 'CUSTOMER', status: 'ACTIVE' });
+      const fresh = await issue(d, { linkAccount: false });
+      assert.equal(fresh.status, 200);
+      assert.equal(fresh.body.data.tempPassword, '1');
+    });
+
+    it('một số vừa là nhân viên vừa là khách: mật khẩu nào vào tài khoản đó; trùng mật khẩu → chọn', async () => {
+      const c = await make();
+      await staffUser(c.phone, 'Nhanvien@1');
+      const { tempPassword } = (await issue(c)).body.data;
+      await change(c.phone, tempPassword, 'Khach@12345');
+      const roleOf = (res) => JSON.parse(Buffer.from(res.body.data.accessToken.split('.')[1], 'base64url')).role;
+      assert.equal(roleOf(await login(c.phone, 'Nhanvien@1')), 'STAFF');
+      assert.equal(roleOf(await login(c.phone, 'Khach@12345')), 'CUSTOMER');
+
+      await User.updateOne({ role: 'STAFF' }, { passwordHash: await bcrypt.hash('Khach@12345', 4) });
+      const both = await login(c.phone, 'Khach@12345');
+      assert.equal(both.status, 409);
+      assert.equal(reasonOf(both), 'CHOOSE_ACCOUNT');
+      assert.deepEqual(both.body.error.details[0].accountTypes, ['CUSTOMER', 'STAFF']);
+      assert.equal(roleOf(await login(c.phone, 'Khach@12345', { accountType: 'STAFF' })), 'STAFF');
+    });
+
+    it('sai 5 lần → khoá', async () => {
+      const c = await make();
+      const { tempPassword } = (await issue(c)).body.data;
+      for (let i = 0; i < 4; i++) assert.equal((await login(c.phone, 'sai-mat-khau')).status, 401);
+      assert.equal((await login(c.phone, 'sai-mat-khau')).status, 423);
+      assert.equal((await login(c.phone, tempPassword)).status, 423);
+    });
+
+    it('chủ quán đổi SĐT hồ sơ → số đăng nhập đổi theo', async () => {
+      const c = await make();
+      const { tempPassword } = (await issue(c)).body.data;
+      const res = await request(app).patch(`${BASE}/${c._id}`).set('Authorization', BOSS).send({ phone: '0977000111' });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal((await login(c.phone, tempPassword)).status, 401);
+      assert.equal(reasonOf(await login('0977000111', tempPassword)), 'PASSWORD_CHANGE_REQUIRED');
+    });
+
+    it('mật khẩu 1 quá 24 giờ → không vào được, đặt lại thì vào được', async () => {
+      const c = await make();
+      await issue(c);
+      await User.updateOne({ phone: c.phone }, { tempPasswordExpiresAt: new Date(Date.now() - 1000) });
+      assert.equal(reasonOf(await login(c.phone, '1')), 'TEMP_PASSWORD_EXPIRED');
+      await issue(c);
+      assert.equal(reasonOf(await login(c.phone, '1')), 'PASSWORD_CHANGE_REQUIRED');
+    });
+
+    it('khách hàng không gọi được → 403', async () => {
+      const c = await make();
+      assert.equal((await issue(c, {}, `Bearer ${signToken({ role: 'CUSTOMER' })}`)).status, 403);
     });
   });
 });

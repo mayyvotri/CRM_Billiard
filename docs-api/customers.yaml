@@ -444,6 +444,51 @@ paths:
             application/json:
               example: { success: false, error: { code: INSUFFICIENT_POINTS, message: Số điểm trừ vượt quá số dư hiện tại, details: [{ field: body.points, message: Vượt quá số dư, pointsRequested: 101, pointBalance: 100 }] } }
 
+  /customers/{id}/reset-password:
+    post:
+      tags: [Customers]
+      operationId: resetCustomerPassword
+      summary: Mở tài khoản đăng nhập bằng SĐT / đặt lại mật khẩu mặc định cho khách (UC-60)
+      description: |
+        Quyền `customer.write`. Dành cho khách không có Gmail: đăng nhập bằng SĐT trên hồ sơ + mật khẩu mặc định `1`
+        (dùng được 24 giờ), bắt đặt mật khẩu mới ngay lần đăng nhập đó – xem `/auth/change-temp-password`.
+        - Màn tạo khách gọi API này ngay sau `POST /customers`.
+        - Khách đã có tài khoản không email (quên mật khẩu): mật khẩu về `1`, thu hồi mọi phiên.
+        - SĐT đã có tài khoản khách khác → 409 `PHONE_HAS_ACCOUNT`; hỏi khách rồi gửi lại `linkAccount`: `true` = gắn thẻ này vào tài khoản đó
+          (`linked = true`, mật khẩu giữ nguyên), `false` = tạo tài khoản mới (chỉ khi tài khoản kia có email).
+        - SĐT được phép trùng tài khoản nhân viên (nhân viên cũng là khách).
+        Audit `CUSTOMER_ACCOUNT_CREATE` / `CUSTOMER_PASSWORD_RESET` / `CUSTOMER_ACCOUNT_LINK` (không chứa SĐT).
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { linkAccount: { type: boolean } } }
+            example: {}
+      responses:
+        '200':
+          description: Mật khẩu mặc định, hoặc đã gắn vào tài khoản sẵn có
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      customer: { $ref: '#/components/schemas/Customer' }
+                      linked: { type: boolean }
+                      tempPassword: { type: string, nullable: true, example: '1' }
+                      expiresAt: { type: string, format: date-time, nullable: true }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`INVALID_STATE` với `details[0].reason`: PHONE_HAS_ACCOUNT (kèm maskedEmail), HAS_EMAIL (khách tự lấy lại mật khẩu qua email), NO_PHONE, ACCOUNT_LOCKED, ALREADY_MEMBER, CONCURRENT_UPDATE'
+
   /customers/{id}/points-lock:
     patch:
       tags: [Customers]
@@ -630,7 +675,7 @@ components:
 
     CreateCustomerRequest:
       type: object
-      required: [fullName, phone]
+      required: [phone]
       additionalProperties: false
       description: Các trường khác (pointBalance, status, customerCode...) gửi lên sẽ bị bỏ qua.
       properties:
@@ -638,7 +683,7 @@ components:
           type: string
           minLength: 2
           maxLength: 100
-          description: Họ tên, tự cắt khoảng trắng 2 đầu
+          description: 'Họ tên, tự cắt khoảng trắng 2 đầu. Bỏ trống → "Khách <3 số cuối SĐT>"'
         phone:
           type: string
           description: SĐT Việt Nam. Chấp nhận 0xxxxxxxxx, +84xxxxxxxxx, 84xxxxxxxxx, có thể có dấu cách/chấm/gạch.

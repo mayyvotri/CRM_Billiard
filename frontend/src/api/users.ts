@@ -13,7 +13,7 @@ export type StaffUser = {
   id: string
   employeeCode: string | null
   fullName: string
-  email: string
+  email: string | null // nhân viên có thể không có email
   phone: string | null
   role: 'BOSS' | 'STAFF'
   template: StaffTemplate
@@ -76,15 +76,12 @@ export type PermissionCatalog = {
 // components.schemas.CreateUserRequest
 export type CreateUserRequest = {
   fullName: string
-  phone: string
-  email: string
+  phone: string // nhân viên đăng nhập bằng số này
+  email?: string
   template: StaffTemplate
   position?: string
   staffType?: StaffType // không gửi → EMPLOYEE
   permissions?: string[]
-  tempPassword?: string
-  requirePasswordChange: boolean
-  sendCredentials: boolean
 }
 
 export type UserSession = {
@@ -116,7 +113,7 @@ export async function listUsers(query: ListUsersQuery) {
   return { items: body.data, meta: body.meta as ListUsersMeta }
 }
 
-// POST /users (createUser, UC-08): 201, tempPassword chỉ trả 1 lần
+// POST /users (createUser, UC-08): 201, tempPassword = mã OTP 6 số hiệu lực 10 phút, chỉ trả 1 lần (hiện mã QR)
 // Lỗi: 400 VALIDATION_ERROR (field / forbidden), 409 DUPLICATE (field body.email | body.phone)
 export async function createUser(input: CreateUserRequest) {
   const { body } = await apiRequest<{ user: StaffUser; tempPassword: string }, { credentialsSent: boolean }>('/users', {
@@ -150,7 +147,8 @@ export async function updateUserStatus(id: string, input: { status: 'ACTIVE' | '
   return { user: body.data, changed: body.meta?.changed ?? true, revokedSessions: body.meta?.revokedSessions ?? 0 }
 }
 
-// POST /users/:id/reset-password (resetUserPassword): mật khẩu tạm mới, trả 1 lần
+// POST /users/:id/reset-password (resetUserPassword): trả 1 lần. Nhân viên: mã OTP 6 số, 10 phút; chủ quán: mật khẩu tạm 24h.
+// 409 INVALID_STATE (ACCOUNT_LOCKED | SELF_RESET | NO_PHONE)
 export async function resetUserPassword(id: string) {
   const { body } = await apiRequest<{ user: StaffUser; tempPassword: string }, { credentialsSent: boolean; revokedSessions: number }>(
     `/users/${id}/reset-password`,

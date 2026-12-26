@@ -23,7 +23,7 @@ const phone = z.string({ error: 'Số điện thoại là bắt buộc' }).trans
 });
 
 const email = z
-  .string({ error: 'Email công việc là bắt buộc' })
+  .string({ error: 'Email không hợp lệ' })
   .trim()
   .toLowerCase()
   .pipe(z.email({ error: 'Email không hợp lệ' }));
@@ -70,15 +70,16 @@ export const exportUsersQuerySchema = z.object(filters);
 // Tạo tài khoản. Trường lạ (status, role, employeeCode...) bị bỏ qua: role suy ra từ template.
 export const createUserSchema = z.object({
   fullName,
-  phone,
-  email,
+  phone, // nhân viên đăng nhập bằng số này
+  email: email.optional(),
   template: template.default('STAFF'),
   position: position.optional(),
   // Không gửi -> EMPLOYEE (bỏ qua với tài khoản chủ quán)
   staffType: staffType.default('EMPLOYEE'),
   // Không gửi -> dùng quyền mặc định của template
   permissions: permissionList.optional(),
-  // Không gửi -> server tự sinh mật khẩu tạm đủ mạnh
+  // Không gửi -> server sinh mã OTP 6 số hiệu lực 10 phút, luôn bắt đổi mật khẩu (giao diện dùng cách này, hiện mã QR).
+  // 3 trường dưới chỉ có tác dụng khi tự đặt mật khẩu tạm (hết hạn sau 24h).
   tempPassword: passwordRule.optional(),
   requirePasswordChange: z.boolean({ error: 'requirePasswordChange phải là true/false' }).default(true),
   sendCredentials: z.boolean({ error: 'sendCredentials phải là true/false' }).default(true),

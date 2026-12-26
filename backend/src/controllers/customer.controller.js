@@ -41,6 +41,12 @@ export async function updateCustomer(req, res) {
   return sendSuccess(res, customerService.toCustomerDTO(customer, req.user), { meta: { changed } });
 }
 
+// POST /customers/:id/reset-password (UC-60)
+export async function resetCustomerPassword(req, res) {
+  const { customer, linked, tempPassword, expiresAt } = await detailService.resetCustomerPassword(req.validated.params.id, req.validated.body, ctx(req));
+  return sendSuccess(res, { customer: customerService.toCustomerDTO(customer, req.user), linked, tempPassword, expiresAt: expiresAt?.toISOString() ?? null });
+}
+
 // GET /customers/:id/point-transactions (UC-16)
 export async function listPointTransactions(req, res) {
   const { items, meta } = await detailService.listCustomerPointTransactions(req.validated.params.id, req.validated.query);

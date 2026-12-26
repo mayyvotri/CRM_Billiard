@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ApiError, saveTokens } from '../../api/client'
 import { changeTempPassword, login, loginTwoFactor } from '../../api/auth'
-import type { AuthTokens, AuthUser, CodeSent } from '../../api/auth'
+import type { AccountType, AuthTokens, AuthUser, CodeSent, LoginId, LoginInvite } from '../../api/auth'
 import { GoogleButton } from '../../components/GoogleButton'
 import { mmss } from '../../utils/stitch'
 import { useCountdown } from '../../hooks/useCountdown'
@@ -25,10 +25,13 @@ type FieldErrors = Partial<Record<Field, string>>
 
 const DEFAULT_ERROR = 'Có lỗi xảy ra, vui lòng thử lại.'
 
-function validate(email: string, password: string): FieldErrors {
+// Ô đăng nhập nhận cả SĐT (nhân viên, khách không có Gmail) lẫn email
+const toLoginId = (value: string): LoginId => (isVnPhone(value.trim()) ? { phone: value.trim() } : { email: value.trim() })
+
+function validate(account: string, password: string): FieldErrors {
   const e: FieldErrors = {}
-  if (!email.trim()) e.email = 'Vui lòng nhập email.'
-  else if (!EMAIL_RE.test(email.trim())) e.email = 'Email không hợp lệ.'
+  if (!account.trim()) e.email = 'Vui lòng nhập số điện thoại hoặc email.'
+  else if (!isVnPhone(account.trim()) && !EMAIL_RE.test(account.trim())) e.email = 'Số điện thoại hoặc email không hợp lệ.'
   if (!password) e.password = 'Vui lòng nhập mật khẩu.'
   return e
 }
@@ -40,16 +43,16 @@ function errorMessage(err: ApiError): string {
     case 'VALIDATION_ERROR':
       return 'Thông tin chưa hợp lệ, vui lòng kiểm tra lại.'
     case 'UNAUTHENTICATED':
-      return 'Email hoặc mật khẩu không đúng. Vui lòng kiểm tra lại.'
+      return 'Số điện thoại / email hoặc mật khẩu không đúng. Vui lòng kiểm tra lại.'
     case 'INVALID_STATE':
       return reason === 'EMAIL_NOT_VERIFIED'
         ? 'Email chưa được xác thực. Vui lòng nhập mã xác thực đã gửi tới email.'
         : DEFAULT_ERROR
     case 'ACCOUNT_LOCKED':
       return reason === 'ACCOUNT_DISABLED'
-        ? 'Tài khoản đã bị khoá, vui lòng liên hệ quản lý.'
+        ? 'Tài khoản đã bị khoá, vui lòng liên hệ quán.'
         : reason === 'TEMP_PASSWORD_EXPIRED'
-          ? 'Mật khẩu tạm đã hết hạn (quá 24 giờ). Vui lòng liên hệ quản lý để được cấp lại.'
+          ? 'Mã đăng nhập (mật khẩu tạm) đã hết hạn. Vui lòng nhờ quán cấp lại.'
           : 'Sai mật khẩu nhiều lần. Tài khoản đang tạm khóa, vui lòng thử lại sau.'
     case 'NETWORK_ERROR':
       return 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.'
@@ -61,6 +64,7 @@ function errorMessage(err: ApiError): string {
 type Mode = 'login' | 'register'
 
 type Props = {
+  invite?: LoginInvite | null // nhân viên / khách vừa quét mã QR quán đưa: hiện mã OTP + điền sẵn
   initialMode?: Mode // 'register': mở sẵn mặt Đăng ký (vd quay lại từ màn nhập mã)
   onSuccess?: (user: AuthUser) => void // đăng nhập mật khẩu hoặc Google thành công
   onNeedVerify?: (email: string) => void // 409 EMAIL_NOT_VERIFIED → màn nhập mã
@@ -118,9 +122,9 @@ export default function LoginForm({ initialMode = 'login', onRegistered, ...logi
 
 type LoginFaceProps = Omit<Props, 'initialMode' | 'onRegistered'> & { onRegister: () => void }
 
-function LoginFace({ onSuccess, onNeedVerify, onForgotPassword, onRegister }: LoginFaceProps) {
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
+function LoginFace({ invite, onSuccess, onNeedVerify, onForgotPassword, onRegister }: LoginFaceProps) {
+  const [email, setEmail] = useState(invite?.phone ?? '') // SĐT hoặc email
+  const [password, setPassword] = useState(invite?.code ?? '')
   const [remember, setRemember] = useState(true) // Stitch: mặc định đã tích
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [formError, setFormError] = useState<string | null>(null)
@@ -128,6 +132,11 @@ function LoginFace({ onSuccess, onNeedVerify, onForgotPassword, onRegister }: Lo
   const [lockLeft, setLockLeft] = useCountdown(0) // 423 TOO_MANY_FAILED_LOGINS → đếm ngược tới lockedUntil
   // M32: bước phụ sau khi mật khẩu đúng – đổi mật khẩu tạm (nhân viên) / nhập mã 2 lớp (Boss)
   const [challenge, setChallenge] = useState<Challenge | null>(null)
+
+  // Số vừa là nhân viên vừa là khách, trùng mật khẩu (409 CHOOSE_ACCOUNT) → người dùng chọn tài khoản muốn vào
+  const [choosing, setChoosing] = useState(false)
+  const [accountType, setAccountType] = useState<AccountType | undefined>()
+  const [isCustomer, setIsCustomer] = useState(false) // mật khẩu tạm của khách → hiện dòng đồng ý điều khoản
 
   const google = useGoogleSignIn({ remember, onSuccess })
   const [googleErrorClosed, setGoogleErrorClosed] = useState<string | null>(null)
@@ -137,27 +146,34 @@ function LoginFace({ onSuccess, onNeedVerify, onForgotPassword, onRegister }: Lo
     onSuccess?.(tokens.user)
   }
 
-  if (challenge) {
-    return (
-      <ChallengeForm
-        kind={challenge}
-        email={email.trim()}
-        currentPassword={password}
-        onDone={finish}
-        onTwoFactor={() => setChallenge('twoFactor')}
-        onBack={(msg) => {
-          setChallenge(null)
-          setPassword('')
-          setFormError(msg ?? null)
-        }}
-      />
-    )
+  const challengeForm = challenge && (
+    <ChallengeForm
+      kind={challenge}
+      account={email.trim()}
+      accountType={accountType}
+      showTerms={isCustomer}
+      currentPassword={password}
+      onDone={finish}
+      onTwoFactor={() => setChallenge('twoFactor')}
+      onBack={(msg) => {
+        setChallenge(null)
+        setPassword('')
+        setFormError(msg ?? null)
+      }}
+    />
+  )
+  if (challenge === 'twoFactor') return challengeForm
+
+  function handleSubmit(ev: FormEvent) {
+    ev.preventDefault()
+    void signIn()
   }
 
-  async function handleSubmit(ev: FormEvent) {
-    ev.preventDefault()
+  async function signIn(type?: AccountType) {
     if (submitting) return
     setFormError(null)
+    setChoosing(false)
+    setAccountType(type)
 
     const errors = validate(email, password)
     setFieldErrors(errors)
@@ -165,7 +181,7 @@ function LoginFace({ onSuccess, onNeedVerify, onForgotPassword, onRegister }: Lo
 
     setSubmitting(true)
     try {
-      const tokens = await login({ email: email.trim(), password })
+      const tokens = await login({ ...toLoginId(email), password, ...(type && { accountType: type }) })
       setLockLeft(0)
       finish(tokens)
     } catch (err) {
@@ -179,6 +195,7 @@ function LoginFace({ onSuccess, onNeedVerify, onForgotPassword, onRegister }: Lo
         const fe: FieldErrors = {}
         for (const d of err.details) {
           const key = d.field?.split('.').pop()
+          if (key === 'phone' && d.message) fe.email = d.message
           if ((key === 'email' || key === 'password') && d.message) fe[key] = d.message
         }
         setFieldErrors(fe)
@@ -186,8 +203,13 @@ function LoginFace({ onSuccess, onNeedVerify, onForgotPassword, onRegister }: Lo
       if (err.code === 'INVALID_STATE' && detail?.reason === 'EMAIL_NOT_VERIFIED') {
         onNeedVerify?.(email.trim())
       }
+      if (err.code === 'INVALID_STATE' && detail?.reason === 'CHOOSE_ACCOUNT') {
+        setChoosing(true)
+        return
+      }
       // M32: mật khẩu tạm → form đổi mật khẩu; Boss bật 2FA → ô nhập mã
       if (err.code === 'INVALID_STATE' && detail?.reason === 'PASSWORD_CHANGE_REQUIRED') {
+        setIsCustomer(detail.role === 'CUSTOMER')
         setChallenge('changePassword')
         return
       }
@@ -218,14 +240,29 @@ function LoginFace({ onSuccess, onNeedVerify, onForgotPassword, onRegister }: Lo
   return (
     <>
       <GlassTitle>Đăng nhập</GlassTitle>
+      {invite && <InviteCard invite={invite} />}
+      {/* Đăng nhập đúng bằng mã tạm → popup bắt đổi mật khẩu, chưa đổi thì chưa vào được ứng dụng */}
+      {challenge === 'changePassword' &&
+        createPortal(
+          <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/85 backdrop-blur-sm">
+            <div className="flex min-h-full items-center justify-center p-space-md">
+              <div role="dialog" aria-modal="true" aria-label="Đổi mật khẩu tạm" className={`${glassCardClass} animate-fade-slide-up w-full max-w-[440px]`}>
+                {challengeForm}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {choosing && createPortal(<ChooseAccountDialog onChoose={(t) => void signIn(t)} onClose={() => setChoosing(false)} />, document.body)}
 
       <form onSubmit={handleSubmit} noValidate className="space-y-space-md">
         <GlassField
           id="email"
-          label="Địa chỉ Email"
-          placeholder="Nhập Gmail"
+          label="Số điện thoại hoặc Email"
+          placeholder="Số điện thoại hoặc Gmail"
           error={fieldErrors.email}
-          inputProps={{ type: 'email', autoComplete: 'email', value: email, onChange: (e) => setEmail(e.target.value) }}
+          inputProps={{ type: 'text', autoComplete: 'username', autoCapitalize: 'none', spellCheck: false, value: email, onChange: (e) => setEmail(e.target.value) }}
         />
         <GlassField
           id="password"
@@ -292,9 +329,49 @@ function LoginFace({ onSuccess, onNeedVerify, onForgotPassword, onRegister }: Lo
             Đăng ký ngay
           </button>
         </p>
+        <p className="mt-1 text-caption text-slate-400">Không có Gmail? Đến quầy để nhân viên mở tài khoản bằng số điện thoại.</p>
       </div>
       <InstallAppButton />
     </>
+  )
+}
+
+// ===== Vừa quét mã QR: SĐT + mã OTP 6 số (đã điền sẵn vào 2 ô bên dưới) =====
+function InviteCard({ invite }: { invite: LoginInvite }) {
+  const [expired] = useState(() => invite.expiresAt <= Date.now())
+  if (expired) return <GlassAlert tone="warning">Mã đăng nhập này đã hết hạn. Vui lòng nhờ quán tạo mã QR mới.</GlassAlert>
+  const until = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' }).format(invite.expiresAt)
+  return (
+    <section aria-label="Mã đăng nhập lần đầu" className="rounded-xl border border-white/20 bg-white/10 p-space-md text-center">
+      <p className="text-body-sm text-slate-300">
+        Mã đăng nhập của số <strong className="text-white">{invite.phone}</strong>
+      </p>
+      <p className="my-1 font-mono text-[34px] leading-tight font-bold tracking-[0.25em] text-white">{invite.code}</p>
+      <p className="text-caption text-slate-300">Dùng được đến {until}. Bấm Đăng nhập rồi đặt mật khẩu của riêng bạn.</p>
+    </section>
+  )
+}
+
+// ===== Một số có cả tài khoản nhân viên và khách, cùng mật khẩu =====
+function ChooseAccountDialog({ onChoose, onClose }: { onChoose: (t: AccountType) => void; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-space-md backdrop-blur-sm">
+      <div role="dialog" aria-modal="true" aria-label="Chọn tài khoản" className={`${glassCardClass} animate-fade-slide-up w-full max-w-[400px]`}>
+        <GlassTitle>Chọn tài khoản</GlassTitle>
+        <p className="-mt-2 text-center text-body-sm text-slate-300">Số điện thoại này có 2 tài khoản. Bạn muốn vào tài khoản nào?</p>
+        <button type="button" onClick={() => onChoose('STAFF')} className="flex h-12 w-full cursor-pointer items-center justify-center rounded-[12px] border border-white/20 bg-white/10 font-semibold text-white transition-colors hover:bg-white/20">
+          Nhân viên
+        </button>
+        <button type="button" onClick={() => onChoose('CUSTOMER')} className="flex h-12 w-full cursor-pointer items-center justify-center rounded-[12px] border border-white/20 bg-white/10 font-semibold text-white transition-colors hover:bg-white/20">
+          Khách hàng
+        </button>
+        <p className="text-center text-body-sm">
+          <button type="button" onClick={onClose} className={glassLinkClass}>
+            Quay lại
+          </button>
+        </p>
+      </div>
+    </div>
   )
 }
 
@@ -328,14 +405,18 @@ type Challenge = 'changePassword' | 'twoFactor'
 
 function ChallengeForm({
   kind,
-  email,
+  account,
+  accountType,
+  showTerms,
   currentPassword,
   onDone,
   onTwoFactor,
   onBack,
 }: {
   kind: Challenge
-  email: string
+  account: string // SĐT hoặc email vừa đăng nhập
+  accountType?: AccountType
+  showTerms: boolean
   currentPassword: string
   onDone: (tokens: AuthTokens) => void
   onTwoFactor: () => void
@@ -370,8 +451,8 @@ function ChallengeForm({
     setSubmitting(true)
     try {
       const tokens = isChange
-        ? await changeTempPassword({ email, currentPassword, newPassword })
-        : await loginTwoFactor({ email, code: code.trim() })
+        ? await changeTempPassword({ ...toLoginId(account), ...(accountType && { accountType }), currentPassword, newPassword })
+        : await loginTwoFactor({ email: account, code: code.trim() }) // 2 lớp chỉ có ở chủ quán (đăng nhập bằng email)
       onDone(tokens)
     } catch (err) {
       if (!(err instanceof ApiError)) return setFormError(DEFAULT_ERROR)
@@ -395,8 +476,8 @@ function ChallengeForm({
       <GlassTitle>{isChange ? 'Đổi mật khẩu tạm' : 'Nhập mã đăng nhập'}</GlassTitle>
       <p className="-mt-2 text-center text-body-sm text-slate-300">
         {isChange
-          ? 'Tài khoản của bạn đang dùng mật khẩu tạm do quản lý cấp. Hãy đặt mật khẩu mới để tiếp tục.'
-          : `Mã 6 số đã được gửi tới ${email}. Mã có hiệu lực trong 10 phút.`}
+          ? 'Tài khoản của bạn đang dùng mã tạm do quán cấp. Hãy đặt mật khẩu mới để tiếp tục, lần sau đăng nhập bằng mật khẩu này.'
+          : `Mã 6 số đã được gửi tới ${account}. Mã có hiệu lực trong 10 phút.`}
       </p>
 
       <form onSubmit={handleSubmit} noValidate className="space-y-space-md">
@@ -409,7 +490,7 @@ function ChallengeForm({
               password
               toggleLabel="mật khẩu mới"
               error={errors.newPassword}
-              inputProps={{ autoComplete: 'new-password', value: newPassword, onChange: (e) => setNewPassword(e.target.value) }}
+              inputProps={{ autoFocus: true, autoComplete: 'new-password', value: newPassword, onChange: (e) => setNewPassword(e.target.value) }}
             />
             <GlassField
               id="confirmPassword"
@@ -440,6 +521,12 @@ function ChallengeForm({
         <GlassButton busy={submitting} busyLabel={isChange ? 'Đang đổi mật khẩu...' : 'Đang xác thực...'}>
           {isChange ? 'Đổi mật khẩu & đăng nhập' : 'Xác nhận'}
         </GlassButton>
+        {/* UC-65: khách mở tài khoản tại quầy đồng ý điều khoản qua dòng chú thích (backend ghi consents) */}
+        {isChange && showTerms && (
+          <p className="text-center text-caption text-slate-400">
+            Đặt mật khẩu là bạn đồng ý với Thể lệ tích điểm, Điều khoản dịch vụ và Chính sách quyền riêng tư của Điểm Hẹn Club.
+          </p>
+        )}
       </form>
 
       {formError && (

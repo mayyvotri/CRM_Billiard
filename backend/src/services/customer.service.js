@@ -49,7 +49,7 @@ function isDuplicatePhoneError(err) {
 
 /**
  * UC-12: Tạo hồ sơ khách hàng tại quầy.
- * @param {object} input  dữ liệu đã validate: { fullName, phone (đã chuẩn hoá), birthday?, note? }
+ * @param {object} input  dữ liệu đã validate: { phone (đã chuẩn hoá), fullName?, birthday?, note? }
  * @param {object} ctx    { actor: req.user, requestId: req.id }
  * @returns {{ customer, created: boolean }} created = false khi SĐT đã có hồ sơ
  */
@@ -67,7 +67,7 @@ export async function createCustomer(input, { actor, requestId }) {
         [
           {
             customerCode,
-            fullName: input.fullName,
+            fullName: input.fullName ?? `Khách ${input.phone.slice(-3)}`, // chỉ 3 số cuối: SĐT vẫn bị che với nhân viên quầy
             phone: input.phone,
             birthday: input.birthday ? new Date(input.birthday) : null,
             note: input.note ?? '',

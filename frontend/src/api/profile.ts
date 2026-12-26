@@ -4,7 +4,7 @@ import type { MyCustomer } from './me'
 // Hồ sơ cá nhân (UC-07, docs-api/profile.yaml): mọi vai trò
 export type Profile = {
   id: string
-  email: string
+  email: string | null // nhân viên có thể không có email
   fullName: string
   phone: string | null
   address: string | null

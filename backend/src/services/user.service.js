@@ -53,7 +53,8 @@ function scopeOf(actor) {
     ...(actor?.storeId ? { storeId: new mongoose.Types.ObjectId(actor.storeId) } : {}),
   };
 }
-const TEMP_PASSWORD_HOURS = 24; // mật khẩu tạm hết hạn sau 24h (UC-08)
+const TEMP_PASSWORD_HOURS = 24; // mật khẩu tạm (chủ quán / tự đặt) hết hạn sau 24h (UC-08)
+const LOGIN_OTP_MINUTES = 10; // mã OTP đăng nhập lần đầu của nhân viên hết hạn sau 10 phút (27/12/2026)
 const ONLINE_WINDOW_MS = 2 * 3600e3; // có phiên được cấp/làm mới trong 2h gần nhất = đang trực tuyến
 const bcryptRounds = () => Number(process.env.BCRYPT_ROUNDS) || 12;
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -77,6 +78,22 @@ export function generateTempPassword() {
   return pick(upper) + rest.join('');
 }
 
+// Mã OTP 6 số cho nhân viên đăng nhập lần đầu hoặc được cấp lại: quản lý đưa mã QR, nhân viên quét thấy mã
+const generateLoginOtp = () => crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+
+/**
+ * DB cũ còn index "email_1" unique cho cả tài khoản không có email -> chỉ chứa được 1 tài khoản không email.
+ * Tạo index mới trước, gỡ index cũ sau nên email không lúc nào mất ràng buộc không trùng. DB đã đúng thì không làm gì.
+ */
+export async function allowAccountsWithoutEmail() {
+  const indexes = await User.collection.indexes();
+  if (!indexes.some((i) => i.name === 'email_1' && !i.partialFilterExpression)) return;
+  await User.collection.createIndex({ email: 1 }, { name: 'email_unique_when_set', unique: true, partialFilterExpression: { email: { $gt: '' } } });
+  await User.collection.dropIndex('email_1').catch((err) => {
+    if (err?.codeName !== 'IndexNotFound') throw err; // request khác vừa gỡ xong
+  });
+}
+
 // Mã nhân viên tăng dần NV-0001, NV-0002... bằng bộ đếm nguyên tử (collection counters)
 export async function nextEmployeeCode(session) {
   const counter = await mongoose.connection.db
@@ -98,6 +115,8 @@ function assertStaffPermissionsAllowed(role, permissions) {
   }
 }
 
+// Dùng cho tài khoản nội bộ. SĐT chỉ cần không trùng tài khoản nội bộ khác: nhân viên cũng là khách,
+// dùng chung 1 số cho thẻ tích điểm (27/12/2026). Email thì không trùng với bất kỳ tài khoản nào.
 export async function assertUniqueContact({ email, phone }, excludeId = null) {
   const notSelf = excludeId ? { _id: { $ne: excludeId } } : {};
   if (email && (await User.exists({ email, ...notSelf }))) {
@@ -105,7 +124,7 @@ export async function assertUniqueContact({ email, phone }, excludeId = null) {
       { field: 'body.email', message: 'Email đã được dùng cho tài khoản khác' },
     ]);
   }
-  if (phone && (await User.exists({ phone, ...notSelf }))) {
+  if (phone && (await User.exists({ phone, role: { $ne: ROLES.CUSTOMER }, ...notSelf }))) {
     throw new AppError('DUPLICATE', 'Số điện thoại đã được dùng cho tài khoản khác', [
       { field: 'body.phone', message: 'Số điện thoại đã được dùng cho tài khoản khác' },
     ]);
@@ -189,7 +208,7 @@ export function toStaffDTO(user, profile, presence, viewer) {
     id,
     employeeCode: profile?.employeeCode ?? null,
     fullName: user.fullName,
-    email: user.email,
+    email: user.email ?? null,
     phone: user.phone,
     role: user.role,
     template,
@@ -364,6 +383,8 @@ export async function getUser(id, viewer) {
 
 // ===================== Tạo tài khoản (UC-08) =====================
 
+export const tempPasswordExpiry = (now, isOtp) => new Date(now.getTime() + (isOtp ? LOGIN_OTP_MINUTES * 60e3 : TEMP_PASSWORD_HOURS * 3600e3));
+
 async function deliverCredentials(user, employeeCode, tempPassword, { mustChange, isReset }) {
   try {
     await sendStaffCredentialsMail(user.email, {
@@ -384,6 +405,7 @@ async function deliverCredentials(user, employeeCode, tempPassword, { mustChange
 
 /**
  * Tạo User + StaffProfile trong 1 transaction, ghi audit. Mật khẩu tạm chỉ trả về 1 lần.
+ * Không gửi tempPassword -> mã OTP 6 số, 10 phút, luôn bắt đổi mật khẩu, không gửi email (nhân viên quét mã QR).
  * @returns {{ user: object, tempPassword: string, credentialsSent: boolean }}
  */
 export async function createUser(input, { actor, requestId }) {
@@ -411,7 +433,11 @@ export async function createUser(input, { actor, requestId }) {
 
   await assertUniqueContact(input);
 
-  const tempPassword = input.tempPassword ?? generateTempPassword();
+  if (!input.email) await allowAccountsWithoutEmail();
+
+  const isOtp = !input.tempPassword;
+  const tempPassword = input.tempPassword ?? generateLoginOtp();
+  const mustChange = isOtp || input.requirePasswordChange;
   const passwordHash = await bcrypt.hash(tempPassword, bcryptRounds());
   const now = new Date();
 
@@ -433,9 +459,9 @@ export async function createUser(input, { actor, requestId }) {
             // Nhân viên thuộc quán của người tạo
             storeId: actor.storeId ?? null,
             status: 'ACTIVE',
-            emailVerifiedAt: now, // email công việc do Boss cấp, không qua bước OTP
-            mustChangePassword: input.requirePasswordChange,
-            tempPasswordExpiresAt: input.requirePasswordChange ? new Date(now.getTime() + TEMP_PASSWORD_HOURS * 3600e3) : null,
+            emailVerifiedAt: input.email ? now : null, // email công việc do Boss cấp, không qua bước OTP
+            mustChangePassword: mustChange,
+            tempPasswordExpiresAt: mustChange ? tempPasswordExpiry(now, isOtp) : null,
           },
         ],
         { session },
@@ -464,8 +490,8 @@ export async function createUser(input, { actor, requestId }) {
     throw err;
   }
 
-  const credentialsSent = input.sendCredentials
-    ? await deliverCredentials(user, profile.employeeCode, tempPassword, { mustChange: input.requirePasswordChange, isReset: false })
+  const credentialsSent = !isOtp && user.email && input.sendCredentials
+    ? await deliverCredentials(user, profile.employeeCode, tempPassword, { mustChange, isReset: false })
     : false;
 
   return { user: await oneDTO(user, actor), tempPassword, credentialsSent };
@@ -634,6 +660,7 @@ export async function updateStatus(id, { status, reason }, { actor, requestId })
 
 // ===================== Cấp lại mật khẩu tạm =====================
 
+// Nhân viên: mã OTP 6 số, 10 phút, luôn bắt đổi mật khẩu (hiện mã QR). Chủ quán: mật khẩu tạm 24h, gửi email.
 export async function resetTempPassword(id, { requirePasswordChange, sendCredentials }, { actor, requestId }) {
   if (String(id) === String(actor.id)) {
     throw new AppError('INVALID_STATE', 'Hãy đổi mật khẩu của bạn ở trang Tài khoản của tôi', [{ reason: 'SELF_RESET' }]);
@@ -643,7 +670,12 @@ export async function resetTempPassword(id, { requirePasswordChange, sendCredent
     throw new AppError('INVALID_STATE', 'Tài khoản đang bị khóa, hãy mở khóa trước khi cấp mật khẩu tạm', [{ reason: 'ACCOUNT_LOCKED' }]);
   }
 
-  const tempPassword = generateTempPassword();
+  const isOtp = user.role === ROLES.STAFF;
+  if (isOtp && !user.phone) {
+    throw new AppError('INVALID_STATE', 'Nhân viên chưa có số điện thoại để đăng nhập, hãy bổ sung số điện thoại trước', [{ reason: 'NO_PHONE' }]);
+  }
+  const mustChange = isOtp || requirePasswordChange;
+  const tempPassword = isOtp ? generateLoginOtp() : generateTempPassword();
   const passwordHash = await bcrypt.hash(tempPassword, bcryptRounds());
   const now = new Date();
   let revokedSessions = 0;
@@ -654,8 +686,8 @@ export async function resetTempPassword(id, { requirePasswordChange, sendCredent
         $set: {
           passwordHash,
           passwordChangedAt: now,
-          mustChangePassword: requirePasswordChange,
-          tempPasswordExpiresAt: requirePasswordChange ? new Date(now.getTime() + TEMP_PASSWORD_HOURS * 3600e3) : null,
+          mustChangePassword: mustChange,
+          tempPasswordExpiresAt: mustChange ? tempPasswordExpiry(now, isOtp) : null,
           failedLoginCount: 0,
           lockedUntil: null,
         },
@@ -672,7 +704,7 @@ export async function resetTempPassword(id, { requirePasswordChange, sendCredent
           action: 'USER_RESET_PASSWORD',
           entityType: 'User',
           entityId: user._id,
-          after: { mustChangePassword: requirePasswordChange, revokedSessions },
+          after: { mustChangePassword: mustChange, revokedSessions },
           requestId,
         },
       ],
@@ -681,8 +713,8 @@ export async function resetTempPassword(id, { requirePasswordChange, sendCredent
   });
 
   const fresh = await User.findById(user._id);
-  const credentialsSent = sendCredentials
-    ? await deliverCredentials(fresh, profile?.employeeCode ?? '—', tempPassword, { mustChange: requirePasswordChange, isReset: true })
+  const credentialsSent = !isOtp && sendCredentials
+    ? await deliverCredentials(fresh, profile?.employeeCode ?? '—', tempPassword, { mustChange, isReset: true })
     : false;
   return { user: await oneDTO(fresh, actor), tempPassword, credentialsSent, revokedSessions };
 }
@@ -768,7 +800,7 @@ export async function exportUsers({ sort, ...filters }, { actor, requestId }) {
     ws.addRow({
       code: u.employeeCode ?? '',
       name: u.fullName,
-      email: u.email,
+      email: u.email ?? '',
       phone: u.phone ?? '',
       role: u.templateLabel,
       position: u.position ?? '',

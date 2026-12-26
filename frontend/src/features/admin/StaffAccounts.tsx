@@ -547,7 +547,7 @@ function StaffRow({ u, now, onOpen }: { u: StaffUser; now: number; onOpen: (d: D
                 <span className="rounded-full bg-secondary-container/30 px-2 py-0.5 text-[10px] font-bold tracking-wide text-on-secondary-container">MẬT KHẨU TẠM</span>
               )}
             </div>
-            <span className="truncate text-caption text-on-surface-variant">{u.email}</span>
+            <span className="truncate text-caption text-on-surface-variant">{u.email ?? 'Chưa có email'}</span>
           </div>
         </div>
       </td>

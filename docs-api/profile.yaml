@@ -192,7 +192,7 @@ components:
       type: object
       properties:
         id: { type: string }
-        email: { type: string }
+        email: { type: [string, 'null'], description: 'null = nhân viên không có email (không tự đổi SĐT được: 409 NO_EMAIL, nhờ quản lý)' }
         fullName: { type: string }
         phone: { type: [string, 'null'] }
         address: { type: [string, 'null'] }

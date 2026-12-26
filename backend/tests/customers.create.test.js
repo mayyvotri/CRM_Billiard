@@ -37,6 +37,12 @@ describe('POST /api/v1/customers – tạo hồ sơ khách tại quầy (UC-12)'
     assert.equal(await AuditLog.countDocuments({ action: 'CUSTOMER_CREATE' }), 1);
   });
 
+  it('chỉ cần SĐT: bỏ trống họ tên → "Khách <3 số cuối>"', async () => {
+    const res = await request(app).post(URL).set('Authorization', staffToken()).send({ phone: '0912345678' });
+    assert.equal(res.status, 201);
+    assert.equal(res.body.data.fullName, 'Khách 678');
+  });
+
   it('customerCode tăng dần theo thứ tự tạo', async () => {
     await request(app).post(URL).set('Authorization', bossToken()).send({ fullName: 'Khách 1', phone: '0911111111' });
     const res = await request(app).post(URL).set('Authorization', bossToken()).send({ fullName: 'Khách 2', phone: '0922222222' });
@@ -81,8 +87,8 @@ describe('POST /api/v1/customers – tạo hồ sơ khách tại quầy (UC-12)'
     assert.equal(await Customer.countDocuments(), 1);
   });
 
-  it('400 VALIDATION_ERROR: thiếu họ tên, SĐT sai, ngày sinh sai', async () => {
-    const res = await request(app).post(URL).set('Authorization', bossToken()).send({ phone: '12345', birthday: '20/03/1995' });
+  it('400 VALIDATION_ERROR: họ tên quá ngắn, SĐT sai, ngày sinh sai', async () => {
+    const res = await request(app).post(URL).set('Authorization', bossToken()).send({ fullName: 'A', phone: '12345', birthday: '20/03/1995' });
 
     assert.equal(res.status, 400);
     assert.equal(res.body.success, false);

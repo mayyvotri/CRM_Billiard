@@ -56,7 +56,7 @@ function safeEqual(a, b) {
 let dummyHash;
 const getDummyHash = () => (dummyHash ??= bcrypt.hashSync('dummy-password-for-timing', bcryptRounds()));
 
-const invalidCredentials = () => new AppError('UNAUTHENTICATED', 'Email hoặc mật khẩu không đúng');
+const invalidCredentials = () => new AppError('UNAUTHENTICATED', 'Số điện thoại / email hoặc mật khẩu không đúng');
 const invalidSession = (reason) =>
   new AppError('UNAUTHENTICATED', 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn', reason ? [{ reason }] : undefined);
 
@@ -65,7 +65,7 @@ const invalidSession = (reason) =>
 export function toAuthUserDTO(user, customer, store = null) {
   return {
     id: user._id.toString(),
-    email: user.email,
+    email: user.email ?? null, // nhân viên có thể không có email
     fullName: user.fullName,
     phone: user.phone,
     role: user.role,
@@ -452,34 +452,63 @@ export async function verifyEmail({ email, code }, ctx) {
 }
 
 // ===== UC-02: Đăng nhập =====
-export async function login({ email, password }, ctx) {
-  const user = await User.findOne({ email }).select('+passwordHash');
+
+// Tài khoản có thể ứng với thông tin đăng nhập. Email: đúng 1. SĐT: tài khoản nhân viên và / hoặc tài khoản khách KHÔNG có email
+// (mở tại quầy). Một người vừa là nhân viên vừa là khách dùng chung 1 số. Khách có email thì đăng nhập bằng email:
+// SĐT họ tự khai chưa được xác minh nên không dùng làm tên đăng nhập.
+async function findLoginCandidates({ email, phone, accountType }) {
+  const filter = email ? { email } : { phone, $or: [{ role: ROLES.STAFF }, { role: ROLES.CUSTOMER, email: null }] };
+  const users = await User.find(filter).select('+passwordHash').limit(5);
+  return users.filter((u) => u.passwordHash && (email || !accountType || u.role === accountType));
+}
+
+// Ghi nhận 1 lần sai mật khẩu; đủ LOGIN_MAX_FAILS lần thì khoá tạm, trả thời điểm mở khoá (chưa khoá: null)
+async function recordWrongPassword(user) {
+  // $inc nguyên tử -> nhiều request sai song song vẫn đếm đúng
+  const updated = await User.findOneAndUpdate({ _id: user._id }, { $inc: { failedLoginCount: 1 } }, { new: true });
+  if (updated.failedLoginCount < LOGIN_MAX_FAILS) return null;
+  const lockedUntil = new Date(Date.now() + LOGIN_LOCK_MINUTES * 60e3);
+  await User.updateOne({ _id: user._id }, { $set: { lockedUntil, failedLoginCount: 0 } });
+  return lockedUntil;
+}
+
+/** Các tài khoản khớp cả thông tin đăng nhập lẫn mật khẩu (≥ 1). Không khớp -> đếm sai cho từng tài khoản rồi ném lỗi. */
+async function verifyPassword(loginId, password) {
+  const candidates = await findLoginCandidates(loginId);
   // Không có user, hoặc tài khoản tạo bằng Google chưa đặt mật khẩu: vẫn so với hash giả
   // để thời gian phản hồi như nhau, rồi báo chung "sai email hoặc mật khẩu"
-  if (!user || !user.passwordHash) {
+  if (!candidates.length) {
     await bcrypt.compare(password, getDummyHash());
     throw invalidCredentials();
   }
-
-  if (user.lockedUntil && user.lockedUntil > new Date()) {
+  const now = new Date();
+  const open = candidates.filter((u) => !(u.lockedUntil > now));
+  if (!open.length) {
     throw new AppError('ACCOUNT_LOCKED', 'Tài khoản tạm khoá do đăng nhập sai nhiều lần, vui lòng thử lại sau', [
-      { reason: 'TOO_MANY_FAILED_LOGINS', lockedUntil: user.lockedUntil.toISOString() },
+      { reason: 'TOO_MANY_FAILED_LOGINS', lockedUntil: candidates[0].lockedUntil.toISOString() },
     ]);
   }
+  const checks = await Promise.all(open.map((u) => bcrypt.compare(password, u.passwordHash)));
+  const matches = open.filter((_, i) => checks[i]);
+  if (matches.length) return matches;
 
-  const passwordOk = await bcrypt.compare(password, user.passwordHash);
-  if (!passwordOk) {
-    // $inc nguyên tử -> nhiều request sai song song vẫn đếm đúng
-    const updated = await User.findOneAndUpdate({ _id: user._id }, { $inc: { failedLoginCount: 1 } }, { new: true });
-    if (updated.failedLoginCount >= LOGIN_MAX_FAILS) {
-      const lockedUntil = new Date(Date.now() + LOGIN_LOCK_MINUTES * 60e3);
-      await User.updateOne({ _id: user._id }, { $set: { lockedUntil, failedLoginCount: 0 } });
-      throw new AppError('ACCOUNT_LOCKED', `Sai mật khẩu ${LOGIN_MAX_FAILS} lần, tài khoản tạm khoá ${LOGIN_LOCK_MINUTES} phút`, [
-        { reason: 'TOO_MANY_FAILED_LOGINS', lockedUntil: lockedUntil.toISOString() },
-      ]);
-    }
-    throw invalidCredentials();
+  const locks = await Promise.all(open.map(recordWrongPassword));
+  if (locks.every(Boolean)) {
+    throw new AppError('ACCOUNT_LOCKED', `Sai mật khẩu ${LOGIN_MAX_FAILS} lần, tài khoản tạm khoá ${LOGIN_LOCK_MINUTES} phút`, [
+      { reason: 'TOO_MANY_FAILED_LOGINS', lockedUntil: locks[0].toISOString() },
+    ]);
   }
+  throw invalidCredentials();
+}
+
+export async function login({ password, ...loginId }, ctx) {
+  const matches = await verifyPassword(loginId, password);
+  if (matches.length > 1) {
+    throw new AppError('INVALID_STATE', 'Số điện thoại này có cả tài khoản nhân viên và khách hàng, hãy chọn tài khoản muốn vào', [
+      { reason: 'CHOOSE_ACCOUNT', accountTypes: [...new Set(matches.map((u) => u.role))].sort() },
+    ]);
+  }
+  const [user] = matches;
 
   // Chỉ báo trạng thái tài khoản SAU khi mật khẩu đúng -> không lộ thông tin cho người đoán mò
   if (user.status === 'PENDING_VERIFICATION') {
@@ -493,11 +522,12 @@ export async function login({ email, password }, ctx) {
 
   await User.updateOne({ _id: user._id }, { $set: { failedLoginCount: 0, lockedUntil: null } });
 
-  // M32: nhân viên dùng mật khẩu tạm -> phải đổi mật khẩu trước, chưa cấp token
+  // M32: nhân viên / khách mở tại quầy dùng mật khẩu tạm -> phải đổi mật khẩu trước, chưa cấp token
   if (user.mustChangePassword) {
     assertTempPasswordValid(user);
     throw new AppError('INVALID_STATE', 'Bạn cần đổi mật khẩu tạm trước khi sử dụng hệ thống', [
-      { reason: 'PASSWORD_CHANGE_REQUIRED', tempPasswordExpiresAt: user.tempPasswordExpiresAt?.toISOString() ?? null },
+      // role: khách hàng → giao diện hiện thêm dòng đồng ý điều khoản
+      { reason: 'PASSWORD_CHANGE_REQUIRED', role: user.role, tempPasswordExpiresAt: user.tempPasswordExpiresAt?.toISOString() ?? null },
     ]);
   }
   return completeLogin(user, ctx);
@@ -535,24 +565,12 @@ async function completeLogin(user, ctx) {
 }
 
 /**
- * M32 (UC-08): đổi mật khẩu tạm ở lần đăng nhập đầu. Kiểm tra lại mật khẩu tạm (đếm sai như đăng nhập),
- * mật khẩu tạm quá 24h -> 423. Đổi xong thì đăng nhập luôn (hoặc yêu cầu 2FA nếu là Boss).
+ * M32 (UC-08): đổi mật khẩu tạm ở lần đăng nhập đầu. Kiểm tra lại mật khẩu tạm (đếm sai và khoá tạm
+ * như đăng nhập: mã OTP chỉ 6 số, không được để dò ở đây), hết hạn -> 423. Đổi xong thì đăng nhập luôn (hoặc yêu cầu 2FA nếu là Boss).
  */
-export async function changeTempPassword({ email, currentPassword, newPassword }, ctx) {
-  const user = await User.findOne({ email }).select('+passwordHash');
-  if (!user || !user.passwordHash) {
-    await bcrypt.compare(currentPassword, getDummyHash());
-    throw invalidCredentials();
-  }
-  if (user.lockedUntil && user.lockedUntil > new Date()) {
-    throw new AppError('ACCOUNT_LOCKED', 'Tài khoản tạm khoá do đăng nhập sai nhiều lần, vui lòng thử lại sau', [
-      { reason: 'TOO_MANY_FAILED_LOGINS', lockedUntil: user.lockedUntil.toISOString() },
-    ]);
-  }
-  if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
-    await User.updateOne({ _id: user._id }, { $inc: { failedLoginCount: 1 } });
-    throw invalidCredentials();
-  }
+export async function changeTempPassword({ currentPassword, newPassword, ...loginId }, ctx) {
+  const matches = await verifyPassword(loginId, currentPassword);
+  const user = matches.find((u) => u.mustChangePassword) ?? matches[0];
   if (user.status !== 'ACTIVE') throw accountDisabled();
   if (!user.mustChangePassword) {
     throw new AppError('INVALID_STATE', 'Tài khoản không dùng mật khẩu tạm, vui lòng đăng nhập bình thường');
@@ -561,6 +579,12 @@ export async function changeTempPassword({ email, currentPassword, newPassword }
   if (await bcrypt.compare(newPassword, user.passwordHash)) {
     const message = 'Mật khẩu mới phải khác mật khẩu tạm';
     throw new AppError('VALIDATION_ERROR', message, [{ field: 'body.newPassword', message }]);
+  }
+
+  // Khách mở tài khoản tại quầy: đặt mật khẩu lần đầu là đồng ý điều khoản (dòng chú thích dưới nút, UC-65).
+  // Đã đồng ý từ trước (cấp lại mã) thì không ghi lại, tránh đụng lựa chọn nhận tin khuyến mãi.
+  if (user.role === ROLES.CUSTOMER && !(await Consent.exists({ userId: user._id, type: 'TERMS', version: CONSENT_VERSIONS.TERMS }))) {
+    await recordConsents(user._id);
   }
 
   const passwordHash = await bcrypt.hash(newPassword, bcryptRounds());

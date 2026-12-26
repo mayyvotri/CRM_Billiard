@@ -26,7 +26,14 @@ const customer = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 
+// Tạo xong màn tự mở tài khoản (UC-60)
+const resetOk = () =>
+  http.post(`${URL_}/c1/reset-password`, () =>
+    HttpResponse.json({ success: true, data: { customer: customer({ hasAccount: true }), linked: false, tempPassword: '1', expiresAt: new Date(Date.now() + 86_400_000).toISOString() } }),
+  )
+
 function renderModal() {
+  server.use(resetOk())
   localStorage.setItem('accessToken', 'token-staff')
   const props = { onClose: vi.fn(), onCreated: vi.fn(), onUseExisting: vi.fn() }
   const user = userEvent.setup()
@@ -71,6 +78,38 @@ describe('CreateCustomerModal (UC-12, TC-M19-09..12)', () => {
     expect(screen.queryByText('KH004821')).not.toBeInTheDocument()
   })
 
+  it('chỉ nhập SĐT → tạo hồ sơ + mở tài khoản, hiện SĐT và mật khẩu 1', async () => {
+    let sent: unknown = null
+    server.use(
+      http.post(URL_, async ({ request }) => {
+        sent = await request.json()
+        return HttpResponse.json({ success: true, data: customer(), meta: { created: true } }, { status: 201 })
+      }),
+    )
+    const { user } = renderModal()
+    await fill(user, { name: '' })
+    await user.click(screen.getByRole('button', { name: /Xác nhận lưu khách hàng/ }))
+    const info = await screen.findByRole('status', { name: 'Thông tin đăng nhập' })
+    expect(info).toHaveTextContent('Số điện thoại: 0912 345 678')
+    expect(info).toHaveTextContent('Mật khẩu: 1')
+    expect(sent).toEqual({ phone: '0912 345 678' })
+    expect(screen.queryByRole('button', { name: /Mở tài khoản/ })).not.toBeInTheDocument()
+  })
+
+  it('tạo hồ sơ được nhưng chưa mở được tài khoản → còn nút "Mở tài khoản"', async () => {
+    const { user } = renderModal()
+    server.use(
+      http.post(URL_, () => HttpResponse.json({ success: true, data: customer(), meta: { created: true } }, { status: 201 })),
+      http.post(`${URL_}/c1/reset-password`, () =>
+        HttpResponse.json({ success: false, error: { code: 'INVALID_STATE', message: 'x', details: [{ reason: 'PHONE_HAS_ACCOUNT', maskedEmail: 'mi***@gmail.com' }] } }, { status: 409 }),
+      ),
+    )
+    await fill(user)
+    await user.click(screen.getByRole('button', { name: /Xác nhận lưu khách hàng/ }))
+    expect(await screen.findByText('KH004821')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Mở tài khoản/ })).toBeEnabled()
+  })
+
   it('không gửi trường rỗng (ngày sinh, sở thích)', async () => {
     let sent: unknown = null
     server.use(
@@ -111,9 +150,8 @@ describe('CreateCustomerModal (UC-12, TC-M19-09..12)', () => {
     )
     const { user } = renderModal()
     await user.click(screen.getByRole('button', { name: /Xác nhận lưu khách hàng/ }))
-    expect(screen.getByText('Vui lòng nhập họ và tên')).toBeInTheDocument()
     expect(screen.getByText('Vui lòng nhập số điện thoại')).toBeInTheDocument()
-    expect(screen.getByLabelText(/Họ và tên khách hàng/)).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByLabelText(/Số điện thoại/)).toHaveAttribute('aria-invalid', 'true')
 
     await fill(user, { name: 'A', phone: '12345', birthday: '2999-01-01' })
     await user.click(screen.getByRole('button', { name: /Xác nhận lưu khách hàng/ }))

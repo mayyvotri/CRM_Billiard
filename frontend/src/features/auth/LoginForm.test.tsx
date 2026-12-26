@@ -35,7 +35,7 @@ function setup(props: Parameters<typeof LoginForm>[0] = {}) {
   const user = userEvent.setup()
   render(<LoginForm {...props} />)
   const submit = async (email = 'nguyenvana@gmail.com', password = 'Matkhau1!') => {
-    if (email) await user.type(screen.getByLabelText('Địa chỉ Email'), email)
+    if (email) await user.type(screen.getByLabelText('Số điện thoại hoặc Email'), email)
     if (password) await user.type(screen.getByLabelText('Mật khẩu'), password)
     await user.click(screen.getByRole('button', { name: 'Đăng nhập' }))
   }
@@ -48,7 +48,7 @@ describe('LoginForm (POST /auth/login, UC-02)', () => {
   it('hiển thị đúng nội dung theo Stitch (mặt trước thẻ lật)', () => {
     setup()
     expect(screen.getByRole('heading', { level: 1, name: 'Đăng nhập' })).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('Nhập Gmail')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Số điện thoại hoặc Gmail')).toBeInTheDocument()
     expect(screen.getByPlaceholderText('Nhập mật khẩu')).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Ghi nhớ đăng nhập' })).toBeChecked()
     expect(screen.getByRole('button', { name: 'Quên mật khẩu?' })).toBeInTheDocument()
@@ -100,12 +100,12 @@ describe('LoginForm (POST /auth/login, UC-02)', () => {
     const { user, submit } = setup()
 
     await submit('', '')
-    expect(screen.getByText('Vui lòng nhập email.')).toBeInTheDocument()
+    expect(screen.getByText('Vui lòng nhập số điện thoại hoặc email.')).toBeInTheDocument()
     expect(screen.getByText('Vui lòng nhập mật khẩu.')).toBeInTheDocument()
 
-    await user.type(screen.getByLabelText('Địa chỉ Email'), 'sai-email')
+    await user.type(screen.getByLabelText('Số điện thoại hoặc Email'), 'sai-email')
     await user.click(screen.getByRole('button', { name: 'Đăng nhập' }))
-    expect(screen.getByText('Email không hợp lệ.')).toBeInTheDocument()
+    expect(screen.getByText('Số điện thoại hoặc email không hợp lệ.')).toBeInTheDocument()
     expect(spy).not.toHaveBeenCalled()
   })
 
@@ -118,7 +118,7 @@ describe('LoginForm (POST /auth/login, UC-02)', () => {
     const { submit } = setup()
     await submit()
     expect(await screen.findByText('Email không đúng định dạng')).toBeInTheDocument()
-    expect(screen.getByLabelText('Địa chỉ Email')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByLabelText('Số điện thoại hoặc Email')).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByRole('alert')).toHaveTextContent('Thông tin chưa hợp lệ')
   })
 
@@ -127,7 +127,7 @@ describe('LoginForm (POST /auth/login, UC-02)', () => {
     const onSuccess = vi.fn()
     const { submit } = setup({ onSuccess })
     await submit()
-    expect(await screen.findByRole('alert')).toHaveTextContent('Email hoặc mật khẩu không đúng. Vui lòng kiểm tra lại.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Số điện thoại / email hoặc mật khẩu không đúng. Vui lòng kiểm tra lại.')
     expect(onSuccess).not.toHaveBeenCalled()
     expect(localStorage.getItem('accessToken')).toBeNull()
   })
@@ -182,7 +182,7 @@ describe('LoginForm (POST /auth/login, UC-02)', () => {
     )
     const { submit } = setup()
     await submit()
-    expect(await screen.findByRole('alert')).toHaveTextContent('Tài khoản đã bị khoá, vui lòng liên hệ quản lý.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Tài khoản đã bị khoá, vui lòng liên hệ quán.')
   })
 
   it.each([
@@ -302,11 +302,70 @@ describe('LoginForm – mật khẩu tạm & đăng nhập 2 lớp (M32)', () =>
     expect(localStorage.getItem('accessToken')).toBe(tokens.accessToken)
   })
 
+  it('nhân viên quét mã QR: thấy mã OTP, điền sẵn SĐT + mã → popup bắt đổi mật khẩu → gửi phone, không gửi email', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.post(URL, async ({ request }) => {
+        bodies.push(await request.json())
+        return needChange()
+      }),
+      http.post(CHANGE_URL, async ({ request }) => {
+        bodies.push(await request.json())
+        return ok()
+      }),
+    )
+    const onSuccess = vi.fn()
+    const { user } = setup({ onSuccess, invite: { phone: '0918234567', code: '482913', expiresAt: Date.now() + 600_000 } })
+    expect(screen.getByRole('region', { name: 'Mã đăng nhập lần đầu' })).toHaveTextContent('482913')
+    expect(screen.getByLabelText('Số điện thoại hoặc Email')).toHaveValue('0918234567')
+    await user.click(screen.getByRole('button', { name: 'Đăng nhập' }))
+
+    const popup = await screen.findByRole('dialog', { name: 'Đổi mật khẩu tạm' })
+    expect(onSuccess).not.toHaveBeenCalled()
+    await user.type(within(popup).getByLabelText('Mật khẩu mới'), 'Moi@12345')
+    await user.type(within(popup).getByLabelText('Nhập lại mật khẩu mới'), 'Moi@12345')
+    await user.click(within(popup).getByRole('button', { name: 'Đổi mật khẩu & đăng nhập' }))
+    await vi.waitFor(() => expect(onSuccess).toHaveBeenCalledWith(tokens.user))
+    expect(bodies).toEqual([
+      { phone: '0918234567', password: '482913' },
+      { phone: '0918234567', currentPassword: '482913', newPassword: 'Moi@12345' },
+    ])
+  })
+
+  it('một số vừa là nhân viên vừa là khách, cùng mật khẩu → chọn tài khoản → gửi accountType', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.post(URL, async ({ request }) => {
+        bodies.push(await request.json())
+        return bodies.length === 1 ? fail(409, 'INVALID_STATE', 'x', [{ reason: 'CHOOSE_ACCOUNT', accountTypes: ['CUSTOMER', 'STAFF'] }]) : ok()
+      }),
+    )
+    const onSuccess = vi.fn()
+    const { user, submit } = setup({ onSuccess })
+    await submit('0918234567', 'Khach@12345')
+    await user.click(within(await screen.findByRole('dialog', { name: 'Chọn tài khoản' })).getByRole('button', { name: 'Khách hàng' }))
+    await vi.waitFor(() => expect(onSuccess).toHaveBeenCalledWith(tokens.user))
+    expect(bodies[1]).toEqual({ phone: '0918234567', password: 'Khach@12345', accountType: 'CUSTOMER' })
+  })
+
+  it('khách dùng mã tạm → popup có dòng đồng ý điều khoản', async () => {
+    server.use(http.post(URL, () => fail(409, 'INVALID_STATE', 'x', [{ reason: 'PASSWORD_CHANGE_REQUIRED', role: 'CUSTOMER' }])))
+    const { submit } = setup()
+    await submit('0918234567', '482913')
+    expect(await screen.findByText(/Đặt mật khẩu là bạn đồng ý/)).toBeInTheDocument()
+  })
+
+  it('mã QR quá 10 phút → báo nhờ quán tạo mã mới, không hiện mã', () => {
+    setup({ invite: { phone: '0918234567', code: '482913', expiresAt: Date.now() - 1000 } })
+    expect(screen.getByRole('alert')).toHaveTextContent('đã hết hạn')
+    expect(screen.queryByText('482913')).not.toBeInTheDocument()
+  })
+
   it('TC-M32-09: 423 TEMP_PASSWORD_EXPIRED → nhờ quản lý cấp lại', async () => {
     server.use(http.post(URL, () => fail(423, 'ACCOUNT_LOCKED', 'x', [{ reason: 'TEMP_PASSWORD_EXPIRED' }])))
     const { submit } = setup()
     await submit()
-    expect(await screen.findByRole('alert')).toHaveTextContent('Mật khẩu tạm đã hết hạn (quá 24 giờ). Vui lòng liên hệ quản lý để được cấp lại.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Mã đăng nhập (mật khẩu tạm) đã hết hạn. Vui lòng nhờ quán cấp lại.')
   })
 
   it('đổi mật khẩu tạm xong nhưng là Boss bật 2FA → chuyển sang ô nhập mã', async () => {

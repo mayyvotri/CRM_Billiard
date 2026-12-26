@@ -3,7 +3,7 @@ import { apiRequest, getSavedSession, isAccessTokenFresh, saveTokens } from './c
 // docs-api/auth.yaml → components.schemas.AuthUser
 export type AuthUser = {
   id: string
-  email: string
+  email: string | null // nhân viên có thể không có email (đăng nhập bằng SĐT)
   fullName: string
   phone: string | null
   role: 'ADMIN' | 'BOSS' | 'STAFF' | 'CUSTOMER' // ADMIN: quản trị hệ thống (quản lý quán + chủ quán)
@@ -68,9 +68,29 @@ export async function resendVerificationCode(input: { email: string }): Promise<
   await apiRequest<{ message: string }>('/auth/resend-code', { method: 'POST', body: input, auth: false })
 }
 
-export type LoginRequest = {
-  email: string
-  password: string
+// Đăng nhập bằng email (mọi vai trò) hoặc SĐT (chỉ nhân viên)
+export type LoginId = { email: string } | { phone: string }
+// Một số có cả tài khoản nhân viên và khách, trùng mật khẩu → 409 CHOOSE_ACCOUNT, gửi lại kèm accountType
+export type AccountType = 'STAFF' | 'CUSTOMER'
+export type LoginRequest = LoginId & { password: string; accountType?: AccountType }
+
+// ===== Mã QR đăng nhập lần đầu của nhân viên / khách mở tài khoản tại quầy (27/12/2026) =====
+// Quán tạo tài khoản → QR chứa link mở trang Đăng nhập, điền sẵn SĐT + mã OTP 6 số.
+// Dữ liệu nằm sau dấu # nên trình duyệt không gửi lên máy chủ (không lọt vào nhật ký truy cập).
+export type LoginInvite = { phone: string; code: string; expiresAt: number } // expiresAt: mili giây
+
+const INVITE_PREFIX = '#dang-nhap?'
+
+export const loginInviteUrl = (i: LoginInvite) =>
+  `${window.location.origin}/${INVITE_PREFIX}${new URLSearchParams({ sdt: i.phone, ma: i.code, het: String(i.expiresAt) })}`
+
+export function readLoginInvite(hash: string = window.location.hash): LoginInvite | null {
+  if (!hash.startsWith(INVITE_PREFIX)) return null
+  const p = new URLSearchParams(hash.slice(INVITE_PREFIX.length))
+  const phone = p.get('sdt') ?? ''
+  const code = p.get('ma') ?? ''
+  const expiresAt = Number(p.get('het'))
+  return /^0\d{9}$/.test(phone) && /^\d{6}$/.test(code) && expiresAt > 0 ? { phone, code, expiresAt } : null
 }
 
 // POST /auth/login (login, UC-02)
@@ -90,7 +110,7 @@ export async function login(input: LoginRequest): Promise<AuthTokens> {
 // POST /auth/change-temp-password (changeTempPassword): gọi khi login trả 409 PASSWORD_CHANGE_REQUIRED.
 // 200 → token như login. Lỗi: 400 VALIDATION_ERROR, 401 (sai mật khẩu tạm), 409 TWO_FACTOR_REQUIRED (Boss),
 //      423 TEMP_PASSWORD_EXPIRED / ACCOUNT_DISABLED
-export async function changeTempPassword(input: { email: string; currentPassword: string; newPassword: string }): Promise<AuthTokens> {
+export async function changeTempPassword(input: LoginId & { accountType?: AccountType; currentPassword: string; newPassword: string }): Promise<AuthTokens> {
   const { body } = await apiRequest<AuthTokens>('/auth/change-temp-password', { method: 'POST', body: input, auth: false })
   return body.data
 }

@@ -157,7 +157,9 @@ describe('Hồ sơ cá nhân (UC-07)', () => {
   it('cập nhật SĐT lần đầu – chủ quán / admin chưa có SĐT cũng cập nhật được; trùng tài khoản khác 409', async () => {
     const boss = await User.create({ fullName: 'Chủ quán', email: 'boss@gmail.com', phone: null, role: 'BOSS', status: 'ACTIVE' });
     const B = `Bearer ${signToken({ role: 'BOSS', userId: boss._id })}`;
-    const taken = await request(app).post('/api/v1/me/profile/phone').set('Authorization', B).send({ phone: '0912345678' }); // SĐT của khách Minh
+    // SĐT của khách thì dùng chung được (27/12/2026); chỉ chặn trùng tài khoản nội bộ khác
+    await User.create({ fullName: 'Nhân viên', email: 'nvx@gmail.com', phone: '0901000008', role: 'STAFF', status: 'ACTIVE' });
+    const taken = await request(app).post('/api/v1/me/profile/phone').set('Authorization', B).send({ phone: '0901000008' });
     assert.equal(taken.status, 409);
     assert.equal(taken.body.error.details[0].reason, 'PHONE_TAKEN');
     const ok = await request(app).post('/api/v1/me/profile/phone').set('Authorization', B).send({ phone: '0901000009' });

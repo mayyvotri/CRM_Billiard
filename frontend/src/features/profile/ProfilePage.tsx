@@ -172,7 +172,7 @@ function Card({ title, icon, children }: { title: string; icon: string; children
 
 function AccountCard({ profile }: { profile: Profile }) {
   const rows: [string, ReactNode][] = [
-    ['Email đăng nhập', profile.email],
+    ['Email đăng nhập', profile.email ?? 'Chưa có (đăng nhập bằng số điện thoại)'],
     ['Vai trò', ROLE_LABEL[profile.role]],
     ...(profile.store ? ([['Quán', `${profile.store.code} · ${profile.store.name}`]] as [string, ReactNode][]) : []),
     ...(profile.staff ? ([['Mã nhân viên', `${profile.staff.employeeCode}${profile.staff.position ? ` · ${profile.staff.position}` : ''}`]] as [string, ReactNode][]) : []),
@@ -356,12 +356,13 @@ function PhoneSection({ profile, onChanged, onAuthError }: { profile: Profile; o
           <p className="text-caption text-on-surface-variant">Số hiện tại</p>
           <p className="text-body-semibold text-on-surface">{profile.phone ?? 'Chưa có'}</p>
         </div>
-        {step === 'view' && (
+        {step === 'view' && profile.email && (
           <button type="button" onClick={() => setStep('enter')} className="cursor-pointer rounded-lg bg-surface-container px-3 py-1.5 text-body-sm font-semibold text-primary hover:bg-surface-container-high">
             Đổi số điện thoại
           </button>
         )}
       </div>
+      {!profile.email && <p className="text-caption text-on-surface-variant">Đây là số đăng nhập của bạn. Muốn đổi số, hãy nhờ quán đổi giúp.</p>}
       {profile.role === 'CUSTOMER' && step === 'view' && (
         <p className="text-caption text-on-surface-variant">Thu ngân tìm thẻ hội viên của bạn theo số này để tích điểm.</p>
       )}

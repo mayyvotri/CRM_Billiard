@@ -12,7 +12,6 @@ import { Shift } from '../src/models/Shift.js';
 import { AuditLog } from '../src/models/AuditLog.js';
 import { StaffProfile } from '../src/models/StaffProfile.js';
 import { outbox } from '../src/utils/mailer.js';
-import { passwordRule } from '../src/validators/auth.validator.js';
 
 // M32 – Tài khoản nhân viên (UC-08, UC-09). Tên test ghi mã TC-M32-xx trong docs/UC_va_TestCase.txt
 const URL = '/api/v1/users';
@@ -129,14 +128,41 @@ describe('M32 – Quản lý tài khoản nhân viên (UC-08, UC-09)', () => {
       assert.equal(await StaffProfile.countDocuments(), 1);
     });
 
-    it('TC-M32-07: "Tạo ngẫu nhiên" sinh mật khẩu đủ mạnh, mỗi lần khác nhau', async () => {
-      const a = await create(staffBody({ tempPassword: undefined }));
-      const b = await create(staffBody({ tempPassword: undefined }));
-      for (const r of [a, b]) {
-        assert.equal(passwordRule.safeParse(r.body.data.tempPassword).success, true, r.body.data.tempPassword);
-        assert.ok(r.body.data.tempPassword.length >= 12);
-      }
-      assert.notEqual(a.body.data.tempPassword, b.body.data.tempPassword);
+    it('nhân viên cũng là khách: SĐT trùng tài khoản khách → vẫn tạo được', async () => {
+      await User.create({ fullName: 'Khách', email: 'khach@gmail.com', phone: '0977000111', role: 'CUSTOMER', status: 'ACTIVE' });
+      assert.equal((await create(staffBody({ phone: '0977000111' }))).status, 201);
+    });
+
+    it('TC-M32-07: không gửi mật khẩu tạm → mã OTP 6 số, 10 phút, luôn bắt đổi mật khẩu, không gửi email', async () => {
+      const r = await create(staffBody({ tempPassword: undefined, requirePasswordChange: false, sendCredentials: true }));
+      assert.equal(r.status, 201);
+      assert.match(r.body.data.tempPassword, /^\d{6}$/);
+      assert.equal(r.body.data.user.mustChangePassword, true);
+      assert.ok(Math.abs(new Date(r.body.data.user.tempPasswordExpiresAt) - Date.now() - 10 * 60e3) < 60e3);
+      assert.equal(r.body.meta.credentialsSent, false);
+      assert.equal(outbox.length, 0);
+    });
+
+    it('nhân viên không có email: tạo được nhiều tài khoản (kể cả DB còn index email_1 cũ); email vẫn không được trùng', async () => {
+      await User.collection.dropIndex('email_unique_when_set');
+      await User.collection.createIndex({ email: 1 }, { name: 'email_1', unique: true });
+
+      const [a, b] = [await create(staffBody({ email: undefined })), await create(staffBody({ email: undefined }))];
+      assert.equal(a.status, 201, JSON.stringify(a.body));
+      assert.equal(b.status, 201, JSON.stringify(b.body));
+      assert.equal(a.body.data.user.email, null);
+
+      const names = (await User.collection.indexes()).map((i) => i.name);
+      assert.ok(names.includes('email_unique_when_set'));
+      assert.equal(names.includes('email_1'), false);
+      await assert.rejects(User.create({ fullName: 'Trùng email', email: 'boss@diemhen.vn', role: 'STAFF' }), (e) => e.code === 11000);
+      // Tìm theo email vẫn dùng index
+      const plan = await User.findOne({ email: 'boss@diemhen.vn' }).explain('queryPlanner');
+      assert.match(JSON.stringify(plan.queryPlanner.winningPlan), /IXSCAN|EXPRESS_IXSCAN/);
+      // Danh sách + tìm kiếm + xuất Excel không lỗi khi thiếu email
+      const list = await request(app).get(URL).query({ q: a.body.data.user.phone }).set(...auth(BOSS));
+      assert.equal(list.body.data[0].email, null);
+      assert.equal((await request(app).get(`${URL}/export`).set(...auth(BOSS))).status, 200);
     });
 
     it('TC-M32-07: mật khẩu tạm tự nhập yếu → 400', async () => {
@@ -181,7 +207,7 @@ describe('M32 – Quản lý tài khoản nhân viên (UC-08, UC-09)', () => {
   // ---------------- Gửi thông tin & mật khẩu tạm ----------------
   describe('Mật khẩu tạm & đăng nhập lần đầu', () => {
     it('TC-M32-25: "Tạo tài khoản & Gửi thông tin" → email chứa mã NV và mật khẩu tạm', async () => {
-      const body = staffBody({ tempPassword: undefined, requirePasswordChange: true, sendCredentials: true });
+      const body = staffBody({ requirePasswordChange: true, sendCredentials: true });
       const res = await create(body);
       assert.equal(res.body.meta.credentialsSent, true);
       const mail = outbox.find((m) => m.to === body.email);
@@ -238,13 +264,85 @@ describe('M32 – Quản lý tài khoản nhân viên (UC-08, UC-09)', () => {
       assert.equal(ch.status, 423);
     });
 
-    it('TC-M32-13: "Cấp mật khẩu tạm" → mật khẩu cũ mất hiệu lực, phiên cũ bị thu hồi, gửi email', async () => {
+    describe('Nhân viên đăng nhập bằng SĐT + mã OTP (27/12/2026)', () => {
+      const loginPhone = (phone, password) => request(app).post('/api/v1/auth/login').send({ phone, password });
+      const change = (body) => request(app).post('/api/v1/auth/change-temp-password').send(body);
+      const newStaff = async () => {
+        const body = staffBody({ email: undefined, tempPassword: undefined });
+        const res = await create(body);
+        assert.equal(res.status, 201, JSON.stringify(res.body));
+        return { phone: body.phone, otp: res.body.data.tempPassword, id: res.body.data.user.id };
+      };
+      const wrongOf = (otp) => (otp === '000000' ? '111111' : '000000');
+
+      it('SĐT + OTP → bắt đổi mật khẩu, chưa cấp token; đổi xong vào được, OTP hết tác dụng', async () => {
+        const s = await newStaff();
+        const first = await loginPhone(s.phone, s.otp);
+        assert.equal(first.status, 409);
+        assert.equal(first.body.error.details[0].reason, 'PASSWORD_CHANGE_REQUIRED');
+
+        const weak = await change({ phone: s.phone, currentPassword: s.otp, newPassword: '654321' });
+        assert.equal(weak.status, 400);
+
+        const ok = await change({ phone: s.phone, currentPassword: s.otp, newPassword: 'Moi@12345' });
+        assert.equal(ok.status, 200, JSON.stringify(ok.body));
+        assert.equal(ok.body.data.user.email, null);
+        assert.equal(ok.body.data.user.phone, s.phone);
+
+        assert.equal((await loginPhone('+84 ' + s.phone.slice(1), 'Moi@12345')).status, 200);
+        assert.equal((await loginPhone(s.phone, s.otp)).status, 401);
+      });
+
+      it('OTP quá 10 phút → 423; cấp lại → OTP mới dùng được, OTP cũ không', async () => {
+        const s = await newStaff();
+        await User.updateOne({ _id: s.id }, { $set: { tempPasswordExpiresAt: new Date(Date.now() - 1000) } });
+        assert.equal((await loginPhone(s.phone, s.otp)).body.error.details[0].reason, 'TEMP_PASSWORD_EXPIRED');
+        assert.equal((await change({ phone: s.phone, currentPassword: s.otp, newPassword: 'Moi@12345' })).status, 423);
+
+        const again = await request(app).post(`${URL}/${s.id}/reset-password`).set(...auth(BOSS)).send({});
+        assert.match(again.body.data.tempPassword, /^\d{6}$/);
+        assert.ok(Math.abs(new Date(again.body.data.user.tempPasswordExpiresAt) - Date.now() - 10 * 60e3) < 60e3);
+        assert.equal((await loginPhone(s.phone, again.body.data.tempPassword)).status, 409);
+      });
+
+      it('dò OTP: sai 5 lần (cộng dồn cả đăng nhập lẫn đổi mật khẩu) → khoá, OTP đúng cũng không vào được', async () => {
+        const s = await newStaff();
+        const wrong = wrongOf(s.otp);
+        for (let i = 0; i < 2; i += 1) assert.equal((await loginPhone(s.phone, wrong)).status, 401);
+        for (let i = 0; i < 2; i += 1) assert.equal((await change({ phone: s.phone, currentPassword: wrong, newPassword: 'Moi@12345' })).status, 401);
+        assert.equal((await change({ phone: s.phone, currentPassword: wrong, newPassword: 'Moi@12345' })).status, 423);
+        assert.equal((await change({ phone: s.phone, currentPassword: s.otp, newPassword: 'Moi@12345' })).status, 423);
+        assert.equal((await loginPhone(s.phone, s.otp)).status, 423);
+      });
+
+      it('đăng nhập bằng SĐT không dùng cho chủ quán / khách có email / số không tồn tại → 401; thiếu cả SĐT và email → 400', async () => {
+        assert.equal((await loginPhone('0903888999', 'Boss@1234')).status, 401);
+        await User.create({ fullName: 'Khách', email: 'khach@gmail.com', phone: '0977000111', role: 'CUSTOMER', status: 'ACTIVE', passwordHash: await bcrypt.hash('Khach@123', 4) });
+        assert.equal((await loginPhone('0977000111', 'Khach@123')).status, 401);
+        assert.equal((await loginPhone('0977000222', 'Khach@123')).status, 401);
+        const none = await request(app).post('/api/v1/auth/login').send({});
+        assert.equal(none.status, 400);
+        assert.deepEqual(none.body.error.details.map((d) => d.field).sort(), ['body.email', 'body.password']);
+        const bad = await request(app).post('/api/v1/auth/login').send({ phone: '123', password: 'x' });
+        assert.deepEqual(bad.body.error.details.map((d) => d.field), ['body.phone']);
+      });
+
+      it('không có email → tự đổi SĐT báo NO_EMAIL (nhờ quản lý đổi)', async () => {
+        const s = await newStaff();
+        const token = (await change({ phone: s.phone, currentPassword: s.otp, newPassword: 'Moi@12345' })).body.data.accessToken;
+        const res = await request(app).post('/api/v1/me/profile/phone/request').set('Authorization', `Bearer ${token}`).send({ phone: '0966111222' });
+        assert.equal(res.status, 409);
+        assert.equal(res.body.error.details[0].reason, 'NO_EMAIL');
+      });
+    });
+
+    it('TC-M32-13: "Cấp mật khẩu tạm" → mật khẩu cũ mất hiệu lực, phiên cũ bị thu hồi', async () => {
       const s = await staffWithToken();
       const res = await request(app).post(`${URL}/${s.id}/reset-password`).set(...auth(BOSS)).send({});
       assert.equal(res.status, 200);
       assert.ok(res.body.data.tempPassword);
       assert.equal(res.body.data.user.mustChangePassword, true);
-      assert.equal(res.body.meta.credentialsSent, true);
+      assert.equal(res.body.meta.credentialsSent, false); // nhân viên quét mã QR, không gửi email
       assert.equal(res.body.meta.revokedSessions, 1);
       assert.equal((await login(s.email, 'Tam@12345')).status, 401);
       const lg = await login(s.email, res.body.data.tempPassword);

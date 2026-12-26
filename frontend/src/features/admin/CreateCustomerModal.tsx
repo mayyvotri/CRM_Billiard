@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError } from '../../api/client'
-import { createCustomer } from '../../api/customers'
+import { createCustomer, resetCustomerPassword } from '../../api/customers'
 import type { Customer, CreateCustomerRequest, FavoriteGame } from '../../api/customers'
 import { Icon } from '../../components/Icon'
 import { isVnPhone } from '../../utils/validators'
 import { COMING_SOON, fmtPoints, tierLabel } from '../customer/format'
+import { CustomerLoginDialog, CustomerLoginInfo } from './CustomerDetailModals'
 
 // Modal "Tạo khách tại quầy thu ngân POS" (Stitch 33f3dbbc…, UC-12, TC-M19-09..12).
 // 201 → hiện "Mã khách hàng mới cấp"; 200 (created = false) → SĐT đã có hồ sơ: hiện thẻ khách cũ, KHÔNG phải lỗi.
-// "Cấp mã kích hoạt", "Tạo hóa đơn cho khách này", "Mở hồ sơ cũ": màn/API chưa có → Sắp ra mắt.
+// Chỉ bắt buộc SĐT. Tạo xong mở luôn tài khoản đăng nhập (SĐT + mật khẩu mặc định, UC-60); chưa mở được → nút "Mở tài khoản". "Tạo hóa đơn cho khách này", "Mở hồ sơ cũ": màn/API chưa có → Sắp ra mắt.
 
 type Field = 'fullName' | 'phone' | 'birthday' | 'favoriteGame'
 type Errors = Partial<Record<Field, string>>
@@ -34,8 +35,7 @@ const todayKey = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60
 function validate(v: typeof EMPTY): Errors {
   const e: Errors = {}
   const name = v.fullName.trim()
-  if (!name) e.fullName = 'Vui lòng nhập họ và tên'
-  else if (name.length < 2 || name.length > 100) e.fullName = 'Họ tên từ 2 đến 100 ký tự'
+  if (name && (name.length < 2 || name.length > 100)) e.fullName = 'Họ tên từ 2 đến 100 ký tự'
   if (!v.phone.trim()) e.phone = 'Vui lòng nhập số điện thoại'
   else if (!isVnPhone(v.phone.trim())) e.phone = 'Số điện thoại không hợp lệ'
   if (v.birthday && v.birthday > todayKey()) e.birthday = 'Ngày sinh không được ở tương lai'
@@ -57,11 +57,15 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
   const [created, setCreated] = useState<Customer | null>(null)
   const [existing, setExisting] = useState<Customer | null>(null)
 
+  const [loginOpen, setLoginOpen] = useState(false)
+  const [tempPassword, setTempPassword] = useState<string | null>(null)
+
   useEffect(() => {
+    if (loginOpen) return // hộp thoại mở tài khoản đang mở: Esc chỉ đóng hộp đó
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, loginOpen])
 
   const set = (field: Field, value: string) => {
     setValues((v) => ({ ...v, [field]: value }))
@@ -77,14 +81,18 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
     setBanner(null)
     if (Object.keys(errs).length) return
     // Không gửi trường rỗng
-    const body: CreateCustomerRequest = { fullName: values.fullName.trim(), phone: values.phone.trim() }
+    const body: CreateCustomerRequest = { phone: values.phone.trim() }
+    if (values.fullName.trim()) body.fullName = values.fullName.trim()
     if (values.birthday) body.birthday = values.birthday
     if (values.favoriteGame) body.favoriteGame = values.favoriteGame
     setSubmitting(true)
     try {
       const res = await createCustomer(body)
       if (res.created) {
-        setCreated(res.customer)
+        // Lỗi (vd số đã có tài khoản ở quán khác) không làm hỏng hồ sơ vừa tạo: còn nút "Mở tài khoản" để xử lý
+        const login = await resetCustomerPassword(res.customer.id).catch(() => null)
+        setTempPassword(login?.tempPassword ?? null)
+        setCreated(login?.customer ?? res.customer)
         setExisting(null)
         onCreated(res.customer)
       } else {
@@ -114,6 +122,7 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
   function resetForm() {
     setValues(EMPTY)
     setErrors({})
+    setTempPassword(null)
     setCreated(null)
     setExisting(null)
     setBanner(null)
@@ -174,7 +183,7 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
           <fieldset disabled={Boolean(created)} className="grid grid-cols-1 gap-space-md md:grid-cols-2">
             <div className="space-y-1">
               <label htmlFor="cc-fullName" className="flex items-center gap-1 text-body-sm font-medium text-on-surface">
-                Họ và tên khách hàng <span className="text-error">*</span>
+                Họ và tên khách hàng <span className="text-caption text-on-surface-variant">(Tùy chọn)</span>
               </label>
               <input
                 id="cc-fullName"
@@ -309,16 +318,24 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
                   <p className="font-mono text-headline-sm font-bold text-primary-container">{created.customerCode}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" {...COMING_SOON} className="flex h-9 cursor-pointer items-center gap-1 rounded-lg bg-[#6366F1] px-3 text-caption font-medium text-white shadow-xs">
-                    <Icon name="sms" size={16} />
-                    Cấp mã kích hoạt (SMS/Zalo)
-                  </button>
+                  {!created.hasAccount && (
+                    <button
+                      type="button"
+                      onClick={() => setLoginOpen(true)}
+                      aria-haspopup="dialog"
+                      className="flex h-9 cursor-pointer items-center gap-1 rounded-lg bg-[#6366F1] px-3 text-caption font-medium text-white shadow-xs"
+                    >
+                      <Icon name="key" size={16} />
+                      Mở tài khoản
+                    </button>
+                  )}
                   <button type="button" {...COMING_SOON} className="flex h-9 cursor-pointer items-center gap-1 rounded-lg bg-primary-container px-3 text-caption font-medium text-on-primary shadow-xs">
                     <Icon name="add_shopping_cart" size={16} />
                     Tạo hóa đơn cho khách này
                   </button>
                 </div>
               </div>
+              {tempPassword && <CustomerLoginInfo phone={fmtPhone(values.phone.replace(/[\s.-]/g, '').replace(/^\+?84/, '0'))} password={tempPassword} />}
             </div>
           )}
         </div>
@@ -358,6 +375,7 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
           </div>
         </div>
       </form>
+      {loginOpen && created && <CustomerLoginDialog customer={created} onChanged={setCreated} onClose={() => setLoginOpen(false)} />}
     </div>
   )
 }

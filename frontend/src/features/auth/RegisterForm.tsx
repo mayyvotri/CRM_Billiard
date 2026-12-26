@@ -113,7 +113,7 @@ export default function RegisterForm({ onRegistered, onLogin }: Props) {
           setFormError('Số điện thoại này đã có hồ sơ tại quán. Vui lòng nhờ nhân viên kích hoạt tài khoản tại quầy để giữ điểm tích luỹ.')
         } else if (reason === 'PHONE_TAKEN') {
           setFieldErrors({ phone: ['Số điện thoại đã thuộc tài khoản khác.'] })
-          setFormError('Số điện thoại đã được dùng cho một tài khoản khác.')
+          setFormError('Số điện thoại đã được dùng cho một tài khoản khác. Nếu quán đã tạo tài khoản cho bạn, hãy đăng nhập bằng số này.')
         } else {
           setFormError('Thông tin đã tồn tại, vui lòng kiểm tra lại.')
         }

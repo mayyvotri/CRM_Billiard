@@ -10,11 +10,11 @@ import { Icon } from '../../components/Icon'
 import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, fmtDate, fmtDateTime, fmtPoints, fmtTime, tierLabel, txMeta, vnDateKey } from '../customer/format'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { AdjustPointsModal, AssignVoucherModal, EditCustomerModal, MergeCustomerModal, PointsLockModal } from './CustomerDetailModals'
+import { AdjustPointsModal, AssignVoucherModal, EditCustomerModal, MergeCustomerModal, CustomerLoginDialog, PointsLockModal } from './CustomerDetailModals'
 
 // Màn M20 "Chi Tiết Khách Hàng" (Stitch c2c335b69a9349c3be118e697c11ee90), Boss / Staff.
 // UC-14 hồ sơ + KPI, UC-13 sửa, UC-16 tab lịch sử, UC-30 điều chỉnh điểm, UC-61 gộp, UC-76 tặng voucher, khoá tích điểm.
-// Chưa có dữ liệu / chức năng: lịch sử hóa đơn (UC-15), lần ghé gần nhất, cấp mã kích hoạt (UC-60), xuất lịch sử (UC-59)
+// Chưa có dữ liệu / chức năng: lịch sử hóa đơn (UC-15), lần ghé gần nhất, xuất lịch sử (UC-59)
 // → trạng thái trống / "Sắp ra mắt". Khối "Gợi ý chăm sóc VIP (AI Care)" của Stitch không có dữ liệu → bỏ.
 
 export type DetailTab = 'points' | 'invoices' | 'vouchers' | 'redemptions'
@@ -99,7 +99,7 @@ type Props = {
   onOpenCustomer: (id: string, opts?: { redirectedFrom?: string }) => void
 }
 
-type Modal = 'edit' | 'adjust' | 'merge' | 'voucher' | 'lock' | null
+type Modal = 'edit' | 'adjust' | 'merge' | 'voucher' | 'lock' | 'login' | null
 type ListResult<T> = { key: string; items: T[]; meta: PageMeta | null; error: string | null }
 
 export default function CustomerDetail({
@@ -430,11 +430,12 @@ export default function CustomerDetail({
                       {!data.hasAccount && (
                         <button
                           type="button"
-                          {...COMING_SOON}
+                          onClick={() => setModal('login')}
+                          aria-haspopup="dialog"
                           className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-surface-container-lowest px-3.5 py-2 text-body-sm font-medium text-on-surface shadow-sm hover:bg-surface-container"
                         >
                           <Icon name="key" size={18} className="text-primary" />
-                          Cấp mã kích hoạt
+                          Mở tài khoản
                         </button>
                       )}
                       <button
@@ -465,6 +466,11 @@ export default function CustomerDetail({
                             <MenuItem icon="redeem" onClick={() => openModal('voucher')}>
                               Tặng voucher thủ công
                             </MenuItem>
+                            {data.hasAccount && (
+                              <MenuItem icon="key" onClick={() => openModal('login')}>
+                                Đặt lại mật khẩu
+                              </MenuItem>
+                            )}
                             {/* Gộp hồ sơ, khoá tích điểm: chỉ Boss (TC-M20-16) */}
                             {isBoss && (
                               <MenuItem icon="merge_type" iconCls="text-tertiary" onClick={() => openModal('merge')}>
@@ -747,6 +753,15 @@ export default function CustomerDetail({
             )}
             {modal === 'merge' && <MergeCustomerModal customer={data} onClose={() => setModal(null)} onMerged={(bal, code) => done(`Thao tác thành công! Đã gộp ${code}. Số dư mới: ${fmtPoints(bal)} điểm.`)} />}
             {modal === 'voucher' && <AssignVoucherModal customer={data} onClose={() => setModal(null)} onAssigned={(code, name) => done(`Đã tặng voucher "${name}" (mã ${code}).`)} />}
+            {modal === 'login' && (
+              <CustomerLoginDialog
+                customer={data}
+                onClose={() => {
+                  setModal(null)
+                  refresh()
+                }}
+              />
+            )}
             {modal === 'lock' && <PointsLockModal customer={data} onClose={() => setModal(null)} onDone={(locked) => done(locked ? 'Đã khóa tích điểm tài khoản.' : 'Đã mở khóa tích điểm.')} />}
           </>
         )}
