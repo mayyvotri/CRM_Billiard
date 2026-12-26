@@ -411,6 +411,29 @@ describe('Dữ liệu mẫu', () => {
       assert.deepEqual((await User.find()).map((u) => u.email), ['boss@that.vn']);
     });
 
+    it('payroll (lương): mức quán + Huy khuya 30k chia giờ khuya, Quân 26k sắp lên 28k; không đè mức thật; reset sạch', async () => {
+      await runSeeds({ only: ['users', 'attendance', 'payroll'] });
+      const boss = await User.create({ fullName: 'Chủ quán', email: 'boss-pay@t.vn', role: 'BOSS', status: 'ACTIVE' });
+      const get = () => request(app).get('/api/v1/payroll').set('Authorization', `Bearer ${signToken({ role: 'BOSS', userId: boss._id })}`);
+      let res = await get();
+      assert.equal(res.status, 200);
+      assert.equal(res.body.data.store.current.eveningRate, 25000);
+      const huy = res.body.data.rows.find((r) => r.fullName.startsWith('Đặng Quốc Huy'));
+      assert.deepEqual(huy.wage.hourlyRate, 30000);
+      assert.equal(huy.wage.nightShift, true);
+      const quan = res.body.data.rows.find((r) => r.fullName.startsWith('Nguyễn Quân'));
+      assert.equal(quan.upcomingWage.hourlyRate, 28000);
+      // Chủ quán đã tự đặt mức → seed không đè
+      await mongoose.model('Setting').updateOne({ _id: 'payrollRates' }, { $set: { 'value.history.0.demo': false, 'value.history.0.eveningRate': 27000 } });
+      await runSeeds({ only: ['payroll'] });
+      assert.equal((await get()).body.data.store.current.eveningRate, 27000);
+      await mongoose.model('Setting').updateOne({ _id: 'payrollRates' }, { $set: { 'value.history.0.demo': true } });
+      await runReset({ only: ['payroll'] });
+      res = await get();
+      assert.equal(res.body.data.store.current, null);
+      assert.ok(res.body.data.rows.every((r) => r.wage === null));
+    });
+
     it('roster (thiết lập ca): 2 vị trí, 4 ca mẫu đủ trạng thái; định biên khác theo thứ; reset xong lần mở sau có lại 3 ca mặc định', async () => {
       await runSeeds({ only: ['roster'] });
       const boss = await User.create({ fullName: 'Chủ quán', email: 'boss-roster@t.vn', role: 'BOSS', status: 'ACTIVE' });

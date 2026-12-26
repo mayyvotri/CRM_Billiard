@@ -3,6 +3,10 @@ import { fmtTime } from '../customer/format'
 
 // Định dạng + ngày tháng dùng chung cho lịch làm việc và chấm công (ngày dạng YYYY-MM-DD theo giờ VN)
 
+// Tiền VND (số nguyên) → "220.000đ"
+export const fmtVnd = (n: number) => `${new Intl.NumberFormat('vi-VN').format(n)}đ`
+// "2026-12" → "12/2026"
+export const fmtMonth = (m: string) => `${m.slice(5, 7)}/${m.slice(0, 4)}`
 export const fmtDuration = (minutes: number) => `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}`
 // Tăng ca: dưới 1 giờ ghi "45 phút" cho dễ đọc
 export const fmtOvertime = (minutes: number) => (minutes < 60 ? `${minutes} phút` : fmtDuration(minutes))

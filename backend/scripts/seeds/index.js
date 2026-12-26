@@ -17,8 +17,9 @@ import tiers from './tiers.seed.js';
 import alerts from './alerts.seed.js';
 import attendance from './attendance.seed.js';
 import roster from './roster.seed.js';
+import payroll from './payroll.seed.js';
 
 // Danh sách module dữ liệu mẫu. Mỗi tính năng mới thêm 1 file <module>.seed.js và đăng ký ở đây
 // (skill /seed-feature). Thứ tự không quan trọng: runner tự sắp theo dependsOn.
 // tests/seed.test.js tự kiểm tra MỌI module trong danh sách này (chạy lại không trùng, reset sạch).
-export const SEEDS = [customers, vouchers, rewards, campaigns, points, redemptions, notifications, pointConfigs, pointAdjustments, reconciliations, campaignRecipients, invoices, users, staff, catalog, tiers, alerts, attendance, roster];
+export const SEEDS = [customers, vouchers, rewards, campaigns, points, redemptions, notifications, pointConfigs, pointAdjustments, reconciliations, campaignRecipients, invoices, users, staff, catalog, tiers, alerts, attendance, roster, payroll];

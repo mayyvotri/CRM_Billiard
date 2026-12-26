@@ -66,7 +66,7 @@ const EMPLOYEE_GROUPS: NavGroup[] = [
   {
     title: 'Lương & Đơn từ',
     items: [
-      { label: 'Lương', icon: 'payments', soon: PREPARING },
+      { label: 'Lương', icon: 'payments', page: 'myPay' },
       { label: 'Xin nghỉ', icon: 'edit_calendar', soon: PREPARING },
     ],
   },

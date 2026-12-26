@@ -38,7 +38,7 @@ import { fmtDate, fmtPhone, fmtPoints } from '../customer/format'
 // employeeDashboard / myAttendance / mySchedule: Dashboard nhân viên (chỉ Staff) · attendanceQr: mã QR trên máy của quán · shiftBoard: xếp ca + bảng công (Boss)
 // tiers: hạng thành viên của quán (chủ quán đặt ngưỡng) · stores: quản lý quán + chủ quán (chỉ ADMIN, nhiều quán 14/12/2026)
 // adminDashboard / auditLogs / security: màn của ADMIN (tổng quan hệ thống, nhật ký thao tác, chính sách bảo mật)
-export type AdminPage = 'dashboard' | 'staffDashboard' | 'notifications' | 'catalog' | 'customers' | 'points' | 'pointApprovals' | 'reconciliation' | 'pointConfigs' | 'voucherTemplates' | 'campaigns' | 'rewards' | 'reports' | 'staff' | 'tiers' | 'stores' | 'adminDashboard' | 'auditLogs' | 'security' | 'alerts' | 'profile' | 'pointDesk' | 'counterScan' | 'employeeDashboard' | 'myAttendance' | 'mySchedule' | 'attendanceQr' | 'shiftBoard' | 'rosterSetup' | 'shiftSignup' | 'rosterWeek'
+export type AdminPage = 'dashboard' | 'staffDashboard' | 'notifications' | 'catalog' | 'customers' | 'points' | 'pointApprovals' | 'reconciliation' | 'pointConfigs' | 'voucherTemplates' | 'campaigns' | 'rewards' | 'reports' | 'staff' | 'tiers' | 'stores' | 'adminDashboard' | 'auditLogs' | 'security' | 'alerts' | 'profile' | 'pointDesk' | 'counterScan' | 'employeeDashboard' | 'myAttendance' | 'mySchedule' | 'attendanceQr' | 'shiftBoard' | 'rosterSetup' | 'shiftSignup' | 'rosterWeek' | 'payroll' | 'myPay'
 
 type NavItem = { label: string; icon: string; page?: AdminPage; bossOnly?: boolean; staffOnly?: boolean }
 // icon: icon của nhóm trên menu dọc thu gọn
@@ -112,6 +112,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Lịch & Chấm công', icon: 'calendar_month', page: 'shiftBoard', bossOnly: true },
       { label: 'Xếp lịch tuần', icon: 'event_note', page: 'rosterWeek', bossOnly: true },
       { label: 'Thiết lập ca', icon: 'tune', page: 'rosterSetup', bossOnly: true },
+      { label: 'Lương nhân viên', icon: 'payments', page: 'payroll', bossOnly: true },
       { label: 'Mã QR chấm công', icon: 'qr_code_2', page: 'attendanceQr' },
     ],
   },

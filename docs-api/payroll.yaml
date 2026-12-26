@@ -1,0 +1,210 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Lương theo giờ (Đợt 5)
+  version: 1.0.0
+  description: |
+    Lương tạm tính theo giờ chấm công (23/12/2026). Tiền = số nguyên VND.
+
+    **Cách tính mỗi lượt chấm công đã tan ca:**
+    - Giờ công = `workedMinutes` của chấm công (trong khung ca; tăng ca chỉ tính khi đã duyệt; ca tới hết khách tính tới lúc tan ca).
+    - Nhân viên thường: giờ công × lương theo giờ của người đó.
+    - Nhân viên khuya (`nightShift`): phút trong giờ khuya của quán (mặc định 22:00 → 06:00) × lương của người đó;
+      phút trước đó × **mức ca tối thường** của quán (chưa đặt → tạm dùng lương của người đó, cảnh báo `NO_STORE_RATE`).
+    - Mức lương lấy theo **ngày công**: dòng lịch sử mới nhất có `effectiveFrom` ≤ ngày công. Đổi lương không làm đổi tháng cũ.
+      Ngày áp dụng không sớm hơn ngày 1 của tháng trước (`EFFECTIVE_TOO_OLD`). Cùng ngày áp dụng → thay dòng cũ.
+    - Làm tròn theo từng mức (giờ thường, giờ khuya) của từng lượt.
+    - Chưa tính (báo trong `pending`): lượt đang làm, quên tan ca (chờ sửa công), phút tăng ca chờ duyệt.
+    - Chưa đặt lương cho ngày công → `amount: null` cho lượt đó, cảnh báo `NO_WAGE`.
+
+    **Quyền:** `payroll.manage` (mặc định chỉ chủ quán; tài khoản Nhân viên kể cả quản lý không dùng được quyền này).
+    Nhân viên (tài khoản loại Nhân viên) chỉ xem `/payroll/me`. Mọi response có `Cache-Control: no-store`.
+    Lương lưu ở `staffProfiles.wageHistory` (không trả trong DTO tài khoản), mức quán ở settings `payrollRates` của quán.
+servers: [{ url: /api/v1 }]
+security: [{ bearerAuth: [] }]
+tags: [{ name: Payroll }]
+paths:
+  /payroll/me:
+    get:
+      tags: [Payroll]
+      operationId: getMyPay
+      summary: Lương tạm tính của tôi theo tháng (tài khoản Nhân viên)
+      parameters: [{ $ref: '#/components/parameters/Month' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PayMonthResponse' } } } }
+        '403': { description: Không phải tài khoản Nhân viên (tài khoản quầy, chủ quán), $ref: '#/components/responses/Error' }
+  /payroll:
+    get:
+      tags: [Payroll]
+      operationId: getPayroll
+      summary: Bảng lương cả quán theo tháng + mức lương hiện tại (payroll.manage)
+      parameters: [{ $ref: '#/components/parameters/Month' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PayrollResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /payroll/store-rates:
+    put:
+      tags: [Payroll]
+      operationId: setStoreRates
+      summary: Đặt mức ca tối thường + giờ khuya của quán
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [eveningRate]
+              properties:
+                eveningRate: { type: integer, minimum: 1000, maximum: 1000000, example: 25000 }
+                nightStart: { type: string, example: '22:00', description: 'HH:mm, mặc định 22:00' }
+                nightEnd: { type: string, example: '06:00', description: 'HH:mm, mặc định 06:00; ≤ nightStart = qua 0h' }
+                effectiveFrom: { type: string, example: '2026-12-01', description: 'YYYY-MM-DD, mặc định hôm nay' }
+      responses:
+        '200': { description: Bảng lương tháng hiện tại sau khi lưu, content: { application/json: { schema: { $ref: '#/components/schemas/PayrollResponse' } } } }
+        '400': { description: 'VALIDATION_ERROR: EFFECTIVE_TOO_OLD | EFFECTIVE_TOO_FAR | SAME_TIME', $ref: '#/components/responses/Error' }
+  /payroll/staff/{userId}:
+    get:
+      tags: [Payroll]
+      operationId: getStaffPay
+      summary: Chi tiết lương 1 nhân viên theo tháng + lịch sử lương
+      parameters: [{ $ref: '#/components/parameters/UserId' }, { $ref: '#/components/parameters/Month' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/StaffPayResponse' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /payroll/staff/{userId}/wage:
+    put:
+      tags: [Payroll]
+      operationId: setStaffWage
+      summary: Đặt lương theo giờ của 1 nhân viên
+      parameters: [{ $ref: '#/components/parameters/UserId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [hourlyRate]
+              properties:
+                hourlyRate: { type: integer, minimum: 1000, maximum: 1000000, example: 30000 }
+                nightShift: { type: boolean, default: false, description: Nhân viên khuya }
+                effectiveFrom: { type: string, example: '2026-12-01', description: 'YYYY-MM-DD, mặc định hôm nay' }
+      responses:
+        '200': { description: Chi tiết lương tháng hiện tại của người đó, content: { application/json: { schema: { $ref: '#/components/schemas/StaffPayResponse' } } } }
+        '400': { description: 'VALIDATION_ERROR: EFFECTIVE_TOO_OLD | EFFECTIVE_TOO_FAR | COUNTER_ACCOUNT', $ref: '#/components/responses/Error' }
+        '404': { description: Không tìm thấy nhân viên / chưa có hồ sơ nhân viên, $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Month: { name: month, in: query, required: false, schema: { type: string, example: '2026-12' }, description: 'YYYY-MM, mặc định tháng hiện tại (giờ VN)' }
+    UserId: { name: userId, in: path, required: true, schema: { type: string } }
+  responses:
+    Error:
+      description: Lỗi
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success: { type: boolean, example: false }
+              error: { type: object, properties: { code: { type: string }, message: { type: string }, details: { type: array, items: { type: object } } } }
+  schemas:
+    Wage:
+      type: [object, 'null']
+      properties: { effectiveFrom: { type: string }, hourlyRate: { type: integer }, nightShift: { type: boolean } }
+    StoreRates:
+      type: [object, 'null']
+      properties: { effectiveFrom: { type: string }, eveningRate: { type: [integer, 'null'] }, nightStart: { type: string }, nightEnd: { type: string } }
+    Pending:
+      type: object
+      properties: { open: { type: integer }, missingOut: { type: integer }, overtimePending: { type: integer }, overtimeMinutes: { type: integer } }
+    Summary:
+      type: object
+      properties: { minutes: { type: integer }, dayMinutes: { type: integer }, nightMinutes: { type: integer }, amount: { type: integer }, days: { type: integer } }
+    PayMonth:
+      type: object
+      properties:
+        month: { type: string }
+        wage: { $ref: '#/components/schemas/Wage' }
+        upcomingWage: { $ref: '#/components/schemas/Wage' }
+        store: { $ref: '#/components/schemas/StoreRates' }
+        summary: { $ref: '#/components/schemas/Summary' }
+        pending: { $ref: '#/components/schemas/Pending' }
+        warnings: { type: array, items: { type: string, enum: [NO_WAGE, NO_STORE_RATE] } }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              workDate: { type: string }
+              shiftName: { type: [string, 'null'] }
+              checkInAt: { type: string, format: date-time }
+              checkOutAt: { type: [string, 'null'], format: date-time }
+              status: { type: string, enum: [CLOSED, MISSING_OUT] }
+              minutes: { type: integer }
+              dayMinutes: { type: integer }
+              nightMinutes: { type: integer }
+              dayRate: { type: [integer, 'null'] }
+              nightRate: { type: [integer, 'null'] }
+              amount: { type: [integer, 'null'] }
+              note: { type: [string, 'null'] }
+      example:
+        month: '2026-12'
+        wage: { effectiveFrom: '2026-12-01', hourlyRate: 30000, nightShift: true }
+        upcomingWage: null
+        store: { effectiveFrom: '2026-12-01', eveningRate: 25000, nightStart: '22:00', nightEnd: '06:00' }
+        summary: { minutes: 480, dayMinutes: 240, nightMinutes: 240, amount: 220000, days: 1 }
+        pending: { open: 0, missingOut: 0, overtimePending: 0, overtimeMinutes: 0 }
+        warnings: []
+        items:
+          - { id: '6740…', workDate: '2026-12-21', shiftName: null, checkInAt: '2026-12-21T11:00:00.000Z', checkOutAt: '2026-12-21T19:00:00.000Z', status: CLOSED, minutes: 480, dayMinutes: 240, nightMinutes: 240, dayRate: 25000, nightRate: 30000, amount: 220000, note: null }
+    PayMonthResponse:
+      type: object
+      properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/PayMonth' } }
+    StaffPayResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          allOf:
+            - $ref: '#/components/schemas/PayMonth'
+            - type: object
+              properties:
+                user: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] }, employeeCode: { type: [string, 'null'] } } }
+                history: { type: array, description: Mới nhất trước, items: { $ref: '#/components/schemas/Wage' } }
+    PayrollResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            month: { type: string }
+            store:
+              type: object
+              properties:
+                current: { $ref: '#/components/schemas/StoreRates' }
+                upcoming: { $ref: '#/components/schemas/StoreRates' }
+                defaults: { type: object, properties: { nightStart: { type: string }, nightEnd: { type: string } } }
+            rows:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  fullName: { type: [string, 'null'] }
+                  employeeCode: { type: [string, 'null'] }
+                  position: { type: [string, 'null'] }
+                  isManager: { type: boolean }
+                  active: { type: boolean }
+                  hasProfile: { type: boolean, description: false = chưa có hồ sơ nhân viên, chưa đặt lương được }
+                  wage: { $ref: '#/components/schemas/Wage' }
+                  upcomingWage: { $ref: '#/components/schemas/Wage' }
+                  summary: { $ref: '#/components/schemas/Summary' }
+                  pending: { $ref: '#/components/schemas/Pending' }
+                  warnings: { type: array, items: { type: string } }
+            totals:
+              type: object
+              properties: { staff: { type: integer }, minutes: { type: integer }, amount: { type: integer }, noWage: { type: integer }, pending: { type: integer } }

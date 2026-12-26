@@ -22,6 +22,8 @@ const ShiftBoard = lazy(() => import('./features/admin/ShiftBoard'))
 const RosterSetup = lazy(() => import('./features/admin/RosterSetup'))
 const ShiftSignup = lazy(() => import('./features/staff/ShiftSignup'))
 const RosterWeek = lazy(() => import('./features/admin/RosterWeek'))
+const Payroll = lazy(() => import('./features/admin/Payroll'))
+const MyPay = lazy(() => import('./features/staff/MyPay'))
 const CatalogManager = lazy(() => import('./features/admin/CatalogManager'))
 const CustomerDetail = lazy(() => import('./features/admin/CustomerDetail'))
 const CampaignDetail = lazy(() => import('./features/admin/CampaignDetail'))
@@ -277,8 +279,11 @@ export default function App() {
       // Dashboard nhân viên: chấm công, lịch làm việc của chính mình
       if (user.role === 'STAFF' && (view.page === 'employeeDashboard' || view.page === 'myAttendance' || view.page === 'mySchedule'))
         return <EmployeeDashboard key={view.page} page={view.page} user={user} onLogout={goLogin} onNavigate={navigate} />
-      // Đăng ký lịch tuần sau (thứ 7): tài khoản Nhân viên (guardStaffView đã kiểm tra loại tài khoản)
+      // Đăng ký lịch tuần sau (thứ 2 – thứ 7): tài khoản Nhân viên (guardStaffView đã kiểm tra loại tài khoản)
       if (user.role === 'STAFF' && view.page === 'shiftSignup') return <ShiftSignup user={user} onLogout={goLogin} onNavigate={navigate} />
+      // Lương: nhân viên xem lương của mình; chủ quán đặt lương + bảng lương (payroll.manage, mặc định chỉ chủ quán)
+      if (user.role === 'STAFF' && view.page === 'myPay') return <MyPay user={user} onLogout={goLogin} onNavigate={navigate} />
+      if (view.page === 'payroll' && user.role === 'BOSS') return <Payroll user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'attendanceQr') return <AttendanceQr user={user} onLogout={goLogin} onNavigate={navigate} />
       // Lịch & Chấm công: chủ quán + quản lý (nhân viên có quyền shift.manage; guardStaffView đã kiểm tra)
       if (view.page === 'shiftBoard' && (user.role === 'BOSS' || user.canManageShifts)) return <ShiftBoard user={user} onLogout={goLogin} onNavigate={navigate} />

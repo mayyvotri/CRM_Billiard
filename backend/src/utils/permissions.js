@@ -53,6 +53,9 @@ const BOSS_ONLY = [
   // Quản lý tài khoản nhân viên trong phạm vi hẹp (23/12/2026, quản lý): không đụng chủ quán / quản lý khác / chính mình,
   // không sửa ma trận quyền (user.manage đầy đủ vẫn chỉ chủ quán)
   'staff.manage',
+  // Lương nhân viên (23/12/2026): đặt mức lương quán / từng người, xem bảng lương cả quán. Mặc định chỉ chủ quán
+  // (tài khoản Nhân viên kể cả quản lý bị bỏ quyền này theo staffType; nhân viên chỉ xem lương của chính mình)
+  'payroll.manage',
 ];
 
 // Quyền của Admin hệ thống: quản lý quán (store.manage) và tài khoản chủ quán (user.manage, phạm vi role BOSS)
@@ -172,6 +175,7 @@ export const PERMISSION_GROUPS = Object.freeze([
     permissions: [
       { key: 'shift.manage', label: 'Xếp ca, bảng công, duyệt công, hiện mã QR chấm công' },
       { key: 'staff.manage', label: 'Quản lý tài khoản nhân viên (trừ chủ quán, quản lý khác và chính mình)', flag: 'SENSITIVE' },
+      { key: 'payroll.manage', label: 'Đặt lương và xem bảng lương nhân viên', flag: 'SENSITIVE' },
       { key: 'dataRequest.handle', label: 'Xử lý yêu cầu dữ liệu cá nhân' },
       { key: 'user.manage', label: 'Quản lý tài khoản nhân viên', flag: 'BOSS_ONLY' },
       { key: 'settings.manage', label: 'Cấu hình hệ thống', flag: 'BOSS_ONLY' },

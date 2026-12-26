@@ -1,0 +1,27 @@
+import * as payrollService from '../services/payroll.service.js';
+import { sendSuccess } from '../utils/response.js';
+
+// Lương theo giờ (Đợt 5): controller chỉ map request ↔ service
+const ctx = (req) => ({ actor: req.user, requestId: req.id });
+const noStore = (res) => res.set('Cache-Control', 'no-store'); // lương là dữ liệu nhạy cảm
+
+export async function myPay(req, res) {
+  noStore(res);
+  return sendSuccess(res, await payrollService.getMyPay(req.user, req.validated.query));
+}
+export async function list(req, res) {
+  noStore(res);
+  return sendSuccess(res, await payrollService.getPayroll(req.validated.query));
+}
+export async function staffPay(req, res) {
+  noStore(res);
+  return sendSuccess(res, await payrollService.getStaffPay(req.validated.params.userId, req.validated.query));
+}
+export async function setWage(req, res) {
+  noStore(res);
+  return sendSuccess(res, await payrollService.setStaffWage(req.validated.params.userId, req.validated.body, ctx(req)));
+}
+export async function setStoreRates(req, res) {
+  noStore(res);
+  return sendSuccess(res, await payrollService.setStoreRates(req.validated.body, ctx(req)));
+}

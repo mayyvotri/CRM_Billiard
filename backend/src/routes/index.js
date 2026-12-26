@@ -18,6 +18,7 @@ import tierRoutes from './tier.routes.js';
 import adminRoutes from './admin.routes.js';
 import attendanceRoutes from './attendance.routes.js';
 import rosterRoutes from './roster.routes.js';
+import payrollRoutes from './payroll.routes.js';
 
 // Gom route của các module. Được gắn vào /api/v1 trong app.js.
 const router = Router();
@@ -41,5 +42,6 @@ router.use('/tiers', tierRoutes);
 router.use('/admin', adminRoutes);
 router.use('/attendance', attendanceRoutes);
 router.use('/roster', rosterRoutes);
+router.use('/payroll', payrollRoutes);
 
 export default router;
