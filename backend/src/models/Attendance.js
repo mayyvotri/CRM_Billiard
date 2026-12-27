@@ -7,8 +7,9 @@ import { tenantPlugin } from './plugins/tenant.plugin.js';
 export const ATTENDANCE_STATUS = ['OPEN', 'CLOSED', 'MISSING_OUT'];
 // Cờ cho chủ quán xem lại (22/12/2026):
 // OFF_SCHEDULE làm ngoài lịch (lượt cũ; từ 26/12/2026 phải có ca hoặc được duyệt) · UNSCHEDULED vào ca đột xuất đã duyệt · OVERTIME_PENDING / OVERTIME_APPROVED / OVERTIME_REJECTED tăng ca · CORRECTED đã sửa công
+// COVER: ở lại hỗ trợ người ca sau xin đến trễ (28/12/2026)
 // SELF_QR: chỉ còn ở lượt chấm cũ thời dùng mã QR (bỏ 26/12/2026), giữ lại để đọc / duyệt được dữ liệu cũ
-export const ATTENDANCE_FLAGS = ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'OVERTIME_APPROVED', 'OVERTIME_REJECTED', 'CORRECTED', 'SELF_QR', 'UNSCHEDULED'];
+export const ATTENDANCE_FLAGS = ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'OVERTIME_APPROVED', 'OVERTIME_REJECTED', 'CORRECTED', 'SELF_QR', 'UNSCHEDULED', 'COVER'];
 
 const minutes = { type: Number, default: 0, min: 0, validate: Number.isInteger };
 
@@ -23,7 +24,9 @@ const attendanceSchema = new mongoose.Schema(
     plannedEndAt: { type: Date, default: null },
     checkInAt: { type: Date, required: true },
     checkOutAt: { type: Date, default: null },
-    lateMinutes: minutes,
+    lateMinutes: minutes, // trễ KHÔNG phép (có đơn xin trễ: chỉ tính phần sau giờ đã xin)
+    excusedLateMinutes: minutes, // trễ có phép (đơn xin đến trễ đã được chấp nhận)
+    coverUntil: { type: Date, default: null }, // ở lại hỗ trợ tới lúc này: khung ca tính công kéo dài theo
     earlyMinutes: minutes,
     // Giờ công được tính: chỉ trong khung ca (giờ bắt đầu → giờ kết thúc + 15 phút); phần ngoài khung = overtimeMinutes,
     // chỉ cộng vào workedMinutes khi chủ quán duyệt tăng ca

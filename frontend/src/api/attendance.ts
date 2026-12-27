@@ -14,7 +14,8 @@ export type Attendance = {
   plannedEndAt: string | null
   checkInAt: string
   checkOutAt: string | null
-  lateMinutes: number
+  lateMinutes: number // trễ không phép
+  excusedLateMinutes?: number // trễ có phép (đơn xin đến trễ)
   earlyMinutes: number
   workedMinutes: number // giờ công được tính (trong khung ca + tăng ca đã duyệt)
   overtimeMinutes: number // phút ngoài khung ca (≥ 15)
@@ -22,7 +23,7 @@ export type Attendance = {
   status: AttendanceStatus
 }
 
-export type AttendanceFlag = 'OFF_SCHEDULE' | 'OVERTIME_PENDING' | 'OVERTIME_APPROVED' | 'OVERTIME_REJECTED' | 'CORRECTED' | 'SELF_QR' | 'UNSCHEDULED'
+export type AttendanceFlag = 'OFF_SCHEDULE' | 'OVERTIME_PENDING' | 'OVERTIME_APPROVED' | 'OVERTIME_REJECTED' | 'CORRECTED' | 'SELF_QR' | 'UNSCHEDULED' | 'COVER'
 export const FLAG_LABEL: Record<AttendanceFlag, string> = {
   OFF_SCHEDULE: 'Làm ngoài lịch',
   OVERTIME_PENDING: 'Tăng ca chờ duyệt',
@@ -30,6 +31,7 @@ export const FLAG_LABEL: Record<AttendanceFlag, string> = {
   OVERTIME_REJECTED: 'Tăng ca bị từ chối',
   CORRECTED: 'Đã sửa công',
   UNSCHEDULED: 'Vào ca đột xuất', // quản lý đã duyệt
+  COVER: 'Ở lại hỗ trợ', // ở lại thay người ca sau xin đến trễ
   SELF_QR: 'Tự chấm (cách cũ)', // chỉ còn ở lượt chấm thời dùng mã QR
 }
 
@@ -74,6 +76,8 @@ export type DayRow = {
   checkInAt: string | null
   checkOutAt: string | null
   lateMinutes: number
+  excusedLateMinutes?: number
+  lateUntil?: string | null // chưa vào ca, đã xin đến lúc này
   earlyMinutes: number
   workedMinutes: number
   overtimeMinutes: number

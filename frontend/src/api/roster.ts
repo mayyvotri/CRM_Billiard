@@ -159,3 +159,55 @@ export async function getSwapReviews(signal?: AbortSignal) {
 }
 export const approveSwap = (id: string) => swapPost(`/${id}/approve`, {})
 export const rejectSwap = (id: string, note: string) => swapPost(`/${id}/reject`, { note })
+
+// ---- Xin đến trễ (28/12/2026): tối đa 2 tiếng có phép ngay, hơn thì chờ duyệt; quản lý xếp người ca trước ở lại ----
+export type LateStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'EXPIRED'
+export type LateRequest = {
+  id: string
+  status: LateStatus
+  user: SwapPerson
+  shift: SwapShift
+  arriveAt: string // giờ xin đến
+  lateMinutes: number
+  urgent: boolean // báo gấp: gửi khi còn dưới 6 tiếng
+  reason: string
+  cover: SwapPerson | null // người ở lại hỗ trợ
+  escalated: boolean // ca trước không xếp được → đã chuyển quản lý ca sau
+  escalateNote: string | null
+  settled: boolean // quản lý tự sắp xếp, không cần ai ở lại
+  settleNote: string | null
+  reviewNote: string | null
+  arrivedAt: string | null
+  createdAt: string
+  mine: boolean
+}
+export type MyLate = {
+  shifts: SwapShift[] // ca còn xin trễ được
+  items: LateRequest[]
+  support: LateRequest[] // các lần tôi được nhờ ở lại, người đó chưa đến
+  rules: { noticeHours: number; maxMinutes: number }
+}
+export type LateCandidate = { user: SwapPerson; shift: SwapShift; samePosition: boolean }
+export type LateReviewItem = LateRequest & { candidates: LateCandidate[] }
+
+export async function getMyLate(signal?: AbortSignal) {
+  return (await apiRequest<MyLate>('/roster/late', { signal })).body.data
+}
+// 409 SHIFT_STARTED / LATE_EXISTS / ALREADY_CHECKED_IN; 400 BAD_ARRIVE_TIME
+export async function createLate(input: { shiftId: string; arriveAt: string; reason: string }) {
+  return (await apiRequest<MyLate>('/roster/late', { method: 'POST', body: input })).body.data
+}
+// 409 LATE_CLOSED (ca đã bắt đầu / đã xử lý)
+export async function cancelLate(id: string) {
+  return (await apiRequest<MyLate>(`/roster/late/${id}/cancel`, { method: 'POST' })).body.data
+}
+// Quản lý / chủ quán. 403 nếu là đơn của mình; 409 ALREADY_REVIEWED / COVER_NOT_AVAILABLE / ALREADY_ESCALATED
+export async function getLateReviews(signal?: AbortSignal) {
+  return (await apiRequest<LateReviewItem[]>('/roster/late/review', { signal })).body.data
+}
+const latePost = async (id: string, action: string, body: unknown = {}) => (await apiRequest<LateReviewItem[]>(`/roster/late/${id}/${action}`, { method: 'POST', body })).body.data
+export const approveLate = (id: string) => latePost(id, 'approve')
+export const rejectLate = (id: string, note: string) => latePost(id, 'reject', { note })
+export const assignLateCover = (id: string, c: LateCandidate) => latePost(id, 'cover', { userId: c.user.id, shiftId: c.shift.id })
+export const escalateLate = (id: string, note?: string) => latePost(id, 'escalate', note ? { note } : {})
+export const settleLate = (id: string, note?: string) => latePost(id, 'settle', note ? { note } : {})

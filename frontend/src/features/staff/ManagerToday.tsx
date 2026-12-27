@@ -7,6 +7,7 @@ import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { Banner } from '../admin/adminUi'
 import { fmtTime, vnDateKey } from '../customer/format'
 import { AttendanceReview } from './AttendanceRequests'
+import { LateReview } from './LateArrival'
 import { DoubleReview, SwapReview } from './ShiftSwap'
 import { DAY_STATUS, fmtOvertime, fmtRange } from './workFormat'
 
@@ -28,6 +29,8 @@ export default function ManagerToday({ meId, onLogout, onOpenBoard }: Props) {
   const [pending, setPending] = useState<number | null>(null)
   const [swaps, setSwaps] = useState(0) // yêu cầu đổi ca chờ duyệt
   const [doubles, setDoubles] = useState(0) // yêu cầu làm 2 ca trong ngày chờ duyệt
+  const [lates, setLates] = useState(0) // đơn xin đến trễ còn phải xử lý
+  const others = swaps + doubles + lates
   const s = board.data?.summary
 
   const tiles: { label: string; icon: string; value: number | null; alert?: boolean }[] = [
@@ -35,7 +38,7 @@ export default function ManagerToday({ meId, onLogout, onOpenBoard }: Props) {
     { label: 'Chưa vào ca / Vắng', icon: 'person_off', value: s ? s.notIn : null, alert: !!s?.notIn },
     { label: 'Đi trễ', icon: 'running_with_errors', value: s ? s.late : null, alert: !!s?.late },
     { label: 'Quên tan ca', icon: 'notification_important', value: s ? s.missingOut : null, alert: !!s?.missingOut },
-    { label: 'Đơn chờ duyệt', icon: 'pending_actions', value: pending === null ? null : pending + swaps + doubles, alert: !!pending || swaps + doubles > 0 },
+    { label: 'Đơn chờ duyệt', icon: 'pending_actions', value: pending === null ? null : pending + others, alert: !!pending || others > 0 },
   ]
 
   return (
@@ -66,6 +69,7 @@ export default function ManagerToday({ meId, onLogout, onOpenBoard }: Props) {
         </div>
       </section>
 
+      <LateReview onLogout={onLogout} onPending={setLates} />
       <DoubleReview onLogout={onLogout} onPending={setDoubles} />
       <SwapReview onLogout={onLogout} onPending={setSwaps} />
       <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-2">
@@ -110,6 +114,8 @@ function StaffRow({ r }: { r: DayRow }) {
       <div className="flex flex-wrap justify-end gap-1">
         <span className={`rounded-full px-2 py-0.5 text-caption font-semibold whitespace-nowrap ${st.cls}`}>{st.label}</span>
         {r.lateMinutes > 0 && <span className="rounded-full bg-tertiary-fixed px-2 py-0.5 text-caption font-semibold text-on-tertiary-fixed-variant">Trễ {r.lateMinutes} phút</span>}
+        {!!r.excusedLateMinutes && <span className="rounded-full bg-surface-container-high px-2 py-0.5 text-caption font-semibold text-on-surface">Trễ có phép {r.excusedLateMinutes} phút</span>}
+        {r.lateUntil && <span className="rounded-full bg-surface-container-high px-2 py-0.5 text-caption font-semibold text-on-surface">Xin đến {fmtTime(r.lateUntil)}</span>}
         {(r.flags ?? []).map((f) => (
           <span key={f} className="rounded-full bg-tertiary-fixed px-2 py-0.5 text-caption font-semibold whitespace-nowrap text-on-tertiary-fixed-variant">
             {f === 'OVERTIME_PENDING' ? `Tăng ca ${fmtOvertime(r.overtimeMinutes)} chờ duyệt` : FLAG_LABEL[f]}

@@ -46,6 +46,9 @@ export function adminNotificationTarget(
     // Làm 2 ca trong ngày: quản lý duyệt ở Xếp lịch tuần; nhân viên xem lịch của mình
     case 'DOUBLE_SHIFT':
       return n.type === 'APPROVAL' ? 'rosterWeek' : 'mySchedule'
+    // Xin đến trễ: quản lý xếp người ở Quản lý chấm công; nhân viên xem ở Lịch làm việc
+    case 'LATE_REQUEST':
+      return n.type === 'APPROVAL' ? 'shiftBoard' : 'mySchedule'
   }
   return null
 }

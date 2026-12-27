@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { Attendance } from '../models/Attendance.js';
 import { AttendanceRequest } from '../models/AttendanceRequest.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { LateRequest } from '../models/LateRequest.js';
 import { Notification } from '../models/Notification.js';
 import { Setting } from '../models/Setting.js';
 import { Shift } from '../models/Shift.js';
@@ -265,6 +266,7 @@ export function toAttendanceDTO(a) {
     checkInAt: iso(a.checkInAt),
     checkOutAt: iso(a.checkOutAt),
     lateMinutes: a.lateMinutes,
+    excusedLateMinutes: a.excusedLateMinutes ?? 0,
     earlyMinutes: a.earlyMinutes,
     workedMinutes: a.workedMinutes,
     overtimeMinutes: a.overtimeMinutes ?? 0,
@@ -273,12 +275,43 @@ export function toAttendanceDTO(a) {
   };
 }
 
+/** Giờ kết thúc khung tính công: giờ kết thúc ca, hoặc lúc người xin trễ đến nếu ở lại hỗ trợ; + 15 phút dọn dẹp. */
+export const payCapOf = (a) => new Date(Math.max(new Date(a.plannedEndAt).getTime(), a.coverUntil ? new Date(a.coverUntil).getTime() : 0) + PAY_GRACE_MINUTES * MINUTE);
+
+/** Ở lại hỗ trợ người ca sau xin trễ: tới lúc người đó vào ca (chưa đến thì tới giờ đã xin). null = không ở lại. */
+async function coverUntilOf(a) {
+  if (!a.shiftId || !a.plannedEndAt) return null;
+  const rows = await LateRequest.find({ 'cover.userId': a.userId, 'cover.shiftId': a.shiftId, status: 'APPROVED' }, { arriveAt: 1, arrivedAt: 1 }).lean();
+  const until = Math.max(0, ...rows.map((r) => (r.arrivedAt ?? r.arriveAt).getTime()));
+  return until > a.plannedEndAt.getTime() ? new Date(until) : null;
+}
+
+/** Người xin trễ đã vào ca → đóng đơn, báo người đang ở lại hỗ trợ dọn dẹp rồi tan ca. */
+async function closeLateRequest(userId, shiftId, now) {
+  await LateRequest.updateOne({ userId, shiftId, open: true, status: 'PENDING' }, { $set: { status: 'EXPIRED', open: false } });
+  const r = await LateRequest.findOneAndUpdate({ userId, shiftId, open: true, status: 'APPROVED' }, { $set: { arrivedAt: now, open: false } }).lean();
+  if (!r) return;
+  if (r.cover) {
+    const [staying, me] = await Promise.all([
+      Attendance.findOne({ userId: r.cover.userId, shiftId: r.cover.shiftId, status: 'OPEN' }).lean(),
+      User.findById(userId, { fullName: 1 }).lean(),
+    ]);
+    if (staying?.plannedEndAt) {
+      await notifySafe(r.cover.userId, {
+        type: 'SYSTEM', title: `${me?.fullName ?? 'Người ca sau'} đã đến`, referenceType: 'LATE_REQUEST', referenceId: r._id,
+        message: `${me?.fullName ?? 'Người ca sau'} đã vào ca. Bạn dọn dẹp rồi bấm "Tan ca", giờ công tính tới ${fmtVnTime(payCapOf({ ...staying, coverUntil: now }))}.`,
+      });
+    }
+  }
+  emitToStoreStaff(currentStoreId(), 'roster:changed', { late: true });
+}
+
 /** Giờ công trong khung ca + phần ngoài khung (đến sớm trước giờ bắt đầu, về muộn sau giờ kết thúc + 15 phút). */
 export function payOf(a, end) {
   const total = diffMinutes(end, a.checkInAt);
   if (!a.plannedEndAt) return { worked: total, extra: 0 }; // làm ngoài lịch: tính hết, gắn cờ cho chủ quán xem
   const start = a.plannedStartAt && a.plannedStartAt > a.checkInAt ? a.plannedStartAt : a.checkInAt;
-  const cap = new Date(new Date(a.plannedEndAt).getTime() + PAY_GRACE_MINUTES * MINUTE);
+  const cap = payCapOf(a);
   const stop = end < cap ? end : cap;
   const worked = stop > start ? diffMinutes(stop, start) : 0;
   return { worked, extra: Math.max(0, total - worked) };
@@ -319,6 +352,10 @@ async function checkIn(userId, now) {
   if (!shift) await rejectNoShift(userId, now);
   // Vào lại cùng một ca (ra ngoài giữa ca): không tính trễ lần nữa, bỏ "về sớm" của lượt trước
   const again = await Attendance.exists({ userId, shiftId: shift._id });
+  // Có đơn xin trễ được chấp nhận: tới giờ đã xin là có phép, sau đó mới tính trễ
+  const allowed = again ? null : await LateRequest.findOne({ userId, shiftId: shift._id, status: 'APPROVED' }, { arriveAt: 1 }).lean();
+  const total = again ? 0 : overGrace(diffMinutes(now, plannedStart(shift)));
+  const late = total && allowed ? overGrace(diffMinutes(now, allowed.arriveAt)) : total;
   let created;
   try {
     created = await Attendance.create({
@@ -329,13 +366,15 @@ async function checkIn(userId, now) {
       plannedStartAt: plannedStart(shift),
       plannedEndAt: shift.plannedEndAt ?? null,
       checkInAt: now,
-      lateMinutes: !again ? overGrace(diffMinutes(now, plannedStart(shift))) : 0,
+      lateMinutes: late,
+      excusedLateMinutes: total - late,
     });
   } catch (err) {
     if (err?.code === 11000) throw new AppError('INVALID_STATE', 'Bạn đã vào ca rồi', [{ reason: 'ALREADY_CHECKED_IN' }]);
     throw err;
   }
   if (again) await Attendance.updateMany({ userId, shiftId: shift._id, _id: { $ne: created._id } }, { $set: { earlyMinutes: 0 } });
+  await closeLateRequest(userId, shift._id, now);
   return created;
 }
 
@@ -346,19 +385,23 @@ async function checkOut(userId, now) {
     await markMissing(open._id);
     throw new AppError('INVALID_STATE', `Lượt vào ca trước đã quá ${MAX_OPEN_HOURS} giờ, được ghi là quên chấm tan ca. Hãy báo chủ quán.`, [{ reason: 'MISSING_OUT' }]);
   }
+  open.coverUntil = await coverUntilOf(open);
   const { worked, extra } = payOf(open, now);
+  const flags = open.coverUntil && now > open.plannedEndAt ? ['COVER'] : [];
   const overtime = extra >= OVERTIME_MIN_MINUTES ? extra : 0;
+  if (overtime) flags.push('OVERTIME_PENDING');
   const closed = await Attendance.findOneAndUpdate(
     { _id: open._id, status: 'OPEN' },
     {
       $set: {
         status: 'CLOSED',
         checkOutAt: now,
+        coverUntil: open.coverUntil,
         workedMinutes: worked,
         overtimeMinutes: overtime,
         earlyMinutes: open.plannedEndAt ? overGrace(diffMinutes(open.plannedEndAt, now)) : 0,
       },
-      ...(overtime ? { $addToSet: { flags: 'OVERTIME_PENDING' } } : {}),
+      ...(flags.length ? { $addToSet: { flags: { $each: flags } } } : {}),
     },
     { returnDocument: 'after' },
   );
@@ -470,6 +513,9 @@ export async function getDayBoard({ date }, now = new Date()) {
     Attendance.find({ workDate: day }).sort({ checkInAt: 1 }).lean(),
     Shift.find({ shiftDate: day, scheduledBy: { $ne: null } }).sort({ startAt: 1 }).lean(),
   ]);
+  // Đơn xin trễ đã được chấp nhận: chưa tới giờ xin thì chưa coi là "Chưa vào ca"
+  const lates = await LateRequest.find({ shiftId: { $in: shifts.map((s) => s._id) }, status: 'APPROVED' }, { userId: 1, shiftId: 1, arriveAt: 1 }).lean();
+  const lateOf = new Map(lates.map((l) => [`${l.shiftId}:${l.userId}`, l.arriveAt]));
   const ids = [...new Set([...records.map((r) => String(r.userId)), ...shifts.flatMap((s) => s.staffIds.map(String))])];
   const [users, profiles] = await Promise.all([
     User.find({ _id: { $in: ids }, ...storeFilter() }, { fullName: 1 }).lean(),
@@ -489,6 +535,8 @@ export async function getDayBoard({ date }, now = new Date()) {
       checkInAt: iso(r.checkInAt),
       checkOutAt: iso(r.checkOutAt),
       lateMinutes: r.lateMinutes,
+      excusedLateMinutes: r.excusedLateMinutes ?? 0,
+      lateUntil: null,
       earlyMinutes: r.earlyMinutes,
       workedMinutes: status === 'WORKING' ? diffMinutes(now, r.checkInAt) : r.workedMinutes,
       overtimeMinutes: r.overtimeMinutes ?? 0,
@@ -501,6 +549,7 @@ export async function getDayBoard({ date }, now = new Date()) {
     for (const id of s.staffIds) {
       if (checked.has(`${s._id}:${id}`)) continue;
       const start = plannedStart(s);
+      const lateUntil = lateOf.get(`${s._id}:${id}`) ?? null;
       rows.push({
         staff: staffOf(id),
         shiftName: s.name,
@@ -509,11 +558,13 @@ export async function getDayBoard({ date }, now = new Date()) {
         checkInAt: null,
         checkOutAt: null,
         lateMinutes: 0,
+        excusedLateMinutes: 0,
+        lateUntil: iso(lateUntil), // xin đến lúc này
         earlyMinutes: 0,
         workedMinutes: 0,
         overtimeMinutes: 0,
         flags: [],
-        status: now < start ? 'UPCOMING' : s.plannedEndAt && now >= s.plannedEndAt ? 'ABSENT' : 'NOT_IN',
+        status: now < (lateUntil ?? start) ? 'UPCOMING' : s.plannedEndAt && now >= s.plannedEndAt ? 'ABSENT' : 'NOT_IN',
       });
     }
   }
@@ -701,8 +752,9 @@ export async function approveRequest(id, { note }, { actor, requestId }) {
     if (req.type === 'CORRECTION') {
       if (!['MISSING_OUT', 'OPEN'].includes(a.status)) throw new AppError('INVALID_STATE', 'Lượt chấm công đã có giờ về', [{ reason: 'ALREADY_CLOSED' }]);
       const end = req.requestedCheckOutAt;
+      a.coverUntil = await coverUntilOf(a);
       a.set({ status: 'CLOSED', checkOutAt: end, workedMinutes: payOf(a, end).worked, earlyMinutes: a.plannedEndAt ? overGrace(diffMinutes(a.plannedEndAt, end)) : 0 });
-      a.flags = [...new Set([...a.flags, 'CORRECTED'])];
+      a.flags = [...new Set([...a.flags, 'CORRECTED', ...(a.coverUntil && end > a.plannedEndAt ? ['COVER'] : [])])];
     } else if (req.type === 'OVERTIME') {
       a.workedMinutes += req.minutes;
       a.flags = [...a.flags.filter((f) => f !== 'OVERTIME_PENDING'), 'OVERTIME_APPROVED'];

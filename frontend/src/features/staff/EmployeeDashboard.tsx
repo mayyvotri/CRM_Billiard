@@ -13,6 +13,7 @@ import { fmtTime, greeting, vnDateKey } from '../customer/format'
 import { CorrectionDialog } from './AttendanceRequests'
 import ClockDialog from './ClockDialog'
 import type { ClockAction } from './ClockDialog'
+import { LatePanel } from './LateArrival'
 import ManagerToday from './ManagerToday'
 import { SignupReminder } from './ShiftSignup'
 import StaffLayout from './StaffLayout'
@@ -91,6 +92,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
               <h2 className="pt-space-sm text-headline-sm text-on-surface">Công của tôi</h2>
             </>
           )}
+          <LatePanel onLogout={onLogout} />
           <MonthKpis data={history.data} />
           <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-2">
             <WeekSchedule userId={user.id} onLogout={onLogout} />
@@ -111,6 +113,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
           </section>
         </>
       )}
+      {page === 'mySchedule' && <LatePanel onLogout={onLogout} />}
       {page === 'mySchedule' && <WeekSchedule userId={user.id} onLogout={onLogout} onSignup={() => onNavigate('shiftSignup')} onSwap={() => onNavigate('shiftSwap')} />}
 
       {clock && (
@@ -267,7 +270,7 @@ function Records({ items, failed, pendingFix, onFix }: RecordsProps) {
             {a.status === 'OPEN' && <Tag tone="ok">Đang làm</Tag>}
             {a.status === 'MISSING_OUT' && <Tag tone="bad">Quên tan ca</Tag>}
             {(a.flags ?? []).map((f) => (
-              <Tag key={f} tone={f === 'OVERTIME_REJECTED' ? 'bad' : f === 'OVERTIME_APPROVED' || f === 'CORRECTED' || f === 'UNSCHEDULED' ? 'ok' : 'warn'}>
+              <Tag key={f} tone={f === 'OVERTIME_REJECTED' ? 'bad' : f === 'OVERTIME_APPROVED' || f === 'CORRECTED' || f === 'UNSCHEDULED' || f === 'COVER' ? 'ok' : 'warn'}>
                 {f === 'OVERTIME_PENDING' ? `Tăng ca ${fmtOvertime(a.overtimeMinutes)} chờ duyệt` : FLAG_LABEL[f]}
               </Tag>
             ))}
@@ -280,8 +283,9 @@ function Records({ items, failed, pendingFix, onFix }: RecordsProps) {
                 </button>
               ))}
             {a.lateMinutes > 0 && <Tag tone="warn">Trễ {a.lateMinutes} phút</Tag>}
+            {!!a.excusedLateMinutes && <Tag tone="ok">Trễ có phép {a.excusedLateMinutes} phút</Tag>}
             {a.earlyMinutes > 0 && <Tag tone="warn">Về sớm {a.earlyMinutes} phút</Tag>}
-            {a.status === 'CLOSED' && !a.lateMinutes && !a.earlyMinutes && a.shiftId && !a.flags?.length && <Tag tone="ok">Đúng giờ</Tag>}
+            {a.status === 'CLOSED' && !a.lateMinutes && !a.excusedLateMinutes && !a.earlyMinutes && a.shiftId && !a.flags?.length && <Tag tone="ok">Đúng giờ</Tag>}
           </div>
         </li>
       ))}

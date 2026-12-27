@@ -7,6 +7,7 @@ import { User } from '../models/User.js';
 import { AppError } from '../utils/AppError.js';
 import { resolvePermissions, staffTypeOf } from '../utils/permissions.js';
 import { storeFilter, storeSettingKey } from '../utils/tenant.js';
+import { payCapOf } from './attendance.service.js';
 
 // Lương theo giờ (Đợt 5, 23/12/2026). Không thêm collection: lương từng người ở staffProfiles.wageHistory,
 // mức chung của quán ở settings storeSettingKey('payrollRates') = { history: [{ effectiveFrom, eveningRate, nightStart, nightEnd }] }.
@@ -25,7 +26,6 @@ const VN_MS = 7 * 3_600_000;
 const RATES_KEY = () => storeSettingKey('payrollRates');
 const DEFAULT_NIGHT = { nightStart: '22:00', nightEnd: '06:00' };
 const MAX_HISTORY = 24;
-const PAY_GRACE_MINUTES = 15; // như attendance.service: khung ca tới giờ kết thúc + 15 phút
 
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 const vnDate = (t) => new Date(new Date(t).getTime() + VN_MS).toISOString().slice(0, 10);
@@ -64,7 +64,7 @@ function paidSegments(a) {
   const outAt = new Date(a.checkOutAt);
   if (!a.plannedEndAt || (a.flags ?? []).includes('OVERTIME_APPROVED')) return [[inAt, outAt]];
   const start = a.plannedStartAt && new Date(a.plannedStartAt) > inAt ? new Date(a.plannedStartAt) : inAt;
-  const cap = new Date(new Date(a.plannedEndAt).getTime() + PAY_GRACE_MINUTES * MINUTE);
+  const cap = payCapOf(a); // ở lại hỗ trợ người đến trễ: khung ca kéo dài theo
   const stop = outAt < cap ? outAt : cap;
   return stop > start ? [[start, stop]] : [];
 }

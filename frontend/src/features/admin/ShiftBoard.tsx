@@ -9,6 +9,7 @@ import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { AttendanceReview } from '../staff/AttendanceRequests'
+import { LateReview } from '../staff/LateArrival'
 import { DoubleReview, SwapReview } from '../staff/ShiftSwap'
 import { vnDateKey, fmtTime } from '../customer/format'
 import { addDays, DAY_STATUS, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, vnToIso, weekdayOf } from '../staff/workFormat'
@@ -63,6 +64,7 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
         </div>
         {tab === 'schedule' && (
           <>
+            <LateReview onLogout={onLogout} />
             <DoubleReview onLogout={onLogout} />
             <SwapReview onLogout={onLogout} />
             <Schedule onLogout={onLogout} />
@@ -384,6 +386,8 @@ function DayAttendance({ onLogout }: { onLogout: () => void }) {
                   <td className="px-space-md py-space-sm">
                     {r.checkInAt ? fmtTime(r.checkInAt) : '–'}
                     {r.lateMinutes > 0 && <p className="text-caption text-on-tertiary-fixed-variant">Trễ {r.lateMinutes} phút</p>}
+                    {!!r.excusedLateMinutes && <p className="text-caption text-on-surface-variant">Trễ có phép {r.excusedLateMinutes} phút</p>}
+                    {r.lateUntil && <p className="text-caption text-on-surface-variant">Xin đến {fmtTime(r.lateUntil)}</p>}
                   </td>
                   <td className="px-space-md py-space-sm">
                     {r.checkOutAt ? fmtTime(r.checkOutAt) : '–'}

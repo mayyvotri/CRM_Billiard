@@ -42,6 +42,15 @@ info:
       Quá hạn → `EXPIRED`: lịch giữ nguyên, cả hai được báo đi làm bình thường (kiểm tra mỗi 5 phút + trước mỗi thao tác).
     - Không đổi nếu ai đó bị trùng giờ; lúc duyệt kiểm tra lại lịch (`SWAP_STALE` nếu đã đổi người). Người có tên trong lượt đổi không duyệt được.
     - Thông báo `referenceType = SHIFT_SWAP` (APPROVAL cho người duyệt, SYSTEM cho nhân viên); audit `ROSTER_SWAP_APPROVE` / `ROSTER_SWAP_REJECT`; realtime `roster:changed`.
+    **Xin đến trễ** (28/12/2026, `/roster/late`):
+    - Gửi trước giờ vào ca; còn dưới 6 tiếng → vẫn nhận, `urgent = true` ("Báo gấp"). Trễ tối đa 2 tiếng → `APPROVED` ngay; hơn 2 tiếng → `PENDING`,
+      chủ quán / quản lý duyệt. Tới giờ xin (hoặc đã vào ca) mà chưa duyệt → `EXPIRED`, tính trễ không phép. Mỗi ca 1 đơn đang mở.
+    - Báo quản lý đang làm ca trước; hôm đó không có → quản lý của ca này + chủ quán. Quản lý chọn người ca trước ở lại (`cover`): người đó
+      chỉ nhận thông báo, không phải xác nhận. Không có ai → `escalate` sang quản lý ca này + chủ quán → chọn người hoặc `settle` (tự sắp xếp).
+    - Người ở lại: khung ca tính công kéo dài tới lúc người xin trễ vào ca (chưa đến thì tới giờ xin) + 15 phút, không cần duyệt tăng ca, cờ `COVER`.
+      Người xin trễ: trễ tới giờ xin là có phép (`excusedLateMinutes`), sau đó là trễ không phép (`lateMinutes`).
+    - Quá giờ xin 5 phút chưa vào ca → báo quản lý (kiểm tra mỗi 5 phút). Đổi lịch → đơn tự huỷ / bỏ người ở lại.
+    - Thông báo `referenceType = LATE_REQUEST`; audit `LATE_REQUEST_APPROVE` / `LATE_REQUEST_REJECT` / `LATE_COVER_ASSIGN` / `LATE_ESCALATE` / `LATE_SETTLE`; realtime `roster:changed`.
 servers:
   - url: /api/v1
 tags:
@@ -416,6 +425,97 @@ paths:
         '200': { description: Danh sách yêu cầu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/ShiftSwapList' } } } }
         '403': { description: 'Người duyệt có tên trong lượt đổi', $ref: '#/components/responses/Error' }
         '409': { description: 'INVALID_STATE: SWAP_EXPIRED | ALREADY_REVIEWED', $ref: '#/components/responses/Error' }
+  /roster/late:
+    get:
+      tags: [Roster]
+      operationId: getMyLate
+      summary: Ca còn xin trễ được, đơn của tôi, các lần tôi được nhờ ở lại
+      responses:
+        '200': { description: Dữ liệu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/MyLateResponse' } } } }
+        '403': { description: 'Không phải tài khoản Nhân viên', $ref: '#/components/responses/Error' }
+    post:
+      tags: [Roster]
+      operationId: createLate
+      summary: Xin đến trễ 1 ca của mình
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [shiftId, arriveAt, reason], additionalProperties: false, properties: { shiftId: { type: string }, arriveAt: { type: string, format: date-time, description: Giờ sẽ đến }, reason: { type: string, minLength: 3, maxLength: 300 } } } } } }
+      responses:
+        '201': { description: Dữ liệu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/MyLateResponse' } } } }
+        '400': { description: 'VALIDATION_ERROR (BAD_ARRIVE_TIME)', $ref: '#/components/responses/Error' }
+        '404': { description: 'Không có ca này trong lịch', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: SHIFT_STARTED | LATE_EXISTS | ALREADY_CHECKED_IN', $ref: '#/components/responses/Error' }
+  /roster/late/{id}/cancel:
+    post:
+      tags: [Roster]
+      operationId: cancelLate
+      summary: Rút đơn trước giờ vào ca
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Dữ liệu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/MyLateResponse' } } } }
+        '404': { description: 'Không phải đơn của tôi', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: LATE_CLOSED', $ref: '#/components/responses/Error' }
+  /roster/late/review:
+    get:
+      tags: [Roster]
+      operationId: listLateReviews
+      summary: Đơn đang theo dõi + người có thể ở lại (shift.manage)
+      responses:
+        '200': { description: Dữ liệu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/LateReviewResponse' } } } }
+        '403': { description: 'Thiếu quyền', $ref: '#/components/responses/Error' }
+  /roster/late/{id}/approve:
+    post:
+      tags: [Roster]
+      operationId: approveLate
+      summary: Duyệt đơn trễ hơn 2 tiếng (shift.manage)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, properties: { note: { type: string, maxLength: 300 } } } } } }
+      responses:
+        '200': { description: Dữ liệu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/LateReviewResponse' } } } }
+        '403': { description: 'Thiếu quyền hoặc đơn của chính mình', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: ALREADY_REVIEWED', $ref: '#/components/responses/Error' }
+  /roster/late/{id}/reject:
+    post:
+      tags: [Roster]
+      operationId: rejectLate
+      summary: Từ chối đơn trễ hơn 2 tiếng (shift.manage)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [note], additionalProperties: false, properties: { note: { type: string, minLength: 3, maxLength: 300 } } } } } }
+      responses:
+        '200': { description: Dữ liệu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/LateReviewResponse' } } } }
+        '403': { description: 'Thiếu quyền hoặc đơn của chính mình', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: ALREADY_REVIEWED', $ref: '#/components/responses/Error' }
+  /roster/late/{id}/cover:
+    post:
+      tags: [Roster]
+      operationId: assignLateCover
+      summary: Chọn / đổi người ca trước ở lại hỗ trợ (shift.manage)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [userId, shiftId], additionalProperties: false, properties: { userId: { type: string }, shiftId: { type: string, description: Ca của người ở lại } } } } } }
+      responses:
+        '200': { description: Dữ liệu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/LateReviewResponse' } } } }
+        '403': { description: 'Thiếu quyền hoặc đơn của chính mình', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: ALREADY_REVIEWED | COVER_NOT_AVAILABLE', $ref: '#/components/responses/Error' }
+  /roster/late/{id}/escalate:
+    post:
+      tags: [Roster]
+      operationId: escalateLate
+      summary: Ca trước không có ai ở lại → chuyển quản lý ca này (shift.manage)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, properties: { note: { type: string, maxLength: 300 } } } } } }
+      responses:
+        '200': { description: Dữ liệu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/LateReviewResponse' } } } }
+        '403': { description: 'Thiếu quyền hoặc đơn của chính mình', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: ALREADY_REVIEWED | ALREADY_ESCALATED', $ref: '#/components/responses/Error' }
+  /roster/late/{id}/settle:
+    post:
+      tags: [Roster]
+      operationId: settleLate
+      summary: Tự sắp xếp trong ca / chấp nhận thiếu người (shift.manage)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, properties: { note: { type: string, maxLength: 300 } } } } } }
+      responses:
+        '200': { description: Dữ liệu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/LateReviewResponse' } } } }
+        '403': { description: 'Thiếu quyền hoặc đơn của chính mình', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: ALREADY_REVIEWED', $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     BearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -428,6 +528,49 @@ components:
   schemas:
     SwapPerson: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } }
     SwapShift: { type: object, properties: { id: { type: string }, name: { type: string }, startAt: { type: string, format: date-time }, endAt: { type: [string, 'null'], format: date-time, description: null = tới hết khách }, positionName: { type: [string, 'null'] } } }
+    LateRequest:
+      type: object
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED] }
+        user: { $ref: '#/components/schemas/SwapPerson' }
+        shift: { $ref: '#/components/schemas/SwapShift' }
+        arriveAt: { type: string, format: date-time, description: Giờ xin đến }
+        lateMinutes: { type: integer }
+        urgent: { type: boolean, description: Báo gấp – gửi khi còn dưới 6 tiếng }
+        reason: { type: string }
+        cover: { description: Người ở lại hỗ trợ, oneOf: [{ $ref: '#/components/schemas/SwapPerson' }, { type: 'null' }] }
+        escalated: { type: boolean }
+        escalateNote: { type: [string, 'null'] }
+        settled: { type: boolean }
+        settleNote: { type: [string, 'null'] }
+        reviewNote: { type: [string, 'null'] }
+        arrivedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        mine: { type: boolean }
+    MyLateResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            shifts: { type: array, items: { $ref: '#/components/schemas/SwapShift' } }
+            items: { type: array, items: { $ref: '#/components/schemas/LateRequest' } }
+            support: { type: array, description: Các lần tôi được nhờ ở lại chưa xong, items: { $ref: '#/components/schemas/LateRequest' } }
+            rules: { type: object, properties: { noticeHours: { type: integer, example: 6 }, maxMinutes: { type: integer, example: 120 } } }
+    LateReviewResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/LateRequest'
+              - type: object
+                properties:
+                  candidates: { type: array, description: Cùng vị trí xếp trước, items: { type: object, properties: { user: { $ref: '#/components/schemas/SwapPerson' }, shift: { $ref: '#/components/schemas/SwapShift' }, samePosition: { type: boolean } } } }
     ShiftSwapList:
       type: object
       properties:

@@ -30,6 +30,8 @@ info:
     - **Giờ công trong khung ca**: chỉ tính từ giờ bắt đầu ca tới giờ kết thúc + 15 phút. Phần ngoài khung (đến sớm, về muộn)
       ≥ 15 phút → `overtimeMinutes` + yêu cầu `OVERTIME` chờ chủ quán duyệt; duyệt mới cộng vào `workedMinutes`.
       Vào ca đột xuất đã duyệt: tính hết, cờ `UNSCHEDULED` (`OFF_SCHEDULE` chỉ còn ở lượt chấm cũ).
+    - **Xin đến trễ / ở lại hỗ trợ** (28/12/2026, `/roster/late` trong `roster.yaml`): người ở lại được tính công tới lúc người xin trễ vào ca + 15 phút
+      (cờ `COVER`), không cần duyệt tăng ca; người xin trễ có `excusedLateMinutes`.
     - **Chỉ người có ca mới vào ca** (26/12/2026): có ca trong lịch, từ 30 phút trước giờ bắt đầu tới hết ca. Chưa tới giờ → 409 `TOO_EARLY`
       (`details[0].from`); không có ca → 409 `NOT_SCHEDULED`. Đã vào ca thì luôn tan ca được.
     - **Vào ca đột xuất** (`POST /attendance/unscheduled`): không có ca → gửi lý do (cùng kiểm tra Wi-Fi + máy), chủ quán / quản lý duyệt ở
@@ -429,11 +431,12 @@ components:
         plannedEndAt: { type: [string, 'null'], format: date-time }
         checkInAt: { type: string, format: date-time }
         checkOutAt: { type: [string, 'null'], format: date-time }
-        lateMinutes: { type: integer }
+        lateMinutes: { type: integer, description: Trễ không phép }
+        excusedLateMinutes: { type: integer, description: Trễ có phép (đơn xin đến trễ) }
         earlyMinutes: { type: integer }
         workedMinutes: { type: integer, description: Giờ công được tính (trong khung ca + tăng ca đã duyệt) }
         overtimeMinutes: { type: integer, description: Phút ngoài khung ca (≥ 15) }
-        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED, SELF_QR, UNSCHEDULED], description: "SELF_QR chỉ còn ở lượt chấm cũ thời dùng mã QR" } }
+        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED, SELF_QR, UNSCHEDULED, COVER], description: "SELF_QR chỉ còn ở lượt chấm cũ thời dùng mã QR" } }
         status: { type: string, enum: [OPEN, CLOSED, MISSING_OUT] }
     AttendanceRequest:
       type: object
@@ -462,6 +465,8 @@ components:
         checkInAt: { type: [string, 'null'], format: date-time }
         checkOutAt: { type: [string, 'null'], format: date-time }
         lateMinutes: { type: integer }
+        excusedLateMinutes: { type: integer }
+        lateUntil: { type: [string, 'null'], format: date-time, description: Chưa vào ca và đã xin đến trễ tới lúc này (trước giờ đó status vẫn là UPCOMING) }
         earlyMinutes: { type: integer }
         workedMinutes: { type: integer }
         overtimeMinutes: { type: integer }

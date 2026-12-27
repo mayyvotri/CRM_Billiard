@@ -7,6 +7,8 @@ import * as c from '../controllers/roster.controller.js';
 import {
   approveSwapSchema,
   assignSchema,
+  coverSchema,
+  createLateSchema,
   createSwapSchema,
   rejectSwapSchema,
   swapOptionsQuerySchema,
@@ -40,7 +42,19 @@ router.post('/swaps/:id/accept', authenticate, validate(byId), asyncHandler(c.ac
 router.post('/swaps/:id/decline', authenticate, validate(byId), asyncHandler(c.declineSwap));
 router.post('/swaps/:id/cancel', authenticate, validate(byId), asyncHandler(c.cancelSwap));
 
+// Xin đến trễ (28/12/2026): nhân viên gửi / rút; quản lý duyệt + xếp người ở lại ở dưới
+router.get('/late', authenticate, asyncHandler(c.myLate));
+router.post('/late', authenticate, validate({ body: createLateSchema }), asyncHandler(c.createLate));
+router.post('/late/:id/cancel', authenticate, validate(byId), asyncHandler(c.cancelLate));
+
 router.use(authenticate, authorize('shift.manage'));
+router.get('/late/review', asyncHandler(c.lateReviews));
+router.post('/late/:id/approve', validate({ ...byId, body: approveSwapSchema }), asyncHandler(c.approveLate));
+router.post('/late/:id/reject', validate({ ...byId, body: rejectSwapSchema }), asyncHandler(c.rejectLate));
+router.post('/late/:id/cover', validate({ ...byId, body: coverSchema }), asyncHandler(c.assignCover));
+router.post('/late/:id/escalate', validate({ ...byId, body: approveSwapSchema }), asyncHandler(c.escalateLate));
+router.post('/late/:id/settle', validate({ ...byId, body: approveSwapSchema }), asyncHandler(c.settleLate));
+
 router.get('/swaps/review', asyncHandler(c.swapReviews));
 router.post('/swaps/:id/approve', validate({ ...byId, body: approveSwapSchema }), asyncHandler(c.approveSwap));
 router.post('/swaps/:id/reject', validate({ ...byId, body: rejectSwapSchema }), asyncHandler(c.rejectSwap));

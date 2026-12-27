@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ApiError, clearTokens } from '../../api/client'
 import { acceptSwap, approveDouble, approveSwap, cancelSwap, createSwap, declineSwap, getDoubleRequests, getMySwaps, getSwapOptions, getSwapReviews, rejectDouble, rejectSwap } from '../../api/roster'
 import type { DoubleRequest, ShiftSwap as Swap, SwapShift, SwapStatus } from '../../api/roster'
 import { Icon } from '../../components/Icon'
+import { useAction } from '../../hooks/useAction'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import type { AdminPage } from '../admin/AdminLayout'
 import { Banner, CancelBtn, Modal } from '../admin/adminUi'
-import { genericError } from '../admin/adminUiUtils'
 import { fmtTime, vnDateKey } from '../customer/format'
 import StaffLayout from './StaffLayout'
 import { dayMonth, fmtRange, weekdayOf } from './workFormat'
@@ -48,30 +47,6 @@ function ShiftText({ s }: { s: SwapShift }) {
       </span>
     </span>
   )
-}
-
-/** Gọi API, hết phiên → về đăng nhập, lỗi khác → câu báo lỗi. */
-function useAction(onLogout: () => void) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  async function run(fn: () => Promise<unknown>, ok: () => void) {
-    setBusy(true)
-    setError(null)
-    try {
-      await fn()
-      ok()
-    } catch (err) {
-      if (err instanceof ApiError && err.code === 'UNAUTHENTICATED') {
-        clearTokens()
-        onLogout()
-        return
-      }
-      setError(genericError(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return { busy, error, setError, run }
 }
 
 const Notice = ({ text }: { text: string | null }) =>

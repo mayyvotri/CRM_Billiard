@@ -42,6 +42,16 @@ export const createSwapSchema = z
 export const approveSwapSchema = z.object({ note: z.string().trim().max(300, 'Ghi chú tối đa 300 ký tự').optional() }).strict();
 export const rejectSwapSchema = z.object({ note: z.string({ error: 'Vui lòng nhập lý do' }).trim().min(3, 'Lý do tối thiểu 3 ký tự').max(300, 'Lý do tối đa 300 ký tự') }).strict();
 
+// Xin đến trễ (28/12/2026)
+export const createLateSchema = z
+  .object({
+    shiftId: id24('ca'),
+    arriveAt: z.iso.datetime({ offset: true, error: 'Giờ đến không hợp lệ' }),
+    reason: z.string({ error: 'Vui lòng nhập lý do' }).trim().min(3, 'Lý do tối thiểu 3 ký tự').max(300, 'Lý do tối đa 300 ký tự'),
+  })
+  .strict();
+export const coverSchema = z.object({ userId: id24('nhân viên'), shiftId: id24('ca') }).strict();
+
 export const idParamsSchema = z.object({ id: z.string().regex(objectIdRe, 'Mã không hợp lệ') });
 
 export const positionSchema = z.object({ name: name('vị trí') }).strict();

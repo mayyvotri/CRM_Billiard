@@ -1,4 +1,5 @@
 import * as swapService from '../services/shiftSwap.service.js';
+import * as lateService from '../services/lateRequest.service.js';
 import * as rosterService from '../services/roster.service.js';
 import { sendSuccess } from '../utils/response.js';
 
@@ -93,4 +94,33 @@ export async function approveSwap(req, res) {
 }
 export async function rejectSwap(req, res) {
   return sendSuccess(res, await swapService.rejectSwap(id(req), req.validated.body, ctx(req)));
+}
+
+// Xin đến trễ
+export async function myLate(req, res) {
+  return sendSuccess(res, await lateService.getMyLate(req.user));
+}
+export async function createLate(req, res) {
+  return sendSuccess(res, await lateService.createLate(req.user, req.validated.body), { status: 201 });
+}
+export async function cancelLate(req, res) {
+  return sendSuccess(res, await lateService.cancelLate(id(req), req.user));
+}
+export async function lateReviews(req, res) {
+  return sendSuccess(res, await lateService.listLateReviews(req.user));
+}
+export async function approveLate(req, res) {
+  return sendSuccess(res, await lateService.approveLate(id(req), req.validated.body, ctx(req)));
+}
+export async function rejectLate(req, res) {
+  return sendSuccess(res, await lateService.rejectLate(id(req), req.validated.body, ctx(req)));
+}
+export async function assignCover(req, res) {
+  return sendSuccess(res, await lateService.assignCover(id(req), req.validated.body, ctx(req)));
+}
+export async function escalateLate(req, res) {
+  return sendSuccess(res, await lateService.escalateLate(id(req), req.validated.body, ctx(req)));
+}
+export async function settleLate(req, res) {
+  return sendSuccess(res, await lateService.settleLate(id(req), req.validated.body, ctx(req)));
 }

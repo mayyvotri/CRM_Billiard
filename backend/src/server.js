@@ -6,6 +6,7 @@ import { startRedemptionExpiryJob } from './jobs/redemption-expiry.job.js';
 import { startReportScheduleJob } from './jobs/report-schedule.job.js';
 import { startTierDowngradeJob } from './jobs/tier-downgrade.job.js';
 import { startAlertJob } from './jobs/alert.job.js';
+import { startLateRequestJob } from './services/lateRequest.service.js';
 import { startShiftSwapJob } from './services/shiftSwap.service.js';
 import { initRealtime } from './sockets/index.js';
 
@@ -32,6 +33,8 @@ connectDB()
     startAlertJob();
     // Đổi ca quá hạn duyệt → huỷ, lịch giữ nguyên
     startShiftSwapJob();
+    // Xin đến trễ: quá giờ xin mà chưa đến → báo quản lý
+    startLateRequestJob();
   })
   .catch((err) => {
     console.error('Không kết nối được MongoDB:', err.message);

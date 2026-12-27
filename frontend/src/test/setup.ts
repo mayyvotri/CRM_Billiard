@@ -29,6 +29,9 @@ const defaultHandlers = [
       data: { weekStart: '2026-12-28', weekEnd: '2027-01-03', opensAt: '2026-12-20T17:00:00.000Z', closesAt: '2026-12-26T17:00:00.000Z', status: 'NOT_OPEN', days: [], mine: { count: 0, minutes: 0, untilCloseCount: 0 } },
     }),
   ),
+  // Xin đến trễ (Dashboard nhân viên, Lịch làm việc, Quản lý chấm công): mặc định không có gì (ẩn khối)
+  http.get('/api/v1/roster/late', () => HttpResponse.json({ success: true, data: { shifts: [], items: [], support: [], rules: { noticeHours: 6, maxMinutes: 120 } } })),
+  http.get('/api/v1/roster/late/review', () => HttpResponse.json({ success: true, data: [] })),
   // Hạng của tôi (trang chủ khách): mặc định 404 → ẩn thẻ hạng
   http.get('/api/v1/me/tier', () =>
     HttpResponse.json({ success: false, error: { code: 'NOT_FOUND', message: 'Chưa là hội viên' } }, { status: 404 }),
