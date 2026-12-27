@@ -23,6 +23,8 @@ const ShiftSignup = lazy(() => import('./features/staff/ShiftSignup'))
 const RosterWeek = lazy(() => import('./features/admin/RosterWeek'))
 const Payroll = lazy(() => import('./features/admin/Payroll'))
 const ShiftSwap = lazy(() => import('./features/staff/ShiftSwap'))
+const MyTasks = lazy(() => import('./features/staff/MyTasks'))
+const TaskBoard = lazy(() => import('./features/admin/TaskBoard'))
 const MyPay = lazy(() => import('./features/staff/MyPay'))
 const CatalogManager = lazy(() => import('./features/admin/CatalogManager'))
 const CustomerDetail = lazy(() => import('./features/admin/CustomerDetail'))
@@ -301,6 +303,9 @@ export default function App() {
       if (user.role === 'STAFF' && view.page === 'shiftSignup') return <ShiftSignup user={user} onLogout={goLogin} onNavigate={navigate} />
       // Đổi ca với đồng nghiệp (2 bên đồng ý + quản lý duyệt)
       if (user.role === 'STAFF' && view.page === 'shiftSwap') return <ShiftSwap user={user} onLogout={goLogin} onNavigate={navigate} />
+      // Nhiệm vụ: nhân viên nhận việc; chủ quán + quản lý đặt nhiệm vụ, giao và duyệt
+      if (user.role === 'STAFF' && view.page === 'myTasks') return <MyTasks user={user} onLogout={goLogin} onNavigate={navigate} />
+      if (view.page === 'taskBoard' && (user.role === 'BOSS' || user.canManageShifts)) return <TaskBoard user={user} onLogout={goLogin} onNavigate={navigate} />
       // Lương: nhân viên xem lương của mình; chủ quán đặt lương + bảng lương (payroll.manage, mặc định chỉ chủ quán)
       if (user.role === 'STAFF' && view.page === 'myPay') return <MyPay user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'payroll' && user.role === 'BOSS') return <Payroll user={user} onLogout={goLogin} onNavigate={navigate} />

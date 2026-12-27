@@ -54,6 +54,16 @@ describe('Lương của tôi', () => {
     expect(months).toEqual([null])
   })
 
+  it('thưởng nhiệm vụ: cộng vào tổng nhưng ghi riêng; phần chờ duyệt không cộng', async () => {
+    current = month({ bonus: { amount: 10000, pending: 5000, items: [{ id: 't1', name: 'Lau kính', workDate: '2026-12-21', amount: 10000 }] } })
+    renderPage()
+    const sum = await screen.findByRole('region', { name: 'Tạm tính' })
+    expect(sum).toHaveTextContent('230.000đ')
+    expect(sum).toHaveTextContent('Giờ công 220.000đ + thưởng nhiệm vụ 10.000đ')
+    expect(sum).toHaveTextContent('Thưởng chờ đánh giá: 5.000đ (chưa cộng)')
+    expect(screen.getByRole('region', { name: 'Thưởng nhiệm vụ' })).toHaveTextContent('Lau kính · 21/12')
+  })
+
   it('chưa đặt lương → báo hỏi chủ quán; đổi tháng → hỏi đúng tháng', async () => {
     current = month({ wage: null, warnings: ['NO_WAGE'], pending: { open: 0, missingOut: 0, overtimePending: 0, overtimeMinutes: 0 }, items: [] })
     const user = renderPage()

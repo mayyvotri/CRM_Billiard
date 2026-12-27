@@ -8,6 +8,7 @@ import { AppError } from '../utils/AppError.js';
 import { resolvePermissions, staffTypeOf } from '../utils/permissions.js';
 import { storeFilter, storeSettingKey } from '../utils/tenant.js';
 import { payCapOf } from './attendance.service.js';
+import { bonusOf } from './task.service.js';
 
 // Lương theo giờ (Đợt 5, 23/12/2026). Không thêm collection: lương từng người ở staffProfiles.wageHistory,
 // mức chung của quán ở settings storeSettingKey('payrollRates') = { history: [{ effectiveFrom, eveningRate, nightStart, nightEnd }] }.
@@ -19,6 +20,7 @@ import { payCapOf } from './attendance.service.js';
 //   giờ trước đó × "mức ca tối thường" của quán (chưa đặt thì tạm dùng lương của người đó + cảnh báo).
 // - Mức lương lấy theo NGÀY CÔNG (dòng lịch sử mới nhất có effectiveFrom ≤ ngày công): đổi lương không đổi tháng cũ.
 // - Tiền = số nguyên VND, làm tròn theo từng mức (giờ thường, giờ khuya) của từng lượt.
+// - Thưởng nhiệm vụ đã duyệt (bonus, 28/12/2026) tính riêng, không nằm trong summary.amount: tổng nhận = amount + bonus.amount.
 // - Chưa tính: lượt đang làm, quên tan ca (chờ sửa công), phút tăng ca chờ duyệt → báo riêng để chủ quán xử lý.
 
 const MINUTE = 60_000;
@@ -113,7 +115,8 @@ const storeDTO = (h) => (h ? { effectiveFrom: h.effectiveFrom, eveningRate: h.ev
 const wageDTO = (h) => (h ? { effectiveFrom: h.effectiveFrom, hourlyRate: h.hourlyRate, nightShift: !!h.nightShift } : null);
 
 /** Bảng lương 1 người trong 1 tháng (dùng cho chủ quán xem chi tiết và nhân viên xem lương của mình). */
-async function monthOfUser(userId, month, storeHistory, profile, now) {
+async function monthOfUser(userId, month, storeHistory, profile, now, bonuses = null) {
+  const bonus = (bonuses ?? (await bonusOf([userId], month))).get(String(userId)) ?? { amount: 0, pending: 0, items: [] };
   const rows = await Attendance.find({ userId, workDate: { $gte: `${month}-01`, $lte: `${month}-31` } }).sort({ checkInAt: 1 }).lean();
   const items = [];
   const pending = { open: 0, missingOut: 0, overtimePending: 0, overtimeMinutes: 0 };
@@ -153,6 +156,7 @@ async function monthOfUser(userId, month, storeHistory, profile, now) {
     upcomingWage: wageDTO(upcomingOf(profile?.wageHistory, today)),
     store: storeDTO(effectiveAt(storeHistory, asOf)),
     summary: { ...sum, days: new Set(items.filter((i) => i.status === 'CLOSED').map((i) => i.workDate)).size },
+    bonus, // thưởng nhiệm vụ: amount đã duyệt, pending chờ duyệt
     pending,
     warnings: [...warnings],
     items,
@@ -182,9 +186,13 @@ export async function getPayroll({ month } = {}, now = new Date()) {
   assertMonth(month);
   const m = month ?? monthOf(now);
   const today = vnDate(now);
-  const [storeHistory, workedIds] = await Promise.all([loadStoreHistory(), Attendance.distinct('userId', { workDate: { $gte: `${m}-01`, $lte: `${m}-31` } })]);
+  const [storeHistory, bonuses, workedIds] = await Promise.all([
+    loadStoreHistory(),
+    bonusOf(null, m),
+    Attendance.distinct('userId', { workDate: { $gte: `${m}-01`, $lte: `${m}-31` } }),
+  ]);
   const users = await User.find(
-    { ...storeFilter(), role: 'STAFF', $or: [{ _id: { $in: workedIds } }, { status: 'ACTIVE', staffType: { $ne: 'COUNTER' } }] },
+    { ...storeFilter(), role: 'STAFF', $or: [{ _id: { $in: [...workedIds, ...bonuses.keys()] } }, { status: 'ACTIVE', staffType: { $ne: 'COUNTER' } }] },
     { fullName: 1, status: 1, role: 1, staffType: 1, permissions: 1, revokedPermissions: 1 },
   )
     .sort({ fullName: 1 })
@@ -194,7 +202,7 @@ export async function getPayroll({ month } = {}, now = new Date()) {
   const rows = [];
   for (const u of users) {
     const p = profileOf.get(String(u._id));
-    const mo = await monthOfUser(u._id, m, storeHistory, p, now);
+    const mo = await monthOfUser(u._id, m, storeHistory, p, now, bonuses);
     rows.push({
       id: String(u._id),
       fullName: u.fullName ?? null,
@@ -206,6 +214,7 @@ export async function getPayroll({ month } = {}, now = new Date()) {
       wage: wageDTO(effectiveAt(p?.wageHistory, today)),
       upcomingWage: mo.upcomingWage,
       summary: mo.summary,
+      bonus: { amount: mo.bonus.amount, pending: mo.bonus.pending },
       pending: mo.pending,
       warnings: mo.warnings,
     });
@@ -219,6 +228,7 @@ export async function getPayroll({ month } = {}, now = new Date()) {
       staff: rows.filter((r) => r.summary.minutes > 0).length,
       minutes: rows.reduce((n, r) => n + r.summary.minutes, 0),
       amount: rows.reduce((n, r) => n + r.summary.amount, 0),
+      bonus: rows.reduce((n, r) => n + r.bonus.amount, 0),
       noWage: rows.filter((r) => r.warnings.includes('NO_WAGE')).length,
       pending: rows.reduce((n, r) => n + r.pending.missingOut + r.pending.overtimePending, 0),
     },

@@ -15,6 +15,7 @@ info:
     - Làm tròn theo từng mức (giờ thường, giờ khuya) của từng lượt.
     - Chưa tính (báo trong `pending`): lượt đang làm, quên tan ca (chờ sửa công), phút tăng ca chờ duyệt.
     - Chưa đặt lương cho ngày công → `amount: null` cho lượt đó, cảnh báo `NO_WAGE`.
+    - Thưởng nhiệm vụ đã duyệt (tasks.yaml) nằm riêng ở `bonus`, **không** gộp vào `summary.amount`: tổng nhận = `summary.amount + bonus.amount`.
 
     **Quyền:** `payroll.manage` (mặc định chỉ chủ quán; tài khoản Nhân viên kể cả quản lý không dùng được quyền này).
     Nhân viên (tài khoản loại Nhân viên) chỉ xem `/payroll/me`. Mọi response có `Cache-Control: no-store`.
@@ -122,9 +123,18 @@ components:
     Summary:
       type: object
       properties: { minutes: { type: integer }, dayMinutes: { type: integer }, nightMinutes: { type: integer }, amount: { type: integer }, days: { type: integer } }
+    Bonus:
+      type: object
+      description: Thưởng nhiệm vụ. amount đã duyệt, pending chờ duyệt (chưa tính)
+      properties: { amount: { type: integer }, pending: { type: integer } }
     PayMonth:
       type: object
       properties:
+        bonus:
+          allOf:
+            - $ref: '#/components/schemas/Bonus'
+            - type: object
+              properties: { items: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string }, workDate: { type: string }, amount: { type: integer } } } } }
         month: { type: string }
         wage: { $ref: '#/components/schemas/Wage' }
         upcomingWage: { $ref: '#/components/schemas/Wage' }
@@ -203,8 +213,9 @@ components:
                   wage: { $ref: '#/components/schemas/Wage' }
                   upcomingWage: { $ref: '#/components/schemas/Wage' }
                   summary: { $ref: '#/components/schemas/Summary' }
+                  bonus: { $ref: '#/components/schemas/Bonus' }
                   pending: { $ref: '#/components/schemas/Pending' }
                   warnings: { type: array, items: { type: string } }
             totals:
               type: object
-              properties: { staff: { type: integer }, minutes: { type: integer }, amount: { type: integer }, noWage: { type: integer }, pending: { type: integer } }
+              properties: { staff: { type: integer }, minutes: { type: integer }, amount: { type: integer }, bonus: { type: integer }, noWage: { type: integer }, pending: { type: integer } }

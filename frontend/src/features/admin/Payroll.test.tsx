@@ -52,6 +52,16 @@ describe('Lương nhân viên', () => {
     expect(nav).toHaveBeenCalledWith('shiftBoard')
   })
 
+  it('thưởng nhiệm vụ cộng vào từng người và tổng tháng', async () => {
+    const base = payroll()
+    current = payroll({ rows: [row({ bonus: { amount: 10000, pending: 0 } })], totals: { ...base.totals, bonus: 10000 } })
+    renderPage()
+    const total = await screen.findByRole('region', { name: 'Tổng tháng' })
+    expect(total).toHaveTextContent('230.000đ')
+    expect(total).toHaveTextContent('Gồm 10.000đ thưởng nhiệm vụ')
+    expect(screen.getByRole('listitem', { name: 'Trần Khoa' })).toHaveTextContent('thưởng nhiệm vụ 10.000đ')
+  })
+
   it('đặt lương: gửi mức, nhân viên khuya, ngày áp dụng; lỗi máy chủ hiện trong hộp', async () => {
     let body: Record<string, unknown> = {}
     let fail = true

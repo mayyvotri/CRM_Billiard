@@ -1,0 +1,376 @@
+openapi: 3.1.0
+info:
+  title: Điểm Hẹn CRM – Nhiệm vụ của nhân viên
+  version: 1.0.0
+  description: |
+    Quản lý / chủ quán đặt nhiệm vụ, nhân viên nhận bằng ca của mình, duyệt xong thì thưởng vào lương (28/12/2026).
+
+    - **Nhiệm vụ** (template) lặp `DAILY` / `WEEKLY` / `ONCE`; mỗi kỳ hệ thống sinh 1 **việc** (task). Thưởng là VND cho **mỗi người**.
+    - Nhận việc bằng 1 ca của mình (trong 7 ngày tới). Người nhận đầu tiên khoá ca, những người sau phải **cùng ca** (`NOT_SAME_SHIFT`).
+    - Tự nguyện (`mandatory: false`): mở tới khi có người làm, chưa xong thì không sinh việc mới. Sau 3 ngày chưa đủ người → bắt buộc
+      (`mandatory: true`, `overdueFrom`), vẫn giữ tiền thưởng, báo quản lý. Mỗi người nhận tối đa `maxPerDay` việc tự nguyện mỗi ngày (`TASK_LIMIT`).
+    - Nhiệm vụ chung (`positionId: null`) hoặc riêng 1 khu vực (vị trí trong Thiết lập ca), có thể chỉ cho 1 ca mẫu (`shiftTemplateId`).
+    - Việc bắt buộc được **tự chia** từ 5h sáng (`auto: true`): đúng khu vực, cùng ca, ưu tiên người đang ít việc nhất trong ngày rồi trong tháng;
+      trừ `excludedIds`, người vừa bị gỡ khỏi việc, và người chưa vào ca dù ca đã bắt đầu. Không đủ người cùng ca thì để quản lý giao.
+    - Bắt buộc ngay từ đầu: hạn trong ngày / trong tuần (`toDate`), 6h sáng hôm sau không ai làm → `MISSED`.
+    - Báo xong cần đủ người (`NOT_ENOUGH_PEOPLE`) và đã vào ca (`NOT_CHECKED_IN`). Mọi việc đều chờ quản lý đánh giá `percent` 0–100: tiền nhận = floor(thưởng × % / 100), 0% = huỷ thưởng. Không tự duyệt việc của mình.
+    - Hết ca 2 tiếng chưa báo xong: việc bắt buộc ghi vào `misses` (`MISSED`, tính 0% vào chỉ tiêu tháng) nếu đủ người và người đó có đi làm ca đó;
+      việc tự nguyện, vắng ca hoặc không còn trong ca → trả lại, không tính. Việc bắt buộc mở lại cho ca sau trong hạn.
+    - Không làm kịp (`/excuse`, 1 lần mỗi việc): quản lý đồng ý → `EXCUSED`, không tính chỉ tiêu; không đồng ý → vẫn phải làm.
+    - Chỉ tiêu `rate` = trung bình % các việc bắt buộc, `MISSED` = 0%.
+    - Thưởng đã duyệt tính vào lương theo tháng của ngày làm ca (`bonus` trong payroll.yaml).
+    - Có thay đổi → Socket.IO `task:changed` tới mọi tài khoản của quán.
+
+    **Quyền:** `/tasks/me`, take, return, report: tài khoản loại Nhân viên. Còn lại: `shift.manage` (chủ quán, quản lý).
+servers: [{ url: /api/v1 }]
+security: [{ bearerAuth: [] }]
+tags: [{ name: Tasks }]
+paths:
+  /tasks/me:
+    get:
+      tags: [Tasks]
+      operationId: getMyTasks
+      summary: Việc của tôi, việc bắt buộc trong ca, việc nhận được, thưởng tháng này
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MyTasksResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /tasks/{id}/take:
+    post:
+      tags: [Tasks]
+      operationId: takeTask
+      summary: Nhận việc bằng 1 ca của mình (NOT_IN_SHIFT, NOT_SAME_SHIFT, SHIFT_NOT_FIT, NOT_IN_AREA, ALREADY_TAKEN, TASK_FULL, TASK_LIMIT, TASK_CLOSED)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [shiftId], properties: { shiftId: { type: string } } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MyTasksResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/{id}/return:
+    post:
+      tags: [Tasks]
+      operationId: returnTask
+      summary: Trả lại việc tự nhận, chưa báo xong (ASSIGNED, MANDATORY_STARTED, ALREADY_REPORTED, NOT_TAKEN)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MyTasksResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/{id}/report:
+    post:
+      tags: [Tasks]
+      operationId: reportTask
+      summary: Báo đã làm xong (NOT_ENOUGH_PEOPLE, NOT_CHECKED_IN, ALREADY_REPORTED, NOT_TAKEN)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MyTasksResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/{id}/excuse:
+    post:
+      tags: [Tasks]
+      operationId: excuseTask
+      summary: Báo không làm kịp, xin quản lý bỏ qua (NOT_MANDATORY, EXCUSE_USED, ALREADY_REPORTED, NOT_TAKEN)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [reason], properties: { reason: { type: string, minLength: 3, maxLength: 300 } } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MyTasksResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/stats:
+    get:
+      tags: [Tasks]
+      operationId: getTaskStats
+      summary: 'Chỉ tiêu hoàn thành theo tháng: từng nhân viên, từng ca'
+      parameters: [{ name: month, in: query, required: false, schema: { type: string, example: '2026-12' } }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/StatsResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /tasks/settings:
+    put:
+      tags: [Tasks]
+      operationId: saveTaskSettings
+      summary: Số việc tự nguyện tối đa mỗi ngày + người không được chia việc bắt buộc
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BoardResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /tasks/board:
+    get:
+      tags: [Tasks]
+      operationId: getTaskBoard
+      summary: Việc đang mở, việc đã đóng 14 ngày qua, danh sách nhiệm vụ
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BoardResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /tasks/templates:
+    post:
+      tags: [Tasks]
+      operationId: createTaskTemplate
+      summary: Thêm nhiệm vụ (DATE_PAST, TEMPLATE_LIMIT)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TemplateInput' } } } }
+      responses:
+        '201': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BoardResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/templates/{id}:
+    put:
+      tags: [Tasks]
+      operationId: updateTaskTemplate
+      summary: Sửa nhiệm vụ. Việc chưa ai nhận theo nội dung mới, việc đã có người nhận giữ nguyên
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TemplateInput' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BoardResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Tasks]
+      operationId: archiveTaskTemplate
+      summary: Bỏ nhiệm vụ (lưu trữ). Việc đã có người nhận vẫn làm tiếp và tính thưởng
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BoardResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /tasks/{id}/candidates:
+    get:
+      tags: [Tasks]
+      operationId: listTaskCandidates
+      summary: Các ca dùng được và nhân viên từng ca để giao việc
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CandidatesResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/{id}/assign:
+    post:
+      tags: [Tasks]
+      operationId: assignTask
+      summary: Giao việc cho 1 người trong ca (người đó không tự trả lại được)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [userId, shiftId], properties: { userId: { type: string }, shiftId: { type: string } } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BoardResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/{id}/takers/{userId}:
+    delete:
+      tags: [Tasks]
+      operationId: unassignTask
+      summary: Bỏ 1 người khỏi việc, chưa được duyệt (NOT_TAKEN)
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/UserId' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BoardResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/{id}/takers/{userId}/approve:
+    post:
+      tags: [Tasks]
+      operationId: approveTask
+      summary: Đánh giá % hoàn thành, thưởng × % vào lương; percent 0 phải có note (ALREADY_REVIEWED; 403 khi tự duyệt)
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/UserId' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [percent], properties: { percent: { type: integer, minimum: 0, maximum: 100 }, note: { type: [string, 'null'], maxLength: 300 } } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BoardResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/{id}/takers/{userId}/reject:
+    post:
+      tags: [Tasks]
+      operationId: rejectTask
+      summary: Chưa đạt, yêu cầu làm lại khi còn ca (SHIFT_OVER, ALREADY_REVIEWED)
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/UserId' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [note], properties: { note: { type: string, minLength: 3, maxLength: 300 } } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BoardResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/{id}/takers/{userId}/excuse/approve:
+    post:
+      tags: [Tasks]
+      operationId: approveTaskExcuse
+      summary: Đồng ý bỏ qua, không tính vào chỉ tiêu (ALREADY_REVIEWED)
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/UserId' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BoardResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/{id}/takers/{userId}/excuse/reject:
+    post:
+      tags: [Tasks]
+      operationId: rejectTaskExcuse
+      summary: Không đồng ý, vẫn phải làm (ALREADY_REVIEWED)
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/UserId' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [note], properties: { note: { type: string, minLength: 3, maxLength: 300 } } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BoardResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    UserId: { name: userId, in: path, required: true, schema: { type: string } }
+  responses:
+    Error:
+      description: Lỗi. Mã chi tiết ở error.details[0].reason
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success: { type: boolean, example: false }
+              error: { type: object, properties: { code: { type: string, example: INVALID_STATE }, message: { type: string }, details: { type: array, items: { type: object } } } }
+  schemas:
+    TemplateInput:
+      type: object
+      additionalProperties: false
+      required: [name, mandatory, repeat, reward, needed]
+      properties:
+        name: { type: string, maxLength: 80, example: Lau kính }
+        description: { type: [string, 'null'], maxLength: 500 }
+        mandatory: { type: boolean, example: false }
+        repeat: { type: string, enum: [DAILY, WEEKLY, ONCE] }
+        date: { type: [string, 'null'], description: 'YYYY-MM-DD, bắt buộc khi ONCE' }
+        reward: { type: integer, minimum: 0, example: 5000, description: VND cho mỗi người }
+        needed: { type: integer, minimum: 1, maximum: 10, example: 2 }
+        positionId: { type: [string, 'null'], description: Khu vực riêng; null = chung }
+        shiftTemplateId: { type: [string, 'null'], description: Chỉ ca này; null = ca nào cũng được }
+    Settings:
+      type: object
+      additionalProperties: false
+      required: [maxPerDay, excludedIds]
+      properties: { maxPerDay: { type: integer, minimum: 1, maximum: 20, default: 3 }, excludedIds: { type: array, items: { type: string } } }
+    Named:
+      type: object
+      properties: { id: { type: string }, name: { type: string } }
+    Stat:
+      type: object
+      properties: { done: { type: integer }, missed: { type: integer }, excused: { type: integer }, rate: { type: [integer, 'null'] }, extra: { type: integer, description: Việc tự nguyện đã làm } }
+    Template:
+      allOf: [{ $ref: '#/components/schemas/TemplateInput' }, { type: object, properties: { id: { type: string }, positionName: { type: [string, 'null'] }, shiftTemplateName: { type: [string, 'null'] } } }]
+    Shift:
+      type: object
+      properties: { id: { type: string }, name: { type: string }, date: { type: string }, startAt: { type: string, format: date-time }, endAt: { type: [string, 'null'], format: date-time } }
+    Taker:
+      type: object
+      properties:
+        id: { type: string }
+        fullName: { type: [string, 'null'] }
+        status: { type: string, enum: [TAKEN, REPORTED, APPROVED, EXCUSE] }
+        auto: { type: boolean, description: Hệ thống chia }
+        percent: { type: [integer, 'null'] }
+        amount: { type: [integer, 'null'], description: Tiền thưởng sau đánh giá }
+        excuseReason: { type: [string, 'null'] }
+        assigned: { type: boolean, description: Quản lý giao hoặc hệ thống chia }
+        reportedAt: { type: [string, 'null'], format: date-time }
+        note: { type: [string, 'null'], description: Lý do cần làm lại }
+        mine: { type: boolean }
+    Task:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        repeat: { type: string, enum: [DAILY, WEEKLY, ONCE] }
+        reward: { type: integer }
+        needed: { type: integer }
+        left: { type: integer }
+        staffed: { type: boolean, description: Đủ người để báo xong }
+        position: { oneOf: [{ $ref: '#/components/schemas/Named' }, { type: 'null' }] }
+        onlyShift: { oneOf: [{ $ref: '#/components/schemas/Named' }, { type: 'null' }] }
+        misses:
+          type: array
+          items: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] }, state: { type: string, enum: [MISSED, EXCUSED] }, shiftName: { type: [string, 'null'] }, shiftDate: { type: string }, reason: { type: [string, 'null'] }, mine: { type: boolean } } }
+        mandatory: { type: boolean }
+        overdueFrom: { type: [string, 'null'] }
+        becomesMandatoryOn: { type: [string, 'null'] }
+        fromDate: { type: string }
+        toDate: { type: [string, 'null'] }
+        status: { type: string, enum: [OPEN, DONE, MISSED, CANCELLED] }
+        shift: { type: [object, 'null'], properties: { id: { type: string }, name: { type: string }, date: { type: string } } }
+        takers: { type: array, items: { $ref: '#/components/schemas/Taker' } }
+        closedAt: { type: [string, 'null'], format: date-time }
+    MyTask:
+      allOf: [{ $ref: '#/components/schemas/Task' }, { type: object, properties: { myShifts: { type: array, items: { $ref: '#/components/schemas/Shift' } } } }]
+    MyTasksResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            mine: { type: array, items: { $ref: '#/components/schemas/MyTask' } }
+            mandatory: { type: array, items: { $ref: '#/components/schemas/MyTask' } }
+            available: { type: array, items: { $ref: '#/components/schemas/MyTask' } }
+            done: { type: array, items: { $ref: '#/components/schemas/Task' } }
+            stats: { $ref: '#/components/schemas/Stat' }
+            rules: { type: object, properties: { maxPerDay: { type: integer }, reportGraceHours: { type: integer } } }
+            bonus: { type: object, properties: { month: { type: string }, amount: { type: integer }, pending: { type: integer } } }
+    BoardResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            open: { type: array, items: { $ref: '#/components/schemas/Task' } }
+            closed: { type: array, items: { $ref: '#/components/schemas/Task' } }
+            templates: { type: array, items: { $ref: '#/components/schemas/Template' } }
+            settings: { $ref: '#/components/schemas/Settings' }
+            staff: { type: array, items: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } } }
+            positions: { type: array, items: { $ref: '#/components/schemas/Named' } }
+            shiftTemplates: { type: array, items: { $ref: '#/components/schemas/Named' } }
+            rules: { type: object, properties: { mandatoryAfterDays: { type: integer } } }
+    StatsResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            month: { type: string }
+            nobody: { type: integer, description: Số việc bắt buộc hết hạn mà chưa xong }
+            rows:
+              type: array
+              items:
+                allOf: [{ $ref: '#/components/schemas/Stat' }, { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] }, bonus: { type: integer } } }]
+            shifts: { type: array, items: { type: object, properties: { name: { type: string }, done: { type: integer }, missed: { type: integer }, excused: { type: integer } } } }
+    CandidatesResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/Shift'
+              - type: object
+                properties: { staff: { type: array, items: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } } } }

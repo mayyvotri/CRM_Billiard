@@ -9,6 +9,7 @@ import { fmtTime, vnDateKey } from '../customer/format'
 import { AttendanceReview } from './AttendanceRequests'
 import { LateReview } from './LateArrival'
 import { DoubleReview, SwapReview } from './ShiftSwap'
+import TaskReview from './TaskReview'
 import { DAY_STATUS, fmtOvertime, fmtRange } from './workFormat'
 
 // Dashboard quản lý (23/12/2026): phần chỉ quản lý (nhân viên có quyền shift.manage) thấy trên Dashboard của mình.
@@ -30,7 +31,8 @@ export default function ManagerToday({ meId, onLogout, onOpenBoard }: Props) {
   const [swaps, setSwaps] = useState(0) // yêu cầu đổi ca chờ duyệt
   const [doubles, setDoubles] = useState(0) // yêu cầu làm 2 ca trong ngày chờ duyệt
   const [lates, setLates] = useState(0) // đơn xin đến trễ còn phải xử lý
-  const others = swaps + doubles + lates
+  const [tasks, setTasks] = useState(0) // nhiệm vụ đã báo xong, chờ duyệt
+  const others = swaps + doubles + lates + tasks
   const s = board.data?.summary
 
   const tiles: { label: string; icon: string; value: number | null; alert?: boolean }[] = [
@@ -72,6 +74,7 @@ export default function ManagerToday({ meId, onLogout, onOpenBoard }: Props) {
       <LateReview onLogout={onLogout} onPending={setLates} />
       <DoubleReview onLogout={onLogout} onPending={setDoubles} />
       <SwapReview onLogout={onLogout} onPending={setSwaps} />
+      <TaskReview onLogout={onLogout} onPending={setTasks} />
       <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-2">
         <section aria-label="Nhân viên hôm nay" className={cardCls}>
           <h2 className="mb-space-md text-headline-sm text-on-surface">Nhân viên hôm nay</h2>

@@ -8,6 +8,7 @@ import { startTierDowngradeJob } from './jobs/tier-downgrade.job.js';
 import { startAlertJob } from './jobs/alert.job.js';
 import { startLateRequestJob } from './services/lateRequest.service.js';
 import { startShiftSwapJob } from './services/shiftSwap.service.js';
+import { startTaskJob } from './services/task.service.js';
 import { initRealtime } from './sockets/index.js';
 
 const PORT = process.env.PORT || 5001;
@@ -35,6 +36,8 @@ connectDB()
     startShiftSwapJob();
     // Xin đến trễ: quá giờ xin mà chưa đến → báo quản lý
     startLateRequestJob();
+    // Nhiệm vụ: sinh việc theo ngày / tuần, chuyển bắt buộc sau 3 ngày
+    startTaskJob();
   })
   .catch((err) => {
     console.error('Không kết nối được MongoDB:', err.message);

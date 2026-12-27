@@ -11,7 +11,7 @@ export type Workspace = 'counter' | 'employee'
 
 const PAGES: Record<Workspace, AdminPage[]> = {
   counter: ['staffDashboard', 'counterScan', 'customers', 'rewards', 'points'],
-  employee: ['employeeDashboard', 'myAttendance', 'mySchedule', 'shiftSignup', 'shiftSwap', 'myPay'],
+  employee: ['employeeDashboard', 'myAttendance', 'mySchedule', 'shiftSignup', 'shiftSwap', 'myTasks', 'myPay'],
 }
 const HOME: Record<Workspace, AdminPage> = { counter: 'staffDashboard', employee: 'employeeDashboard' }
 const SHARED_PAGES: AdminPage[] = ['notifications', 'profile']
@@ -28,5 +28,5 @@ export const isStaffManager = (user: StaffLike) => workspaceOfUser(user) === 'em
 export const staffCanOpen = (user: StaffLike, page: AdminPage) =>
   SHARED_PAGES.includes(page) ||
   PAGES[workspaceOfUser(user)].includes(page) ||
-  ((page === 'shiftBoard' || page === 'rosterSetup' || page === 'rosterWeek') && isShiftManager(user)) ||
+  ((page === 'shiftBoard' || page === 'rosterSetup' || page === 'rosterWeek' || page === 'taskBoard') && isShiftManager(user)) ||
   (page === 'staff' && isStaffManager(user))

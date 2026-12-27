@@ -15,6 +15,7 @@ import ClockDialog from './ClockDialog'
 import type { ClockAction } from './ClockDialog'
 import { LatePanel } from './LateArrival'
 import ManagerToday from './ManagerToday'
+import { TaskReminder } from './MyTasks'
 import { SignupReminder } from './ShiftSignup'
 import StaffLayout from './StaffLayout'
 import WeekGrid from './WeekGrid'
@@ -92,6 +93,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
               <h2 className="pt-space-sm text-headline-sm text-on-surface">Công của tôi</h2>
             </>
           )}
+          <TaskReminder onLogout={onLogout} onOpen={() => onNavigate('myTasks')} />
           <LatePanel onLogout={onLogout} />
           <MonthKpis data={history.data} />
           <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-2">

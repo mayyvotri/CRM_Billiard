@@ -6,6 +6,7 @@ import { Icon } from '../../components/Icon'
 import { isPhoneBrowser, promptInstall, useInstallMode } from '../../pwa/installPrompt'
 import { Banner, CancelBtn, FieldError, Modal } from '../admin/adminUi'
 import { genericError } from '../admin/adminUiUtils'
+import { UnfinishedTasks } from './MyTasks'
 
 // Hộp thoại vào ca / tan ca (26/12/2026: bỏ quét mã QR): nối Wi-Fi quán rồi bấm xác nhận.
 // Máy chủ kiểm tra: điện thoại đang dùng Wi-Fi quán đã lưu + là máy đã gắn với tài khoản (api/attendance.ts).
@@ -71,6 +72,7 @@ function ClockConfirm({ action, onClose, onDone, onRequested, onLogout }: Props)
       }
     >
       <Banner msg={error} />
+      {action === 'OUT' && <UnfinishedTasks onLogout={onLogout} />}
       {asking && (
         <>
           <p className="text-body-sm text-on-surface-variant">Quản lý duyệt xong mới tính công, giờ vào ca tính từ lúc bạn gửi. Không được duyệt thì không tính công.</p>

@@ -6,6 +6,8 @@ export type StoreRates = { effectiveFrom: string; eveningRate: number | null; ni
 export type PayWarning = 'NO_WAGE' | 'NO_STORE_RATE'
 export type PayPending = { open: number; missingOut: number; overtimePending: number; overtimeMinutes: number }
 export type PaySummary = { minutes: number; dayMinutes: number; nightMinutes: number; amount: number; days: number }
+/** Thưởng nhiệm vụ: amount đã duyệt, pending chờ duyệt. Thiếu khi máy chủ còn bản cũ */
+export type PayBonus = { amount: number; pending: number }
 export type PayItem = {
   id: string
   workDate: string
@@ -26,7 +28,8 @@ export type PayMonth = {
   wage: Wage | null
   upcomingWage: Wage | null
   store: StoreRates | null
-  summary: PaySummary
+  summary: PaySummary // chỉ tiền giờ công; tổng nhận = summary.amount + bonus.amount
+  bonus?: PayBonus & { items: { id: string; name: string; workDate: string; percent?: number; amount: number }[] }
   pending: PayPending
   warnings: PayWarning[]
   items: PayItem[]
@@ -43,6 +46,7 @@ export type PayrollRow = {
   wage: Wage | null
   upcomingWage: Wage | null
   summary: PaySummary
+  bonus?: PayBonus
   pending: PayPending
   warnings: PayWarning[]
 }
@@ -50,7 +54,7 @@ export type Payroll = {
   month: string
   store: { current: StoreRates | null; upcoming: StoreRates | null; defaults: { nightStart: string; nightEnd: string } }
   rows: PayrollRow[]
-  totals: { staff: number; minutes: number; amount: number; noWage: number; pending: number }
+  totals: { staff: number; minutes: number; amount: number; bonus?: number; noWage: number; pending: number }
 }
 
 const q = (month?: string) => (month ? `?month=${month}` : '')

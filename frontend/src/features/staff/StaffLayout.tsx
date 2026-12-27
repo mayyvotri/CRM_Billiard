@@ -62,7 +62,7 @@ const EMPLOYEE_GROUPS: NavGroup[] = [
       { label: 'Lịch làm việc', icon: 'calendar_month', page: 'mySchedule' },
       { label: 'Đăng ký lịch', icon: 'event_available', page: 'shiftSignup' },
       { label: 'Đổi ca', icon: 'swap_horiz', page: 'shiftSwap' },
-      { label: 'Nhiệm vụ', icon: 'task_alt', soon: PREPARING },
+      { label: 'Nhiệm vụ', icon: 'task_alt', page: 'myTasks' },
     ],
   },
   {
@@ -100,6 +100,7 @@ function managerNav(staffAccounts: boolean) {
       { label: 'Quản lý chấm công', icon: 'manage_history', page: 'shiftBoard' },
       { label: 'Xếp lịch tuần', icon: 'event_note', page: 'rosterWeek' },
       { label: 'Thiết lập ca', icon: 'tune', page: 'rosterSetup' },
+      { label: 'Quản lý nhiệm vụ', icon: 'assignment', page: 'taskBoard' },
       ...(staffAccounts ? [{ label: 'Tài khoản nhân viên', icon: 'manage_accounts', page: 'staff' as const }] : []),
     ],
   }

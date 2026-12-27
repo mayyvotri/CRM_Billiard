@@ -101,7 +101,8 @@ export default function Payroll({ user, onLogout, onNavigate }: Props) {
             </section>
             <section aria-label="Tổng tháng" className={`${card} space-y-space-xs`}>
               <p className="text-caption font-semibold text-on-surface-variant">Tổng tạm tính tháng {fmtMonth(data.month)}</p>
-              <p className="text-headline-xl font-bold text-on-surface">{fmtVnd(data.totals.amount)}</p>
+              <p className="text-headline-xl font-bold text-on-surface">{fmtVnd(data.totals.amount + (data.totals.bonus ?? 0))}</p>
+              {!!data.totals.bonus && <p className="text-caption text-on-surface">Gồm {fmtVnd(data.totals.bonus)} thưởng nhiệm vụ</p>}
               <p className="text-body-sm text-on-surface">
                 {data.totals.staff} người có công · {fmtDuration(data.totals.minutes)} công
               </p>
@@ -137,9 +138,10 @@ export default function Payroll({ user, onLogout, onNavigate }: Props) {
                       {fmtDuration(r.summary.minutes)} công
                       {r.summary.nightMinutes > 0 && ` (khuya ${fmtDuration(r.summary.nightMinutes)})`}
                       {r.pending.missingOut + r.pending.overtimePending > 0 && ` · ${r.pending.missingOut + r.pending.overtimePending} lượt chưa tính`}
+                      {!!r.bonus?.amount && ` · thưởng nhiệm vụ ${fmtVnd(r.bonus.amount)}`}
                     </p>
                   </div>
-                  <p className="text-body-lg font-bold text-on-surface">{fmtVnd(r.summary.amount)}</p>
+                  <p className="text-body-lg font-bold text-on-surface">{fmtVnd(r.summary.amount + (r.bonus?.amount ?? 0))}</p>
                   <div className="flex gap-space-xs">
                     <button type="button" aria-label={`Đặt lương ${label(r)}`} disabled={!r.hasProfile} onClick={() => setEditWage(r)} className={softBtn}>
                       <Icon name="payments" size={16} /> Đặt lương

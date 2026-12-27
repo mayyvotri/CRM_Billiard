@@ -35,7 +35,7 @@ export default function MyPay({ user, onLogout, onNavigate }: Props) {
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
         <div>
           <h1 className="text-headline-lg tracking-tight text-on-surface">Lương của tôi</h1>
-          <p className="mt-1 text-body-sm text-on-surface-variant">Tạm tính theo giờ chấm công, chưa gồm thưởng, phạt hay ứng lương.</p>
+          <p className="mt-1 text-body-sm text-on-surface-variant">Tạm tính theo giờ chấm công và thưởng nhiệm vụ đã duyệt, chưa gồm phạt hay ứng lương.</p>
         </div>
         {shown && <MonthStepper month={shown} onChange={setMonth} />}
         <Banner msg={error} />
@@ -67,11 +67,18 @@ export function MonthStepper({ month, onChange }: { month: string; onChange: (m:
 /** Tổng + cảnh báo + từng ngày của 1 tháng (dùng ở màn nhân viên và hộp chi tiết của chủ quán). */
 export function PayMonthView({ data, self = true }: { data: PayMonth; self?: boolean }) {
   const s = data.summary
+  const bonus = data.bonus
   return (
     <>
       <section aria-label="Tạm tính" className={`${card} space-y-space-sm`}>
         <p className="text-caption font-semibold text-on-surface-variant">Tạm tính tháng {fmtMonth(data.month)}</p>
-        <p className="text-headline-xl font-bold text-on-surface">{fmtVnd(s.amount)}</p>
+        <p className="text-headline-xl font-bold text-on-surface">{fmtVnd(s.amount + (bonus?.amount ?? 0))}</p>
+        {!!bonus?.amount && (
+          <p className="text-body-sm text-on-surface">
+            Giờ công {fmtVnd(s.amount)} + thưởng nhiệm vụ {fmtVnd(bonus.amount)}
+          </p>
+        )}
+        {!!bonus?.pending && <p className="text-caption text-on-surface-variant">Thưởng chờ đánh giá: {fmtVnd(bonus.pending)} (chưa cộng)</p>}
         <p className="text-body-sm text-on-surface">
           {fmtDuration(s.minutes)} công · {s.days} ngày
           {s.nightMinutes > 0 && (
@@ -107,6 +114,21 @@ export function PayMonthView({ data, self = true }: { data: PayMonth; self?: boo
           </ul>
         )}
       </section>
+      {!!bonus?.items.length && (
+        <section aria-label="Thưởng nhiệm vụ" className={`${card} space-y-space-sm`}>
+          <h2 className="text-body-lg font-bold text-on-surface">Thưởng nhiệm vụ</h2>
+          <ul className="divide-y divide-surface-container">
+            {bonus.items.map((b) => (
+              <li key={b.id} className="flex justify-between gap-space-md py-space-xs text-body-sm text-on-surface">
+                <span>
+                  {b.name} <span className="text-on-surface-variant">· {dayMonth(b.workDate)}{b.percent != null && b.percent < 100 && ` · hoàn thành ${b.percent}%`}</span>
+                </span>
+                <b>{fmtVnd(b.amount)}</b>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </>
   )
 }
