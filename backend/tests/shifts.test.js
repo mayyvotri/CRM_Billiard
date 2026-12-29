@@ -6,6 +6,7 @@ import { startTestDB, stopTestDB, clearDB, signToken } from './setup.js';
 import app from '../src/app.js';
 import { AuditLog } from '../src/models/AuditLog.js';
 import { Invoice } from '../src/models/Invoice.js';
+import { Notification } from '../src/models/Notification.js';
 import { Shift } from '../src/models/Shift.js';
 import { User } from '../src/models/User.js';
 
@@ -62,12 +63,25 @@ describe('Ca làm việc & kết ca (UC-70, UC-B03)', () => {
     assert.equal(s.body.data.status, 'SCHEDULED');
     assert.equal((await api('post', '/', staff, { name: 'Ca x', startAt: start.toISOString(), plannedEndAt: start.toISOString(), staffIds: [] })).status, 403);
 
+    const added = await Notification.findOne({ userId: staff._id, referenceType: 'WORK_SHIFT' }).lean();
+    assert.equal(added.title, 'Bạn được xếp thêm ca');
+    assert.match(added.message, /Ca tối/);
+
     const opened = await api('post', '/open', staff, {});
     assert.equal(opened.body.data.shift.id, s.body.data.id);
     assert.equal(opened.body.data.shift.name, 'Ca tối');
     assert.equal(await Shift.countDocuments(), 1);
     // Ca đã mở không huỷ được
     assert.equal((await api('delete', `/${s.body.data.id}`, boss)).status, 409);
+  });
+
+  it('huỷ ca đã xếp → báo nhân viên trong ca; ca đã qua thì không báo', async () => {
+    const mk = (offset) => Shift.create({ shiftDate: '2026-12-28', name: 'Ca tối', startAt: new Date(Date.now() + offset), plannedEndAt: new Date(Date.now() + offset + 8 * HOUR), staffIds: [staff._id], status: 'SCHEDULED', scheduledBy: boss._id });
+    const [next, past] = [await mk(HOUR), await mk(-30 * HOUR)];
+    assert.equal((await api('delete', `/${past._id}`, boss)).status, 200);
+    assert.equal(await Notification.countDocuments({ userId: staff._id }), 0);
+    assert.equal((await api('delete', `/${next._id}`, boss)).status, 200);
+    assert.equal((await Notification.findOne({ userId: staff._id }).lean()).title, 'Ca làm của bạn đã bị huỷ');
   });
 
   it('xếp ca: giờ kết thúc trước giờ bắt đầu / nhân viên không tồn tại → 400', async () => {

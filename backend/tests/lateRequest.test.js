@@ -19,7 +19,7 @@ import { storeSettingKey } from '../src/utils/tenant.js';
 const at = (t, day = '2026-12-30') => new Date(`${day}T${t}:00+07:00`);
 const NOW = at('08:30');
 const IP = '203.0.113.7';
-const actor = (u) => ({ id: String(u._id), role: u.role, staffType: u.staffType ?? undefined });
+const actor = (u) => ({ id: String(u._id), role: u.role, staffType: u.staffType ?? undefined, permissions: u.permissions });
 const ctx = (u) => ({ actor: actor(u), requestId: 'r1' });
 const reasonIs = (reason) => (e) => e.details?.[0]?.reason === reason;
 const POS = { quay: '6740f1c2a9b3e5d4c2a1aa01', khu: '6740f1c2a9b3e5d4c2a1aa02' };
@@ -46,18 +46,18 @@ describe('Xin đến trễ', () => {
     qSang = await mk('Quản Sáng', { staffType: 'EMPLOYEE', permissions: ['shift.manage'] });
     qToi = await mk('Quản Tối', { staffType: 'EMPLOYEE', permissions: ['shift.manage'] });
     boss = await mk('Chủ quán', { role: 'BOSS' });
-    sang = await roster('Ca sáng', at('08:00'), at('16:00'), [[chi, POS.khu], [binh, POS.quay], [qSang, POS.khu]]);
-    toi = await roster('Ca tối', at('16:00'), at('23:00'), [[an, POS.quay], [dung, POS.khu], [qToi, POS.khu]]);
+    sang = await roster('Ca sáng', at('08:00'), at('16:00'), [[chi, POS.khu], [binh, POS.quay]]);
+    toi = await roster('Ca tối', at('16:00'), at('23:00'), [[an, POS.quay], [dung, POS.khu]]);
     await Setting.create({ _id: storeSettingKey('attendanceWifi'), value: [{ net: `v4:${IP}`, label: 'Wi-Fi quán', addedAt: new Date() }] });
   });
 
-  it('trễ tối đa 2 tiếng → có phép ngay, chỉ báo quản lý ca sáng; ca đó hết trong danh sách, gửi lại 409', async () => {
+  it('trễ tối đa 2 tiếng → có phép ngay, báo mọi quản lý, chủ quán không bị báo; ca đó hết trong danh sách, gửi lại 409', async () => {
     assert.deepEqual((await getMyLate(actor(an), NOW)).shifts.map((s) => [s.name, s.positionName]), [['Ca tối', 'Quầy']]);
     const { items, shifts } = await ask('18:00');
     assert.deepEqual([items[0].status, items[0].lateMinutes, items[0].urgent, items[0].mine], ['APPROVED', 120, false, true]);
     assert.equal(shifts.length, 0);
     assert.deepEqual(await titles(qSang), ['Có người xin đến trễ']);
-    assert.deepEqual([await titles(qToi), await titles(boss)], [[], []]);
+    assert.deepEqual([await titles(qToi), await titles(boss)], [['Có người xin đến trễ'], []]);
     await assert.rejects(ask(), reasonIs('LATE_EXISTS'));
   });
 
@@ -126,27 +126,25 @@ describe('Xin đến trễ', () => {
     await clockAt(binh, 'IN', at('08:00'));
     await clockAt(binh, 'OUT', at('15:58'));
     await ask('17:00', at('15:59'));
-    assert.deepEqual((await listLateReviews(actor(boss), at('15:59')))[0].candidates.map((c) => c.user.fullName).sort(), ['Chi', 'Quản Sáng']);
-    assert.equal((await listLateReviews(actor(boss), at('16:01')))[0].candidates.length, 0); // Chi, Quản Sáng chưa hề vào ca
+    assert.deepEqual((await listLateReviews(actor(boss), at('15:59')))[0].candidates.map((c) => c.user.fullName), ['Chi']);
+    assert.equal((await listLateReviews(actor(boss), at('16:01')))[0].candidates.length, 0); // Chi chưa hề vào ca
   });
 
-  it('ca sáng không có ai → chuyển quản lý tối + chủ quán; quản lý tối tự sắp xếp', async () => {
+  it('ca sáng không có ai → báo quản lý khác + chủ quán; quản lý khác tự sắp xếp', async () => {
     const r = (await ask()).items[0];
     const [v] = await escalateLate(r.id, { note: 'Sáng chỉ có 3 người' }, ctx(qSang), NOW);
     assert.deepEqual([v.escalated, v.escalateNote], [true, 'Sáng chỉ có 3 người']);
-    for (const u of [qToi, boss]) assert.deepEqual(await titles(u), ['Cần bạn sắp xếp người thay']);
+    assert.deepEqual([(await titles(qToi)).at(-1), await titles(boss)], ['Cần bạn sắp xếp người thay', ['Cần bạn sắp xếp người thay']]);
     await assert.rejects(escalateLate(r.id, {}, ctx(qSang), NOW), reasonIs('ALREADY_ESCALATED'));
     const [s] = await settleLate(r.id, { note: 'Dung đứng quầy tạm' }, ctx(qToi), NOW);
     assert.deepEqual([s.settled, s.settleNote], [true, 'Dung đứng quầy tạm']);
   });
 
-  it('không có quản lý ca sáng → báo thẳng quản lý tối + chủ quán; quản lý xin trễ không tự xử lý đơn mình', async () => {
-    await Shift.updateOne({ _id: sang._id }, { $pull: { staffIds: qSang._id } });
+  it('quán không có quản lý → báo chủ quán; quản lý không có lịch nên không xin trễ', async () => {
+    await assert.rejects(ask('17:00', NOW, qToi), (e) => e.code === 'FORBIDDEN');
+    await User.updateMany({ _id: { $in: [qSang._id, qToi._id] } }, { $set: { permissions: [] } });
     await ask();
-    assert.deepEqual([(await titles(qSang)).length, (await titles(qToi)).length, (await titles(boss)).length], [0, 1, 1]);
-    const mine = (await ask('19:00', NOW, qToi)).items[0];
-    assert.equal((await titles(qToi)).length, 1);
-    await assert.rejects(approveLate(mine.id, {}, ctx(qToi), NOW), (e) => e.code === 'FORBIDDEN');
+    assert.deepEqual([await titles(qSang), await titles(qToi), await titles(boss)], [[], [], ['Có người xin đến trễ']]);
   });
 
   it('An đến đúng giờ xin: có phép; Bình được báo, tan ca 17:10 tính đủ công, không cần duyệt tăng ca', async () => {

@@ -7,6 +7,7 @@ import { startReportScheduleJob } from './jobs/report-schedule.job.js';
 import { startTierDowngradeJob } from './jobs/tier-downgrade.job.js';
 import { startAlertJob } from './jobs/alert.job.js';
 import { startLateRequestJob } from './services/lateRequest.service.js';
+import { startPayrollJob } from './services/payroll.service.js';
 import { startShiftSwapJob } from './services/shiftSwap.service.js';
 import { startTaskJob } from './services/task.service.js';
 import { initRealtime } from './sockets/index.js';
@@ -38,6 +39,8 @@ connectDB()
     startLateRequestJob();
     // Nhiệm vụ: sinh việc theo ngày / tuần, chuyển bắt buộc sau 3 ngày
     startTaskJob();
+    // Lương: sáng ngày 1 báo chủ quán + quản lý có bảng lương tháng vừa xong
+    startPayrollJob();
   })
   .catch((err) => {
     console.error('Không kết nối được MongoDB:', err.message);

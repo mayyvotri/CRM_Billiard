@@ -14,6 +14,7 @@ import {
   swapOptionsQuerySchema,
   publishSchema,
   shiftStaffParamsSchema,
+  signupOpenSchema,
   weekQuerySchema,
   createTemplateSchema,
   idParamsSchema,
@@ -25,7 +26,7 @@ import {
 } from '../validators/roster.validator.js';
 
 // Nhóm /roster: lịch tuần (23/12/2026).
-// - Đợt 3: nhân viên (tài khoản loại Nhân viên, service kiểm tra) đăng ký lịch tuần sau từ thứ 2 tới hết thứ 7.
+// - Đợt 3: nhân viên (tài khoản loại Nhân viên, service kiểm tra) đăng ký lịch tuần này khi quản lý mở (PUT /week/signup).
 // - Đợt 2: thiết lập ca mẫu, vị trí, định biên (chủ quán + quản lý: shift.manage).
 // - Đợt 4: chủ quán + quản lý xếp chỗ còn trống, bỏ / đổi người, chốt lịch tuần (shift.manage).
 const router = Router();
@@ -66,6 +67,7 @@ router.post('/double-shifts/:shiftId/:userId/reject', validate({ params: shiftSt
 
 // Đợt 4: xếp lịch tuần (chỗ trống, đổi người), chốt lịch
 router.get('/week', validate({ query: weekQuerySchema }), asyncHandler(c.weekBoard));
+router.put('/week/signup', validate({ body: signupOpenSchema }), asyncHandler(c.setSignupOpen));
 router.post('/week/publish', validate({ body: publishSchema }), asyncHandler(c.publish));
 router.post('/week/shifts/:shiftId/staff', validate({ params: shiftIdParamsSchema, body: assignSchema }), asyncHandler(c.assign));
 router.delete('/week/shifts/:shiftId/staff/:userId', validate({ params: shiftStaffParamsSchema }), asyncHandler(c.unassign));

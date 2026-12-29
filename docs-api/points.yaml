@@ -328,7 +328,7 @@ paths:
       summary: Duyệt nhanh lô nhỏ (|điểm| ≤ 100)
       description: |
         Duyệt lần lượt mọi yêu cầu đang chờ có |điểm| ≤ 100. Bỏ qua (kèm lý do): `ABOVE_SMALL_BATCH`, `SELF_APPROVAL`,
-        `INSUFFICIENT_POINTS`, `CUSTOMER_NOT_ACTIVE`, `ALREADY_REVIEWED`. Header `Idempotency-Key` bắt buộc.
+        `INSUFFICIENT_POINTS`, `CUSTOMER_NOT_ACTIVE`, `ALREADY_REVIEWED`, `ALREADY_BALANCED`, `GAP_CHANGED`. Header `Idempotency-Key` bắt buộc.
       security: [{ BearerAuth: [] }]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       responses:
@@ -373,6 +373,8 @@ paths:
         Cập nhật có điều kiện PENDING → APPROVED trong transaction (2 người duyệt cùng lúc chỉ ghi sổ 1 lần).
         Ghi giao dịch ADJUSTMENT (performedBy = người gửi, approvedBy = người duyệt), báo người gửi + khách.
         `otp` bắt buộc khi `requiresOtp`: thiếu / sai / hết hạn → 400 field `body.otp` (sai tối đa 5 lần).
+        Đề xuất đối soát: mức lệch tính lại lúc duyệt và ghi theo mức đó (`request.points`); đã khớp → 409 `ALREADY_BALANCED`;
+        mức mới vượt ngưỡng OTP mà yêu cầu gốc không cần OTP → 409 `GAP_CHANGED`.
         Trừ quá số dư hiện tại → 422 `INSUFFICIENT_POINTS` (yêu cầu vẫn chờ). Tự duyệt → 409 `SELF_APPROVAL`. Đã xử lý → 409 `ALREADY_REVIEWED`.
         Header `Idempotency-Key` bắt buộc.
       security: [{ BearerAuth: [] }]
@@ -390,7 +392,7 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: SELF_APPROVAL / ALREADY_REVIEWED / CUSTOMER_NOT_ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: SELF_APPROVAL / ALREADY_REVIEWED / CUSTOMER_NOT_ACTIVE / ALREADY_BALANCED / GAP_CHANGED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422':
           description: Số dư không đủ
           content: { application/json: { example: { success: false, error: { code: INSUFFICIENT_POINTS, message: 'Số dư hiện tại nhỏ hơn mức trừ, không thể duyệt', details: [{ field: points, message: Vượt quá số dư, pointsRequested: 200, pointBalance: 100 }] } } } }
@@ -507,9 +509,9 @@ paths:
       operationId: createReconciliationProposals
       summary: Tạo đề xuất điều chỉnh từ sai lệch (1 dòng hoặc hàng loạt)
       description: |
-        Mỗi mục → 1 yêu cầu `source = RECONCILIATION`, `points = Chênh lệch`, chờ duyệt ở màn M23; số dư **chưa** đổi.
+        Mỗi mục → 1 yêu cầu `source = RECONCILIATION`, `points = Chênh lệch` tính lại lúc tạo, chờ duyệt ở màn M23; số dư **chưa** đổi.
         Khi được duyệt: ghi dòng ADJUSTMENT bổ sung sổ cái cho khớp ví (ví không đổi).
-        Bỏ qua: `NOT_IN_REPORT`, `ALREADY_PROPOSED` (đã có đề xuất chờ / đã duyệt). Header `Idempotency-Key` bắt buộc.
+        Bỏ qua: `NOT_IN_REPORT`, `ALREADY_PROPOSED` (còn đề xuất chờ duyệt, kể cả từ lần quét khác; hoặc đã duyệt cho lần quét này), `ALREADY_BALANCED` (sổ cái đã khớp ví). Header `Idempotency-Key` bắt buộc.
       security: [{ BearerAuth: [] }]
       parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:

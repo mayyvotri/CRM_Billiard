@@ -74,14 +74,14 @@ export default function MyTasks({ user, onLogout, onNavigate }: Props) {
             {data.mandatory.length > 0 && (
               <section aria-label="Bắt buộc trong ca của bạn" className={card}>
                 <h2 className="text-headline-sm text-on-surface">Bắt buộc trong ca của bạn</h2>
-                <p className="text-caption text-on-surface">Những việc này còn thiếu người. Hệ thống tự chia cho người trong ca, hoặc bạn nhận luôn.</p>
+                <p className="text-caption text-on-surface">Những việc này còn thiếu người. Quản lý hoặc hệ thống sẽ phân, bạn cũng có thể nhận luôn.</p>
                 {list(data.mandatory)}
               </section>
             )}
-            <section aria-label="Có thể nhận thêm" className={card}>
-              <h2 className="text-headline-sm text-on-surface">Có thể nhận thêm</h2>
-              <p className="text-caption text-on-surface-variant">Mỗi ngày nhận tối đa {data.rules.maxPerDay} nhiệm vụ tự nguyện.</p>
-              {data.available.length ? list(data.available) : empty('Chưa có nhiệm vụ nào để nhận thêm.')}
+            <section aria-label="Bảng nhiệm vụ" className={card}>
+              <h2 className="text-headline-sm text-on-surface">Bảng nhiệm vụ có thưởng</h2>
+              <p className="text-caption text-on-surface-variant">Ai nhận trước được trước, mỗi ngày tối đa {data.rules.maxPerDay} việc.</p>
+              {data.available.length ? list(data.available) : empty('Bảng đang trống.')}
             </section>
             {data.done.length > 0 && (
               <section aria-label="Đã xong gần đây" className={card}>
@@ -198,7 +198,7 @@ function TaskRow({ t, onDone, onLogout }: { t: MyTask; onDone: (text: string) =>
           )}
           {excusing && <ExcuseForm t={t} onClose={() => setExcusing(false)} onDone={onDone} onLogout={onLogout} />}
           {!t.staffed && <p className="w-full text-caption text-on-surface">Còn thiếu {t.left} người cùng ca. Đủ người mới báo xong được.</p>}
-          {me.assigned && <p className="w-full text-caption text-on-surface-variant">{me.auto ? 'Hệ thống chia cho bạn.' : 'Quản lý giao cho bạn.'} {t.mandatory && 'Hết ca chưa làm sẽ tính vào chỉ tiêu tháng.'}</p>}
+          {me.assigned && <p className="w-full text-caption text-on-surface-variant">{me.auto ? (t.planned && t.position ? `Việc của khu ${t.position.name} bạn đứng.` : 'Hệ thống chia cho bạn.') : 'Quản lý giao cho bạn.'} {t.mandatory && 'Hết ca chưa làm sẽ tính vào chỉ tiêu tháng.'}</p>}
         </div>
       )}
       {me?.status === 'REPORTED' && <Pill tone="warn">Chờ quản lý đánh giá</Pill>}

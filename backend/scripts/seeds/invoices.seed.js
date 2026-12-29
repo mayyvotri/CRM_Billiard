@@ -24,7 +24,9 @@ function vnAt(now, d, h, m = 0) {
 }
 const vnKey = (date) => new Date(date.getTime() + 7 * HOUR).toISOString().slice(0, 10);
 
-function demoInvoices(now, refs) {
+function demoInvoices(now, refs, customers = []) {
+  // Khách trong --customer cũng ghé đều như khách quen
+  const regular = [...REGULAR.map((c) => refs.customers[c]), ...customers.map((c) => c._id)];
   const list = [];
   for (let d = 0; d < DAYS; d += 1) {
     for (const [n, startH] of [
@@ -47,13 +49,13 @@ function demoInvoices(now, refs) {
         const subtotal = items.reduce((s, l) => s + l.lineAmount, 0);
         const discountAmount = i % 5 === 0 ? 20_000 : 0;
         // Khách: churn chỉ ở 32–40 ngày trước; khách quen ghé đều; còn lại vãng lai
-        let code = null;
-        if (d >= 32 && k === 0) code = CHURN[d % 2];
-        else if (k === 1) code = REGULAR[d % 3];
+        let customerId = null;
+        if (d >= 32 && k === 0) customerId = refs.customers[CHURN[d % 2]];
+        else if (k === 1) customerId = regular[d % regular.length];
         list.push({
           invoiceCode: `${DEMO_PREFIX}HD-${String(i + 1).padStart(4, '0')}`,
           source: 'POS',
-          customerId: code ? refs.customers[code] : null,
+          customerId,
           area,
           tableCode: area === 'LOUNGE' ? null : `${area === 'POCKET' ? 'P' : 'C'}${String(1 + ((d + k) % 8)).padStart(2, '0')}`,
           items,
@@ -78,7 +80,7 @@ export default {
   description: 'Hóa đơn, ca làm việc, hoàn tiền mẫu 40 ngày gần nhất (báo cáo M31)',
   dependsOn: ['customers'],
 
-  async seed({ now, refs }) {
+  async seed({ now, refs, customers }) {
     for (let d = 0; d < DAYS; d += 1) {
       for (const [n, [name, h, len]] of [
         ['Ca sáng', 8, 8],
@@ -94,7 +96,7 @@ export default {
         );
       }
     }
-    const invoices = demoInvoices(now, refs);
+    const invoices = demoInvoices(now, refs, customers);
     for (const inv of invoices) await Invoice.findOneAndUpdate({ invoiceCode: inv.invoiceCode }, { $set: inv }, UPSERT);
     // 3 lần hoàn tiền (một phần) cho 3 hóa đơn có bàn
     const withTable = invoices.filter((x) => x.items[0]?.category?.startsWith('TABLE')).slice(2, 5);

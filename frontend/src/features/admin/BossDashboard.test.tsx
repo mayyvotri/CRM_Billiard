@@ -73,6 +73,7 @@ const fullData = {
   setup: { pointConfig: true, pos: false, campaign: true, done: 2, total: 3 },
 }
 
+const emptyBoard = { date: '2026-11-22', summary: { working: 0, notIn: 0, late: 0, missingOut: 0 }, rows: [] }
 const ok = (data: unknown) => HttpResponse.json({ success: true, data })
 const fail = (status: number, code: string, details?: unknown[]) =>
   HttpResponse.json({ success: false, error: { code, message: code, ...(details ? { details } : {}) } }, { status })
@@ -81,6 +82,7 @@ function useDashboard(handler: (qs: URLSearchParams) => Response | ReturnType<ty
   const calls: URLSearchParams[] = []
   let auth = ''
   server.use(
+    http.get('/api/v1/attendance', () => ok(emptyBoard)),
     http.get(DASHBOARD_URL, ({ request }) => {
       auth = request.headers.get('Authorization') ?? ''
       const qs = new URL(request.url).searchParams
@@ -114,7 +116,7 @@ describe('BossDashboard (M30, UC-54)', () => {
     expect(screen.getByRole('button', { name: /Xuất Excel/ })).toBeDisabled()
 
     const kpis = screen.getByRole('region', { name: 'Chỉ số tổng quan' })
-    expect(kpis).toHaveTextContent('Doanh thu chu kỳ0₫')
+    expect(kpis).not.toHaveTextContent('Doanh thu')
     expect(kpis).toHaveTextContent('Hội viên mới gia nhập0thành viên')
     expect(kpis).toHaveTextContent('Điểm thưởng đã cấp0điểm')
     // Không có hero / bảng khi rỗng
@@ -133,7 +135,7 @@ describe('BossDashboard (M30, UC-54)', () => {
     expect(screen.getByRole('listitem', { name: 'Bước 3: Phát hành Voucher chào mừng (đã hoàn thành)' })).toBeInTheDocument()
   })
 
-  it('TC-M30-03 có dữ liệu: hero, KPI khách/điểm khớp API, doanh thu 0 + "Chưa có hóa đơn"', async () => {
+  it('TC-M30-03 có dữ liệu: hero, KPI khách/điểm khớp API; không hiện doanh thu, hóa đơn (KiotViet tính)', async () => {
     useDashboard(() => ok(fullData))
     renderDashboard()
     expect(await screen.findByRole('heading', { level: 1, name: 'Chào Boss Trần Hoàng Long 👋' })).toBeInTheDocument()
@@ -147,13 +149,9 @@ describe('BossDashboard (M30, UC-54)', () => {
 
     expect(screen.getByTestId('points-issued')).toHaveTextContent('+3.480 điểm')
     expect(screen.getByTestId('points-spent')).toHaveTextContent('−1.850 điểm')
-    const money = screen.getByRole('region', { name: 'Chỉ số tài chính và điểm' })
-    expect(money).toHaveTextContent(/Doanh thu thực nhận(payments)?0đ/)
-    expect(within(money).getAllByText('Chưa có hóa đơn')).toHaveLength(2)
-
-    // Biểu đồ doanh thu: trạng thái trống, không số liệu giả
-    expect(within(screen.getByRole('region', { name: 'Biến động Doanh thu & Khách hàng theo giờ' })).getByText('Chưa có dữ liệu hóa đơn')).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Hiệu Suất: Pocket vs Carom' })).getByText('Chưa có dữ liệu hóa đơn')).toBeInTheDocument()
+    const main = screen.getByRole('main')
+    expect(main).not.toHaveTextContent(/doanh thu/i)
+    expect(main).not.toHaveTextContent('Số lượng hóa đơn')
     expect(screen.getByRole('button', { name: /Xuất Excel/ })).toHaveAttribute('aria-disabled', 'true')
   })
 
@@ -228,12 +226,16 @@ describe('BossDashboard (M30, UC-54)', () => {
     expect(calls.at(-1)?.get('to')).toBe('2026-11-10')
   })
 
-  it('bộ lọc khu vực / ca bị khoá (chưa có hóa đơn & ca làm)', async () => {
+  it('khối "Nhân viên hôm nay": số đang làm / vắng / trễ / quên tan ca, ai đang trong ca; mở Lịch & Chấm công', async () => {
     useDashboard(() => ok(fullData))
-    renderDashboard()
-    await screen.findByText(/Chào Boss/)
-    expect(screen.getByRole('combobox', { name: 'Lọc theo khu vực' })).toBeDisabled()
-    expect(screen.getByRole('combobox', { name: 'Lọc theo ca' })).toBeDisabled()
+    const row = (id: string, fullName: string, status: string) => ({ staff: { id, fullName, position: null }, status, checkInAt: null, plannedStartAt: null })
+    server.use(http.get('/api/v1/attendance', () => ok({ ...emptyBoard, summary: { ...emptyBoard.summary, working: 1, notIn: 1 }, rows: [row('u1', 'Lê Mai', 'WORKING'), row('u2', 'Võ Phát', 'NOT_IN')] })))
+    const { user, onNavigate } = renderDashboard()
+    const box = await screen.findByRole('region', { name: 'Nhân viên hôm nay' })
+    await waitFor(() => expect(box).toHaveTextContent('Đang trong ca: Lê Mai.'))
+    expect(box).toHaveTextContent('Đang làm1')
+    await user.click(within(box).getByRole('button', { name: /Lịch & Chấm công/ }))
+    expect(onNavigate).toHaveBeenCalledWith('shiftBoard')
   })
 
   it('TC-M30-11: "Tự động (30s)" làm mới số liệu; tắt thì dừng', async () => {
@@ -284,7 +286,7 @@ describe('BossDashboard (M30, UC-54)', () => {
     useDashboard(() => ok(emptyData))
     renderDashboard()
     const menu = screen.getByRole('complementary', { name: 'Menu quản trị' })
-    expect(within(menu).getByRole('button', { name: 'Bàn & Doanh thu' })).toHaveAttribute('aria-current', 'page')
+    expect(within(menu).getByRole('button', { name: 'Tổng quan quán' })).toHaveAttribute('aria-current', 'page')
     // Hạng thành viên (14/12/2026) đã có màn → không còn "Sắp ra mắt"
     expect(within(menu).getByRole('button', { name: 'Hạng thành viên VIP' })).not.toHaveAttribute('aria-disabled')
     // M19 đã có màn → không còn "Sắp ra mắt"

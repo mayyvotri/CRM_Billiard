@@ -321,7 +321,7 @@ describe('CustomerList (M19, UC-10/11/12)', () => {
     const menu = screen.getByRole('complementary', { name: 'Menu nhân viên' })
     expect(within(menu).getByRole('button', { name: 'Danh sách hội viên' })).toHaveAttribute('aria-current', 'page')
     expect(within(menu).getByRole('button', { name: 'Dashboard của tôi' })).toBeInTheDocument()
-    expect(within(menu).queryByRole('button', { name: 'Bàn & Doanh thu' })).not.toBeInTheDocument()
+    expect(within(menu).queryByRole('button', { name: 'Tổng quan quán' })).not.toBeInTheDocument()
     await screen.findByRole('checkbox', { name: 'Chọn KH000123' })
   })
 })

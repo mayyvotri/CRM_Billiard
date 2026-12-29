@@ -191,7 +191,7 @@ export async function getDashboard(query, now = new Date()) {
       setupProgress(),
     ]);
 
-  // Chưa có module hoá đơn: số liệu doanh thu luôn 0, available = false
+  // Doanh thu do KiotViet tính, dashboard không hiện (28/12/2026). Giữ khung số 0 để client cũ không lỗi
   const revenue = {
     available: false,
     total: 0,

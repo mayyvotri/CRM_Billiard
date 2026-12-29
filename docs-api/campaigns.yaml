@@ -681,6 +681,7 @@ components:
             minInvoiceAmount: { type: integer }
             validDurationDays: { type: integer }
             applicableAreas: { type: array, items: { type: string } }
+            tableTypes: { type: array, items: { type: string, enum: [POCKET, LIBRE, CAROM3] }, description: 'Ghi chú loại bàn áp dụng: bàn lỗ / líp / 3C (28/12/2026). Rỗng = theo khu vực. Phải khớp khu có bàn trong applicableAreas' }
             status: { type: string }
         totalQuantity: { type: [integer, 'null'] }
         maxClaimsPerCustomer: { type: integer }
@@ -728,6 +729,10 @@ components:
         remainingQuantity: { type: integer, description: Tham khảo }
         myClaimedCount: { type: integer }
         canClaim: { type: boolean }
+        voucher:
+          type: [object, 'null']
+          description: Loại bàn áp dụng của voucher trong chiến dịch (ghi chú cho khách)
+          properties: { applicableAreas: { type: array, items: { type: string } }, tableTypes: { type: array, items: { type: string, enum: [POCKET, LIBRE, CAROM3] } } }
 
     CampaignListResponse:
       type: object

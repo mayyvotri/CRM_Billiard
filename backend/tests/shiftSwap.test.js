@@ -8,12 +8,12 @@ import { Notification } from '../src/models/Notification.js';
 import { Shift } from '../src/models/Shift.js';
 import { ShiftSwap } from '../src/models/ShiftSwap.js';
 import { User } from '../src/models/User.js';
-import { acceptSwap, approveSwap, cancelSwap, createSwap, declineSwap, expireSwaps, getSwapOptions, listMySwaps, listSwapReviews, rejectSwap, swapDeadlines } from '../src/services/shiftSwap.service.js';
+import { acceptSwap, approveSwap, cancelSwap, cancelSwapsOf, createSwap, declineSwap, expireSwaps, getSwapOptions, listMySwaps, listSwapReviews, rejectSwap, swapDeadlines } from '../src/services/shiftSwap.service.js';
 
 // Đổi ca giữa 2 nhân viên: 2 bên đồng ý + quản lý duyệt trước 9 tiếng; quá hạn / từ chối → lịch giữ nguyên.
 const at = (s) => new Date(`${s}:00+07:00`);
 const NOW = at('2026-12-28T10:00'); // thứ 2
-const actor = (u) => ({ id: String(u._id), role: u.role, staffType: u.staffType ?? undefined });
+const actor = (u) => ({ id: String(u._id), role: u.role, staffType: u.staffType ?? undefined, permissions: u.permissions });
 const ctx = (u) => ({ actor: actor(u), requestId: 'r1' });
 const reasonIs = (reason) => (e) => e.details?.[0]?.reason === reason;
 const POS = { quay: '6740f1c2a9b3e5d4c2a1aa01', khu: '6740f1c2a9b3e5d4c2a1aa02' };
@@ -99,7 +99,7 @@ describe('Đổi ca giữa 2 nhân viên', () => {
   it('từ chối / không đồng ý / huỷ → lịch giữ nguyên, gửi lại được', async () => {
     const [s1] = await ask();
     await assert.rejects(ask(), reasonIs('SWAP_PENDING'));
-    await assert.rejects(declineSwap(s1.id, actor(manager), NOW), (e) => e.code === 'NOT_FOUND');
+    await assert.rejects(declineSwap(s1.id, actor(manager), NOW), (e) => e.code === 'FORBIDDEN');
     assert.equal((await declineSwap(s1.id, actor(phat), NOW))[0].status, 'DECLINED');
     const s2 = (await ask()).find((x) => x.status === 'WAITING_TARGET');
     await cancelSwap(s2.id, actor(mai), NOW);
@@ -110,14 +110,23 @@ describe('Đổi ca giữa 2 nhân viên', () => {
     assert.deepEqual([await staffOf(a), await staffOf(b)], [[String(mai._id)], [String(phat._id)]]);
   });
 
-  it('quản lý có tên trong lượt đổi không tự duyệt; chỉ chủ quán được báo', async () => {
+  it('quản lý không có lịch: không đổi ca, không có trong danh sách nhận ca', async () => {
     const m = await roster('Ca tối', '2027-01-01T16:00', '2027-01-01T23:00', [[manager, POS.quay]]);
-    const [s] = await createSwap(actor(manager), { shiftId: String(m._id), targetUserId: String(phat._id), targetShiftId: String(b._id) }, NOW);
-    await acceptSwap(s.id, actor(phat), NOW);
-    await assert.rejects(approveSwap(s.id, {}, ctx(manager), NOW), (e) => e.code === 'FORBIDDEN');
-    assert.ok(!(await titles(manager)).includes('Yêu cầu đổi ca chờ duyệt'));
-    await approveSwap(s.id, {}, ctx(boss), NOW);
-    assert.deepEqual(await staffOf(m), [String(phat._id)]);
+    await assert.rejects(createSwap(actor(manager), { shiftId: String(m._id), targetUserId: String(phat._id), targetShiftId: String(b._id) }, NOW), (e) => e.code === 'FORBIDDEN');
+    await assert.rejects(createSwap(actor(mai), { shiftId: String(a._id), targetUserId: String(manager._id), targetShiftId: String(m._id) }, NOW), reasonIs('MANAGER_NO_SHIFT'));
+    // Nhường ca cho quản lý cũng không được
+    await assert.rejects(createSwap(actor(mai), { shiftId: String(a._id), targetUserId: String(manager._id) }, NOW), reasonIs('MANAGER_NO_SHIFT'));
+    const { candidates, receivers } = await getSwapOptions(actor(mai), { shiftId: String(a._id) }, NOW);
+    assert.ok(![...candidates, ...receivers].some((x) => x.user.id === String(manager._id)));
+  });
+
+  it('đang chờ mà đồng nghiệp lên quản lý → yêu cầu tự huỷ, lịch giữ nguyên, báo người gửi', async () => {
+    await ask();
+    await User.updateOne({ _id: phat._id }, { $set: { staffType: 'EMPLOYEE', permissions: ['shift.manage'] } });
+    const [row] = await listMySwaps(actor(mai), NOW);
+    assert.equal(row.status, 'CANCELLED');
+    assert.deepEqual(await staffOf(a), [String(mai._id)]);
+    assert.ok((await titles(mai)).includes('Yêu cầu đổi ca đã huỷ'));
   });
 
   it('trùng giờ với ca khác → không gửi được, không hiện trong danh sách chọn', async () => {
@@ -153,6 +162,7 @@ describe('Đổi ca giữa 2 nhân viên', () => {
   });
 
   it('duyệt 1 lượt → các yêu cầu khác dùng cùng suất làm tự huỷ; 2 người duyệt cùng lúc chỉ 1 lần có hiệu lực', async () => {
+    const huy = await User.create({ fullName: 'Đặng Huy', email: 'huy@t.vn', role: 'STAFF', status: 'ACTIVE' });
     const lan = await User.create({ fullName: 'Trần Lan', email: 'lan@t.vn', role: 'STAFF', status: 'ACTIVE' });
     const c = await roster('Ca tối', '2027-01-02T16:00', '2027-01-02T23:00', [[lan, POS.quay]]);
     const [s] = await ask();
@@ -162,6 +172,59 @@ describe('Đổi ca giữa 2 nhân viên', () => {
     assert.equal(res.filter((r) => r.status === 'fulfilled').length, 1);
     assert.deepEqual(await staffOf(a), [String(phat._id)]);
     assert.equal((await ShiftSwap.findById(other.id)).status, 'CANCELLED');
+  });
+
+  const give = (to = phat, now = NOW) => createSwap(actor(mai), { shiftId: String(a._id), targetUserId: String(to._id), reason: 'Bận việc nhà' }, now);
+  it('nhường ca: người nhận xác nhận → quản lý duyệt → chỉ ca đó đổi người, giữ vị trí, ca cũ của người nhận còn nguyên', async () => {
+    const [s] = await give();
+    assert.deepEqual([s.status, s.targetShift, s.requesterShift.name], ['WAITING_TARGET', null, 'Ca sáng']);
+    assert.deepEqual(await titles(phat), ['Có người muốn nhường ca cho bạn']);
+    await assert.rejects(ask(), reasonIs('SWAP_PENDING'));
+    await acceptSwap(s.id, actor(phat), NOW);
+    for (const r of [boss, manager]) assert.deepEqual(await titles(r), ['Yêu cầu nhường ca chờ duyệt']);
+    assert.deepEqual(await staffOf(a), [String(mai._id)]);
+    const [r] = await listSwapReviews(actor(manager), NOW);
+    assert.deepEqual([r.targetShift, r.doubles], [null, []]);
+    await approveSwap(s.id, {}, ctx(manager), NOW);
+    const sa = await Shift.findById(a._id).lean();
+    assert.deepEqual([sa.staffIds.map(String), String(sa.assignments[0].userId), String(sa.assignments[0].positionId)], [[String(phat._id)], String(phat._id), POS.quay]);
+    assert.deepEqual(await staffOf(b), [String(phat._id)]);
+    for (const u of [mai, phat]) assert.ok((await titles(u)).includes('Nhường ca đã được duyệt'));
+    const log = await AuditLog.findOne({ action: 'ROSTER_SWAP_APPROVE' }).lean();
+    assert.deepEqual(log.after, { [String(a._id)]: String(phat._id) });
+  });
+
+  it('nhường ca: từ chối / huỷ / quản lý từ chối / quá hạn → lịch giữ nguyên; gửi trễ không được', async () => {
+    await assert.rejects(give(phat, at('2026-12-30T00:10')), reasonIs('SWAP_TOO_LATE'));
+    const next = async () => (await give()).find((x) => x.status === 'WAITING_TARGET');
+    await declineSwap((await next()).id, actor(phat), NOW);
+    await cancelSwap((await next()).id, actor(mai), NOW);
+    const s3 = await next();
+    await acceptSwap(s3.id, actor(phat), NOW);
+    await rejectSwap(s3.id, { note: 'Cần người quen việc' }, ctx(boss), NOW);
+    await next();
+    assert.deepEqual(await expireSwaps(at('2026-12-29T23:00')), { expired: 1 });
+    assert.deepEqual([await staffOf(a), await staffOf(b)], [[String(mai._id)], [String(phat._id)]]);
+    const n = await Notification.findOne({ userId: phat._id, title: 'Nhường ca không được duyệt kịp' });
+    assert.match(n.message, /Lịch của bạn không đổi/);
+  });
+
+  it('nhường ca: danh sách người nhận bỏ người trùng giờ / đang làm ca đó; người có ca cùng ngày được ghi rõ', async () => {
+    const huy = await User.create({ fullName: 'Đặng Huy', email: 'huy@t.vn', role: 'STAFF', status: 'ACTIVE' });
+    const lan = await User.create({ fullName: 'Trần Lan', email: 'lan@t.vn', role: 'STAFF', status: 'ACTIVE' });
+    await User.create({ fullName: 'Quầy', email: 'quay@t.vn', role: 'STAFF', status: 'ACTIVE', staffType: 'COUNTER' });
+    await roster('Ca chiều', '2026-12-30T14:00', '2026-12-30T18:00', [[huy, POS.khu]]);
+    await roster('Ca tối', '2026-12-30T18:00', '2026-12-30T23:00', [[phat, POS.khu]]);
+    const { receivers } = await getSwapOptions(actor(mai), { shiftId: String(a._id) }, NOW);
+    assert.deepEqual(receivers.map((x) => [x.user.fullName, x.sameDay]), [['Trần Lan', false], ['Võ Phát', true]]);
+    await assert.rejects(give(huy), reasonIs('SHIFT_OVERLAP'));
+    const [s] = await give();
+    await acceptSwap(s.id, actor(phat), NOW);
+    const [r] = await listSwapReviews(actor(boss), NOW);
+    assert.deepEqual(r.doubles, [{ user: { id: String(phat._id), fullName: 'Võ Phát' }, date: '2026-12-30' }]);
+    await cancelSwapsOf(String(phat._id));
+    assert.equal((await ShiftSwap.findById(s.id)).status, 'CANCELLED');
+    assert.equal((await give(lan)).filter((x) => x.status === 'WAITING_TARGET').length, 1);
   });
 
   it('ca xếp tay (không có vị trí) cũng đổi được', async () => {

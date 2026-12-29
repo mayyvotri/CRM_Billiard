@@ -58,6 +58,17 @@ const doubleRequestSchema = new mongoose.Schema(
   { _id: false },
 );
 
+// Khoá tài khoản nhân viên (28/12/2026): ca chưa bắt đầu của người đó được cất ở đây, chỗ trống ra cho người khác nhận.
+// Mở khoá: chỗ còn trống → trả lại ca, đã có người nhận → mất ca. positionId null = ca xếp tay (không có vị trí).
+const heldAssignmentSchema = new mongoose.Schema(
+  {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    positionId: { type: mongoose.Schema.Types.ObjectId, ref: 'WorkPosition', default: null },
+    heldAt: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
 const shiftSchema = new mongoose.Schema(
   {
     // Mã ca CA-YYYYMMDD-NN (bộ đếm theo ngày VN); ca cũ có thể chưa có mã
@@ -80,6 +91,7 @@ const shiftSchema = new mongoose.Schema(
     slots: { type: [slotSchema], default: undefined },
     assignments: { type: [assignmentSchema], default: undefined },
     doubleRequests: { type: [doubleRequestSchema], default: undefined },
+    heldAssignments: { type: [heldAssignmentSchema], default: undefined },
   },
   { timestamps: true, collection: 'shifts' },
 );

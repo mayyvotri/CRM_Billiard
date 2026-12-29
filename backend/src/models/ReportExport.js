@@ -3,7 +3,7 @@ import { tenantPlugin } from './plugins/tenant.plugin.js';
 
 // Collection reportExports: lượt xuất báo cáo M31 (UC-59). File tạo nền, lưu tạm trong document
 // (club nhỏ, file < vài MB) và tự xoá sau 24 giờ (TTL expiresAt).
-export const EXPORT_SCOPES = ['REVENUE', 'SHIFTS', 'CUSTOMERS', 'CHURN', 'POINTS', 'VOUCHERS'];
+export const EXPORT_SCOPES = ['CUSTOMERS', 'CHURN', 'POINTS', 'VOUCHERS'];
 
 const reportExportSchema = new mongoose.Schema(
   {

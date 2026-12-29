@@ -22,11 +22,11 @@ const defaultHandlers = [
   http.get('/api/v1/me/profile', () =>
     HttpResponse.json({ success: false, error: { code: 'NOT_FOUND', message: 'Không có' } }, { status: 404 }),
   ),
-  // Dashboard nhân viên hỏi lịch tuần sau đang mở đăng ký chưa: mặc định chưa mở (ẩn thẻ nhắc)
+  // Dashboard nhân viên hỏi lịch tuần này đang mở đăng ký chưa: mặc định chưa mở (ẩn thẻ nhắc)
   http.get('/api/v1/roster/signup', () =>
     HttpResponse.json({
       success: true,
-      data: { weekStart: '2026-12-28', weekEnd: '2027-01-03', opensAt: '2026-12-20T17:00:00.000Z', closesAt: '2026-12-26T17:00:00.000Z', status: 'NOT_OPEN', days: [], mine: { count: 0, minutes: 0, untilCloseCount: 0 } },
+      data: { weekStart: '2026-12-28', weekEnd: '2027-01-03', status: 'NOT_OPEN', days: [], mine: { count: 0, minutes: 0, untilCloseCount: 0 } },
     }),
   ),
   // Xin đến trễ (Dashboard nhân viên, Lịch làm việc, Quản lý chấm công): mặc định không có gì (ẩn khối)
@@ -36,6 +36,8 @@ const defaultHandlers = [
   http.get('/api/v1/tasks/me', () => HttpResponse.json({ success: true, data: { mine: [], mandatory: [], available: [], done: [], bonus: { month: '2026-12', amount: 0, pending: 0 }, stats: { done: 0, missed: 0, excused: 0, rate: null, extra: 0 }, rules: { maxPerDay: 3, reportGraceHours: 2 } } })),
   http.get('/api/v1/tasks/board', () => HttpResponse.json({ success: true, data: { open: [], closed: [], templates: [], settings: { maxPerDay: 3, excludedIds: [] }, staff: [], positions: [], shiftTemplates: [], rules: { mandatoryAfterDays: 3 } } })),
   http.get('/api/v1/tasks/stats', () => HttpResponse.json({ success: true, data: { month: '2026-12', rows: [], shifts: [], nobody: 0 } })),
+  // Mức lương trong thông tin nhân viên: mặc định chưa đặt
+  http.get('/api/v1/payroll/staff/:id', ({ params }) => HttpResponse.json({ success: true, data: { user: { id: params.id, fullName: null, employeeCode: null }, history: [], month: '2026-12', wage: null, upcomingWage: null, store: null, summary: { minutes: 0, dayMinutes: 0, nightMinutes: 0, amount: 0, days: 0 }, pending: { open: 0, missingOut: 0, overtimePending: 0, overtimeMinutes: 0 }, warnings: [], items: [] } })),
   // Hạng của tôi (trang chủ khách): mặc định 404 → ẩn thẻ hạng
   http.get('/api/v1/me/tier', () =>
     HttpResponse.json({ success: false, error: { code: 'NOT_FOUND', message: 'Chưa là hội viên' } }, { status: 404 }),

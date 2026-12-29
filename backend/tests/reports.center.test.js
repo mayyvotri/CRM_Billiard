@@ -16,6 +16,7 @@ import { PointTransaction } from '../src/models/PointTransaction.js';
 import { Refund } from '../src/models/Refund.js';
 import { Reward } from '../src/models/Reward.js';
 import { RewardRedemption } from '../src/models/RewardRedemption.js';
+import { Setting } from '../src/models/Setting.js';
 import { Shift } from '../src/models/Shift.js';
 import { User } from '../src/models/User.js';
 import { Voucher } from '../src/models/Voucher.js';
@@ -228,7 +229,7 @@ describe('M31 – Báo cáo & xuất dữ liệu', () => {
 
   it('TC-M31-08/09: xuất .xlsx chạy nền (tiến trình, số dòng) → chỉ có phạm vi đã chọn, tiếng Việt chuẩn, số khớp màn', async () => {
     await seedJune();
-    const s = await startExport({ format: 'xlsx', scopes: ['REVENUE', 'SHIFTS'], filters: { from: '2026-06-01', to: '2026-06-30' } });
+    const s = await startExport({ format: 'xlsx', scopes: ['CUSTOMERS', 'POINTS'], filters: { from: '2026-06-01', to: '2026-06-30' } });
     assert.equal(s.status, 202);
     assert.equal(s.body.data.status, 'PROCESSING');
     const done = await waitDone(s.body.data.id);
@@ -241,13 +242,11 @@ describe('M31 – Báo cáo & xuất dữ liệu', () => {
     assert.match(file.headers['content-type'], /spreadsheetml/);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(file.body);
-    assert.deepEqual(wb.worksheets.map((w) => w.name), ['Doanh thu', 'Đối soát theo ca']);
-    const rev = wb.getWorksheet('Doanh thu');
-    const net = rev.getSheetValues().find((r) => r && r[1] === 'Tổng doanh thu thực nhận');
-    assert.equal(net[2], 505_000);
-    const shifts = wb.getWorksheet('Đối soát theo ca').getSheetValues();
-    const totalRow = shifts.find((r) => r && r[1] === 'TỔNG CỘNG');
-    assert.equal(totalRow[8], 505_000);
+    assert.deepEqual(wb.worksheets.map((w) => w.name), ['Khách mới & quay lại', 'Điểm thưởng']);
+    const screen = (await get('/customers?from=2026-06-01&to=2026-06-30')).body.data.kpis;
+    const total = wb.getWorksheet('Khách mới & quay lại').getSheetValues().find((r) => r && r[1] === 'Tổng khách có hóa đơn');
+    assert.ok(screen.activeCustomers > 0);
+    assert.equal(total[2], screen.activeCustomers);
   });
 
   it('TC-M31-08/14: xuất .csv – BOM UTF-8, chỉ phạm vi chọn; danh sách churn che SĐT, không có email', async () => {
@@ -266,7 +265,10 @@ describe('M31 – Báo cáo & xuất dữ liệu', () => {
 
   it('TC-M31-10: không chọn phạm vi nào → 400; định dạng lạ → 400; lượt xuất của người khác → 404', async () => {
     assert.equal((await startExport({ format: 'xlsx', scopes: [] })).body.error.details[0].field, 'body.scopes');
-    assert.equal((await startExport({ format: 'pdf', scopes: ['REVENUE'] })).status, 400);
+    assert.equal((await startExport({ format: 'pdf', scopes: ['POINTS'] })).status, 400);
+    // Doanh thu đã bỏ (KiotViet tính)
+    assert.equal((await startExport({ format: 'csv', scopes: ['REVENUE'] })).status, 400);
+    assert.equal((await startExport({ format: 'csv', scopes: ['SHIFTS'] })).status, 400);
     const s = await startExport({ format: 'csv', scopes: ['POINTS'] });
     await waitDone(s.body.data.id);
     const other = `Bearer ${signToken({ role: 'BOSS', userId: new Types.ObjectId() })}`;
@@ -277,9 +279,9 @@ describe('M31 – Báo cáo & xuất dữ liệu', () => {
     await seedJune();
     const def = (await get('/schedule')).body.data;
     assert.deepEqual([def.enabled, def.time, def.recipients], [false, '23:00', ['boss@gmail.com']]);
-    const bad = await request(app).put(`${BASE}/schedule`).set('Authorization', BOSS).send({ enabled: true, time: '23:00', frequency: 'DAILY', recipients: [], format: 'xlsx', scopes: ['REVENUE'] });
+    const bad = await request(app).put(`${BASE}/schedule`).set('Authorization', BOSS).send({ enabled: true, time: '23:00', frequency: 'DAILY', recipients: [], format: 'xlsx', scopes: ['CUSTOMERS'] });
     assert.equal(bad.status, 400);
-    const ok = await request(app).put(`${BASE}/schedule`).set('Authorization', BOSS).send({ enabled: true, time: '23:00', frequency: 'DAILY', recipients: ['boss@gmail.com', 'ketoan@gmail.com'], format: 'csv', scopes: ['REVENUE', 'SHIFTS'] });
+    const ok = await request(app).put(`${BASE}/schedule`).set('Authorization', BOSS).send({ enabled: true, time: '23:00', frequency: 'DAILY', recipients: ['boss@gmail.com', 'ketoan@gmail.com'], format: 'csv', scopes: ['CUSTOMERS'] });
     assert.equal(ok.status, 200);
     assert.equal(await tickReportSchedule(vn('2026-06-10T22:59:00')), null);
     const sent = await tickReportSchedule(vn('2026-06-10T23:01:00'));
@@ -288,9 +290,23 @@ describe('M31 – Báo cáo & xuất dữ liệu', () => {
     assert.equal(outbox[0].to, 'boss@gmail.com,ketoan@gmail.com');
     assert.match(outbox[0].subject, /Báo cáo Điểm Hẹn 2026-06-10/);
     const csv = outbox[0].attachments[0].content.toString('utf8');
-    assert.match(csv, /Tổng doanh thu thực nhận,505000/);
+    assert.match(csv, /# Khách mới & quay lại/);
+    assert.doesNotMatch(csv, /doanh thu/i);
     assert.equal(await tickReportSchedule(vn('2026-06-10T23:30:00')), null);
     assert.ok(await tickReportSchedule(vn('2026-06-11T23:05:00')));
+  });
+
+  it('lịch gửi lưu từ trước còn phạm vi doanh thu → tự bỏ, vẫn gửi phần còn lại', async () => {
+    await seedJune();
+    const old = { enabled: true, time: '23:00', frequency: 'DAILY', recipients: ['boss@gmail.com'], format: 'csv' };
+    await Setting.create({ _id: 'reportSchedule', value: { ...old, scopes: ['REVENUE', 'SHIFTS', 'VOUCHERS'] } });
+    assert.deepEqual((await get('/schedule')).body.data.scopes, ['VOUCHERS']);
+    await tickReportSchedule(vn('2026-06-10T23:01:00'));
+    const csv = outbox[0].attachments[0].content.toString('utf8');
+    assert.match(csv, /# Hiệu quả voucher/);
+    assert.doesNotMatch(csv, /doanh thu/i);
+    await Setting.updateOne({ _id: 'reportSchedule' }, { $set: { 'value.scopes': ['REVENUE', 'SHIFTS'] } });
+    assert.deepEqual((await get('/schedule')).body.data.scopes, ['CUSTOMERS', 'POINTS']);
   });
 
   it('TC-M31-12: "Tạo Campaign Kích Cầu" → bản nháp với đối tượng = danh sách churn; chỉ khách trong danh sách thấy & nhận được', async () => {
@@ -330,7 +346,7 @@ describe('M31 – Báo cáo & xuất dữ liệu', () => {
   it('TC-M31-14: Staff → 403 mọi API báo cáo / xuất / lập lịch', async () => {
     const STAFF = `Bearer ${signToken({ role: 'STAFF' })}`;
     for (const p of ['/revenue', '/customers', '/points', '/schedule']) assert.equal((await request(app).get(`${BASE}${p}`).set('Authorization', STAFF)).status, 403, p);
-    assert.equal((await request(app).post(`${BASE}/exports`).set('Authorization', STAFF).send({ format: 'csv', scopes: ['REVENUE'] })).status, 403);
+    assert.equal((await request(app).post(`${BASE}/exports`).set('Authorization', STAFF).send({ format: 'csv', scopes: ['POINTS'] })).status, 403);
     assert.equal((await request(app).post(`${BASE}/churn/campaign`).set('Authorization', STAFF)).status, 403);
   });
 });

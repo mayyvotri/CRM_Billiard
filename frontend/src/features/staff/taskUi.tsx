@@ -19,7 +19,7 @@ export const Notice = ({ text }: { text: string | null }) =>
     </p>
   ) : null
 
-const REPEAT = { DAILY: 'Mỗi ngày', WEEKLY: 'Mỗi tuần', ONCE: 'Một lần' }
+const REPEAT = { MANUAL: 'Quản lý xếp lịch', DAILY: 'Mỗi ngày', WEEKLY: 'Mỗi tuần', ONCE: 'Một lần' }
 const TAKER: Record<TakerStatus, string> = { TAKEN: 'đang làm', REPORTED: 'chờ đánh giá', APPROVED: 'đã xong', EXCUSE: 'xin bỏ qua' }
 const fullDay = (d: string) => `${weekdayOf(d).toLowerCase()} ${dayMonth(d)}`
 

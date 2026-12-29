@@ -34,6 +34,9 @@ info:
       (cờ `COVER`), không cần duyệt tăng ca; người xin trễ có `excusedLateMinutes`.
     - **Chỉ người có ca mới vào ca** (26/12/2026): có ca trong lịch, từ 30 phút trước giờ bắt đầu tới hết ca. Chưa tới giờ → 409 `TOO_EARLY`
       (`details[0].from`); không có ca → 409 `NOT_SCHEDULED`. Đã vào ca thì luôn tan ca được.
+    - **Quản lý không cần có ca** (30/12/2026): vào ca / tan ca lúc nào cũng được (vẫn phải Wi-Fi quán + đúng máy), lượt chấm có `shiftId = null`,
+      `shiftName = "Quản lý"`; giờ công = giờ thật từ lúc vào tới lúc ra, không tính trễ / về sớm / tăng ca. Quên tan ca vẫn sửa công như nhân viên.
+      `POST /attendance/unscheduled` → 409 `FREE_CLOCK`.
     - **Vào ca đột xuất** (`POST /attendance/unscheduled`): không có ca → gửi lý do (cùng kiểm tra Wi-Fi + máy), chủ quán / quản lý duyệt ở
       `/attendance/requests`. Duyệt → tạo lượt chấm công, giờ vào = lúc gửi (duyệt sau quá 16 giờ → `MISSING_OUT`); từ chối → không tính công.
     - **Sửa công**: lượt `MISSING_OUT` → nhân viên gửi giờ về thật + lý do (`CORRECTION`); duyệt → `CLOSED` (giờ công theo khung ca),
@@ -41,7 +44,7 @@ info:
 
     **Quy tắc:**
     - Giờ chấm công lấy từ máy chủ.
-    - Mỗi người tối đa 1 lượt đang mở. `shiftId = null` = vào ca đột xuất đã duyệt.
+    - Mỗi người tối đa 1 lượt đang mở. `shiftId = null` = vào ca đột xuất đã duyệt, hoặc lượt của quản lý.
     - Trễ / về sớm từ 5 phút trở xuống không tính. Vào lại cùng một ca: không tính trễ lần nữa, bỏ về sớm của lượt trước.
     - Quá 16 giờ chưa tan ca → `MISSING_OUT` (không tính giờ công).
     - Ca qua 0h tính công cho ngày của ca.
@@ -122,7 +125,8 @@ paths:
                       serverTime: { type: string, format: date-time }
                       current: { oneOf: [{ $ref: '#/components/schemas/Attendance' }, { type: 'null' }] }
                       records: { type: array, items: { $ref: '#/components/schemas/Attendance' } }
-                      canCheckIn: { type: boolean, description: Có ca trong giờ này (từ 30 phút trước giờ bắt đầu) }
+                      canCheckIn: { type: boolean, description: 'Có ca trong giờ này (từ 30 phút trước giờ bắt đầu), hoặc là quản lý' }
+                      freeClock: { type: boolean, description: 'true = quản lý, vào ca không cần có ca' }
                       unscheduled: { type: [object, 'null'], description: Đơn vào ca đột xuất đang chờ duyệt, properties: { id: { type: string }, requestedAt: { type: string, format: date-time } } }
                       nextShift:
                         type: [object, 'null']

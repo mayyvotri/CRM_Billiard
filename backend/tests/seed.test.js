@@ -90,6 +90,57 @@ describe('Dữ liệu mẫu', () => {
     });
   });
 
+  it('--staff + --customer: gắn vào tài khoản thật, không tạo nhân viên mẫu; chạy lại không trùng; reset trả lại nguyên trạng', async () => {
+    const store = await Store.create({ code: 'CH001', name: 'Quán thật' });
+    const inStore = (fn) => runWithStore(store._id, fn);
+    const mk = async (key, role, extra = {}) => {
+      const u = await User.create({ fullName: key, email: `${key}@that.vn`, role, status: 'ACTIVE', storeId: store._id, ...extra });
+      await inStore(() => mongoose.model('StaffProfile').create({ userId: u._id, employeeCode: `NV-${key}`, template: role === 'BOSS' ? 'BOSS' : 'STAFF' }));
+      return u;
+    };
+    const boss = await mk('boss', 'BOSS');
+    const emp = await mk('emp', 'STAFF', { staffType: 'EMPLOYEE' });
+    await mk('manager', 'STAFF', { staffType: 'EMPLOYEE', permissions: ['shift.manage'] });
+    await mk('counter', 'STAFF', { staffType: 'COUNTER' });
+    await mk('mate', 'STAFF', { staffType: 'EMPLOYEE' });
+    const customer = await inStore(() => makeCustomer());
+    // Quán có sẵn vị trí + ca mẫu, lịch tuần sau tạo qua API như thật
+    const token = `Bearer ${signToken({ role: 'BOSS', userId: boss._id, permissions: ['shift.manage'] })}`;
+    const setup = (await request(app).get('/api/v1/roster/setup').set('Authorization', token)).body.data;
+    const pos = await inStore(() => mongoose.model('WorkPosition').create({ name: 'Quầy', sortOrder: 1 }));
+    await inStore(() => mongoose.model('ShiftTemplate').updateMany({}, { $set: { staffing: Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, positionId: pos._id, count: 1 })) } }));
+    assert.equal(setup.templates.length, 3);
+    const board = (await request(app).get('/api/v1/roster/week').set('Authorization', token)).body.data;
+    const nextWeek = new Date(Date.parse(board.weekStart) + 7 * 86400000).toISOString().slice(0, 10);
+    assert.equal((await request(app).get(`/api/v1/roster/week?weekStart=${nextWeek}`).set('Authorization', token)).status, 200);
+    const before = await snapshot();
+    const assigned = () => inStore(() => mongoose.model('Shift').countDocuments({ templateId: { $ne: null }, 'staffIds.0': { $exists: true } }));
+
+    const opts = { customerCodes: ['KH000001'], staff: { huy: 'emp@that.vn', quan: 'manager@that.vn', thinh: 'boss@that.vn', mai: 'counter@that.vn', an: 'mate@that.vn' } };
+    await inStore(() => runSeeds(opts));
+    const first = await snapshot();
+    assert.equal(await User.countDocuments({ email: /demo\.diemhen\.vn$/ }), 0);
+    assert.ok((await assigned()) >= 2);
+    assert.equal(await inStore(() => mongoose.model('Attendance').countDocuments({ userId: emp._id, status: 'OPEN' })), 1);
+    assert.notEqual((await Customer.findById(customer._id)).customerTier, 'MEMBER');
+    await inStore(() => runSeeds({ customerCodes: ['KH000001'] })); // không truyền lại --staff vẫn nhớ
+    assert.deepEqual(await snapshot(), first);
+
+    await inStore(() => runReset());
+    assert.deepEqual(nonEmpty(await snapshot()), nonEmpty(before));
+    assert.equal(await assigned(), 0);
+    const back = await Customer.findById(customer._id);
+    assert.deepEqual([back.customerTier, back.tierPoints, back.pointBalance], ['MEMBER', 0, 500]);
+    assert.ok((await inStore(() => mongoose.model('StaffProfile').find().lean())).every((p) => !p.wageHistory));
+
+    // Không có đồng nghiệp thứ 2 (vai an) vẫn chạy được, chỉ thiếu dữ liệu đổi ca
+    const { an, ...four } = opts.staff;
+    await inStore(() => runSeeds({ ...opts, staff: four }));
+    assert.equal(await inStore(() => mongoose.model('ShiftSwap').countDocuments()), 0);
+    await inStore(() => runReset());
+    assert.deepEqual(nonEmpty(await snapshot()), nonEmpty(before));
+  });
+
   // ---------- Runner ----------
   describe('runner', () => {
     it('resolveOrder: phụ thuộc chạy trước; tên sai báo lỗi', () => {
@@ -179,6 +230,28 @@ describe('Dữ liệu mẫu', () => {
       await runReset({ only: ['customers'] });
       assert.equal(await Customer.countDocuments(), 0);
       assert.equal(await PointTransaction.countDocuments(), 0);
+    });
+
+    it('reconciliations: khách mẫu lệch thật → tạo điều chỉnh được; khách còn đề xuất cũ hiện chờ duyệt; reset trả ví về khớp sổ cái', async () => {
+      await runSeeds({ only: ['reconciliations'] });
+      await runSeeds({ only: ['reconciliations'] });
+      const boss = await User.create({ fullName: 'Chủ quán', email: 'boss-rec@t.vn', role: 'BOSS', status: 'ACTIVE' });
+      const token = `Bearer ${signToken({ role: 'BOSS', userId: boss._id })}`;
+      const base = '/api/v1/points/reconciliations';
+      const r = (await request(app).get(`${base}/latest`).set('Authorization', token)).body.data;
+      const by = Object.fromEntries(r.mismatches.map((m) => [m.customerCode, m]));
+      assert.deepEqual(r.mismatches.map((m) => [m.customerCode, m.diff]), [['KH900001', 150], ['KH900004', -50], ['KH900008', 30]]);
+      assert.equal(by.KH900001.proposal, null);
+      assert.equal(by.KH900008.proposal.status, 'PENDING_APPROVAL');
+      const made = await request(app)
+        .post(`${base}/${r.id}/proposals`)
+        .set('Authorization', token)
+        .set('Idempotency-Key', 'seed-reconciliation-demo')
+        .send({ items: r.mismatches.map((m) => ({ customerId: m.customerId, reason: 'Bù sổ cái cho khớp ví' })) });
+      assert.deepEqual(made.body.data.created.map((x) => x.points), [150, -50]);
+      assert.deepEqual(made.body.data.skipped.map((x) => x.reason), ['ALREADY_PROPOSED']);
+      await runReset({ only: ['reconciliations'] });
+      assert.equal((await Customer.findOne({ customerCode: 'KH900001' })).pointBalance, 1820);
     });
 
     it('ví điểm: tỷ lệ quy đổi đang hiệu lực + khách mẫu có / không có điểm sắp hết hạn', async () => {
@@ -388,7 +461,7 @@ describe('Dữ liệu mẫu', () => {
       const BOSS = `Bearer ${signToken({ role: 'BOSS', userId: realBoss._id })}`;
       const res = await request(app).get('/api/v1/users').query({ limit: 50 }).set('Authorization', BOSS);
       const demo = res.body.data.filter((u) => u.fullName.endsWith('(mẫu)'));
-      assert.equal(demo.length, 8);
+      assert.equal(demo.length, 9);
       assert.ok(by8(demo)['NV-9001'].extraPermissions.includes('staff.manage'));
       assert.deepEqual([...new Set(demo.map((u) => u.presence))].sort(), ['LOCKED', 'OFFLINE', 'ONLINE', 'ON_SHIFT']);
       assert.deepEqual([...new Set(demo.map((u) => u.template))].sort(), ['BOSS', 'MANAGER', 'STAFF']);
@@ -426,6 +499,8 @@ describe('Dữ liệu mẫu', () => {
       const huy = res.body.data.rows.find((r) => r.fullName.startsWith('Đặng Quốc Huy'));
       assert.deepEqual(huy.wage.hourlyRate, 30000);
       assert.equal(huy.wage.nightShift, true);
+      assert.equal(huy.wage.overtimeRate, 45000);
+      assert.deepEqual([huy.pay.advance, huy.pay.shirtHold, huy.entry.note], [300000, 150000, 'Thế ca An']);
       const quan = res.body.data.rows.find((r) => r.fullName.startsWith('Nguyễn Quân'));
       assert.equal(quan.upcomingWage.hourlyRate, 28000);
       // Chủ quán đã tự đặt mức → seed không đè
@@ -436,7 +511,8 @@ describe('Dữ liệu mẫu', () => {
       await runReset({ only: ['payroll'] });
       res = await get();
       assert.equal(res.body.data.store.current, null);
-      assert.ok(res.body.data.rows.every((r) => r.wage === null));
+      assert.ok(res.body.data.rows.every((r) => r.wage === null && r.pay.advance === 0));
+      assert.equal(await mongoose.model('PayrollSheet').countDocuments(), 0);
     });
 
     it('roster (thiết lập ca): 2 vị trí, 4 ca mẫu đủ trạng thái; định biên khác theo thứ; reset xong lần mở sau có lại 3 ca mặc định', async () => {
@@ -454,15 +530,15 @@ describe('Dữ liệu mẫu', () => {
       assert.equal(toi(1), 3);
       assert.equal(toi(7), 5);
       assert.deepEqual([...new Set(t['DEMO-Ca khuya'].staffing.map((s) => s.weekday))], [5, 6, 7]);
-      // Lịch tuần sau: Huy đã đăng ký Ca tối thứ 2 (Quầy) + Ca khuya thứ 6 (Quầy, hết chỗ); Quân Ca sáng thứ 3
+      // Lịch tuần sau: Huy đã đăng ký Ca tối thứ 2 (Quầy) + Ca khuya thứ 6 (Quầy, hết chỗ); An Ca sáng thứ 3
       await runSeeds({ only: ['users', 'roster'] });
       const huy = await User.findOne({ email: 'huy@demo.diemhen.vn' }).lean();
       const mine = await mongoose.model('Shift').find({ staffIds: huy._id, templateId: { $ne: null } }).sort({ startAt: 1 }).lean();
       assert.deepEqual(mine.map((s) => s.name), ['DEMO-Ca tối', 'DEMO-Ca khuya']);
       assert.equal(mine[1].untilClose, true);
       assert.equal(mine[1].assignments.length, mine[1].slots.find((x) => x.positionName === 'DEMO-Quầy').count);
-      const quan = await User.findOne({ email: 'quan@demo.diemhen.vn' }).lean();
-      const byManager = await mongoose.model('Shift').findOne({ 'assignments.userId': quan._id, 'assignments.source': 'MANAGER' }).lean();
+      const an = await User.findOne({ email: 'an@demo.diemhen.vn' }).lean();
+      const byManager = await mongoose.model('Shift').findOne({ 'assignments.userId': an._id, 'assignments.source': 'MANAGER' }).lean();
       assert.equal(byManager.name, 'DEMO-Ca tối');
       await runReset({ only: ['roster'] });
       assert.equal(await mongoose.model('Shift').countDocuments({ templateId: { $ne: null } }), 0);

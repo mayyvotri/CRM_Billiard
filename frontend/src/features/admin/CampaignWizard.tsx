@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
 import { createCampaignDraft, getManagedCampaign, listManagedCampaigns, publishCampaign, updateManagedCampaign } from '../../api/campaigns'
 import type { CampaignInput, ManagedCampaign } from '../../api/campaigns'
-import { listTemplates } from '../../api/vouchers'
+import { listTemplates, tableNote } from '../../api/vouchers'
 import type { ManagedTemplate } from '../../api/vouchers'
 import { Icon } from '../../components/Icon'
 import { TZ, fmtDate, fmtPoints, fmtTime } from '../customer/format'
@@ -619,6 +619,7 @@ function Step2({ form, errors, set, templates }: StepProps & { templates: { item
                   Giảm {voucherValue(t)}
                   {t.maxDiscountAmount ? ` (tối đa ${money(t.maxDiscountAmount)})` : ''} • Đơn từ {money(t.minInvoiceAmount)} • HSD {t.validDurationDays} ngày
                 </span>
+                <span className="block text-caption text-on-surface-variant">{tableNote(t)}</span>
               </span>
             </label>
           ))}

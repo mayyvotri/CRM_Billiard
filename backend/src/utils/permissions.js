@@ -96,6 +96,16 @@ export function resolvePermissions(role, extraPermissions = [], revokedPermissio
   return set;
 }
 
+/**
+ * Quản lý = tài khoản Nhân viên có quyền shift.manage (30/12/2026): chỉ chấm công vào / ra, không có lịch làm việc,
+ * không đăng ký ca, không nhận nhiệm vụ. Nhận user đọc từ DB hoặc req.user (permissions đã là Set).
+ */
+export function isShiftManager(user) {
+  if (user?.role !== ROLES.STAFF || user.staffType === 'COUNTER') return false;
+  const set = user.permissions instanceof Set ? user.permissions : resolvePermissions(user.role, user.permissions, user.revokedPermissions, staffTypeOf(user));
+  return set.has('shift.manage');
+}
+
 // ===== M32: ma trận phân quyền nhân viên (UC-08) =====
 
 // Quyền KHÔNG bao giờ cấp được cho STAFF (nhãn "CHỈ BOSS" trên thiết kế)

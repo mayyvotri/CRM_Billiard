@@ -35,22 +35,23 @@ export const archiveTemplate = (id: string) => send(`/roster/templates/${id}`, '
 // 400 DUPLICATE_ROW / POSITION_NOT_FOUND
 export const setStaffing = (id: string, staffing: StaffingRow[]) => send(`/roster/templates/${id}/staffing`, 'PUT', { staffing })
 
-// ---- Đợt 3: thứ 2 – thứ 7 nhân viên đăng ký lịch tuần sau (tài khoản Nhân viên) ----
+// ---- Đợt 3: nhân viên đăng ký lịch tuần này khi quản lý mở (tài khoản Nhân viên) ----
+// NOT_OPEN: quản lý chưa mở · OPEN: đang mở · CLOSED: quản lý đã khoá lại
 export type SignupStatus = 'NOT_OPEN' | 'OPEN' | 'CLOSED'
 // changeLeftMs: còn bao lâu người tự đăng ký được huỷ (null = đã giữ nguyên / quản lý xếp); changeUntil = mốc đó theo đồng hồ máy này
 export type SignupPerson = { id: string; fullName: string | null; mine: boolean; source?: 'SIGNUP' | 'MANAGER'; changeLeftMs?: number | null; changeUntil?: number }
 export type SignupSlot = { positionId: string; positionName: string; count: number; left: number; taken: SignupPerson[] }
-export type SignupShift = { id: string; templateId?: string; name: string; startAt: string; endAt: string | null; untilClose: boolean; myPositionId: string | null; myRequestPositionId?: string | null; slots: SignupSlot[] } // myRequestPositionId: xin làm ca thứ 2 trong ngày, chờ duyệt
+export type SignupShift = { id: string; templateId?: string; name: string; startAt: string; endAt: string | null; untilClose: boolean; started?: boolean; myPositionId: string | null; myRequestPositionId?: string | null; slots: SignupSlot[] } // myRequestPositionId: xin làm ca thứ 2 trong ngày, chờ duyệt
 // Ca mẫu đang dùng: vẽ sẵn khung bảng khi chưa có chỗ nào
 export type RosterRow = { id: string; name: string; startTime: string; endTime: string | null }
 export type SignupWeek = {
   templates?: RosterRow[]
   weekStart: string
   weekEnd: string
-  opensAt: string
-  closesAt: string
   status: SignupStatus
   days: { date: string; weekday: number; shifts: SignupShift[] }[]
+  vacancies?: (SignupShift & { date: string })[] // chỗ trống do khoá tài khoản nhân viên, nhận được cả khi chưa mở / đã khoá đăng ký
+  areaTasks?: { id: string; name: string; reward: number; date: string; shiftTemplateId: string | null; positionId: string }[] // việc bắt buộc gắn với khu vực, đăng ký khu đó thì nhận luôn
   mine: { count: number; minutes: number; untilCloseCount: number }
   summary?: { slots: number; filled: number; missing: number }
   published?: boolean
@@ -80,8 +81,9 @@ export type WeekBoard = {
   templates?: RosterRow[]
   weekStart: string
   weekEnd: string
-  signupStatus: SignupStatus | 'STARTED'
-  opensAt: string
+  signupStatus: SignupStatus | 'PAST' | 'UPCOMING' // PAST: tuần đã qua · UPCOMING: tuần sau trở đi
+  planned?: boolean // tuần này + tuần sau: ca tự tạo từ ca mẫu, xếp người được
+  canSetSignup?: boolean // tuần này: mở / khoá đăng ký được
   published: { at: string; by: string | null; count: number } | null
   summary: { slots: number; filled: number; missing: number }
   days: { date: string; weekday: number; shifts: WeekShift[] }[]
@@ -96,6 +98,10 @@ export async function assignRosterStaff(shiftId: string, userId: string, positio
 }
 export async function unassignRosterStaff(shiftId: string, userId: string) {
   return stamp((await apiRequest<WeekBoard>(`/roster/week/shifts/${shiftId}/staff/${userId}`, { method: 'DELETE' })).body.data)
+}
+// Mở / khoá đăng ký lịch tuần này; mở thì báo mọi nhân viên. 409 NOT_THIS_WEEK / EMPTY_WEEK (không còn ca nào chưa bắt đầu)
+export async function setSignupOpen(weekStart: string, open: boolean) {
+  return stamp((await apiRequest<WeekBoard>('/roster/week/signup', { method: 'PUT', body: { weekStart, open } })).body.data)
 }
 // 409 EMPTY_WEEK / WEEK_PASSED
 export async function publishRosterWeek(weekStart: string) {
@@ -135,11 +141,11 @@ export type ShiftSwap = {
   requester: SwapPerson
   target: SwapPerson
   requesterShift: SwapShift // ca của người gửi
-  targetShift: SwapShift
+  targetShift: SwapShift | null // null = nhường ca (người kia làm thay, không đưa lại ca nào)
   myRole: 'REQUESTER' | 'TARGET' | null
   doubles?: { user: SwapPerson; date: string }[] // (danh sách chờ duyệt) đổi xong ai sẽ làm 2 ca trong ngày nào
 }
-export type SwapOptions = { mine: (SwapShift & { waiting: boolean })[]; candidates: { user: SwapPerson; shift: SwapShift }[] }
+export type SwapOptions = { mine: (SwapShift & { waiting: boolean })[]; candidates: { user: SwapPerson; shift: SwapShift }[]; receivers: { user: SwapPerson; sameDay: boolean }[] } // receivers: người nhường được, sameDay = đã có ca khác hôm đó
 const swapPost = async (path: string, body?: unknown) => (await apiRequest<ShiftSwap[]>(`/roster/swaps${path}`, { method: 'POST', body })).body.data
 
 export async function getMySwaps(signal?: AbortSignal) {
@@ -149,7 +155,7 @@ export async function getSwapOptions(shiftId?: string, signal?: AbortSignal) {
   return (await apiRequest<SwapOptions>(`/roster/swaps/options${shiftId ? `?shiftId=${shiftId}` : ''}`, { signal })).body.data
 }
 // 409 SWAP_TOO_LATE / SWAP_PENDING / SHIFT_OVERLAP / SWAP_STALE
-export const createSwap = (input: { shiftId: string; targetUserId: string; targetShiftId: string; reason?: string }) => swapPost('', input)
+export const createSwap = (input: { shiftId: string; targetUserId: string; targetShiftId?: string; reason?: string }) => swapPost('', input)
 export const acceptSwap = (id: string) => swapPost(`/${id}/accept`)
 export const declineSwap = (id: string) => swapPost(`/${id}/decline`)
 export const cancelSwap = (id: string) => swapPost(`/${id}/cancel`)
@@ -172,7 +178,7 @@ export type LateRequest = {
   urgent: boolean // báo gấp: gửi khi còn dưới 6 tiếng
   reason: string
   cover: SwapPerson | null // người ở lại hỗ trợ
-  escalated: boolean // ca trước không xếp được → đã chuyển quản lý ca sau
+  escalated: boolean // ca trước không xếp được → đã báo quản lý khác + chủ quán
   escalateNote: string | null
   settled: boolean // quản lý tự sắp xếp, không cần ai ở lại
   settleNote: string | null

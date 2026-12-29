@@ -14,7 +14,7 @@ import { genericError, inputCls } from './adminUiUtils'
 // - vị trí làm việc (Quầy, Chạy khu…),
 // - ca mẫu (mặc định Sáng 08–16, Tối 16–23, Khuya 22–hết khách; sửa / thêm / xoá),
 // - định biên: mỗi ca, mỗi thứ cần bao nhiêu người ở từng vị trí (vd thứ 2 ca tối: 1 Quầy + 3 Chạy khu).
-// Lịch tuần sau (thứ 2 – thứ 7 nhân viên đăng ký, chủ nhật quản lý xếp chỗ trống) tạo chỗ theo định biên này.
+// Lịch từng tuần (nhân viên đăng ký khi quản lý mở, quản lý xếp chỗ trống) tạo chỗ theo định biên này.
 
 type Props = {
   user: { fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null }
@@ -59,12 +59,16 @@ export default function RosterSetup({ user, onLogout, onNavigate }: Props) {
   }
 
   return (
-    <AdminLayout page="rosterSetup" user={user} onNavigate={onNavigate} onLogout={onLogout}>
+    // Không có mục riêng trong menu (30/12/2026): mở từ nút góc phải "Xếp lịch tuần", nên menu sáng ở mục đó
+    <AdminLayout page="rosterWeek" user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
         <div>
+          <button type="button" onClick={() => onNavigate('rosterWeek')} className="mb-space-sm flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-3 py-1.5 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
+            <Icon name="arrow_back" size={18} /> Về Xếp lịch tuần
+          </button>
           <h1 className="text-headline-lg tracking-tight text-on-surface">Thiết lập ca</h1>
           <p className="mt-1 max-w-3xl text-body-sm text-on-surface-variant">
-            Đặt vị trí làm việc, giờ từng ca và số người cần cho mỗi ca theo từng thứ. Lịch tuần sau (nhân viên đăng ký từ thứ 2 tới thứ 7, quản lý xếp chỗ còn trống vào chủ nhật) tạo chỗ theo
+            Đặt vị trí làm việc, giờ từng ca và số người cần cho mỗi ca theo từng thứ. Lịch từng tuần (nhân viên đăng ký khi bạn mở, chỗ còn trống bạn xếp) tạo chỗ theo
             thiết lập này.
           </p>
         </div>

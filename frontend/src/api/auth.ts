@@ -1,4 +1,4 @@
-import { apiRequest, getSavedSession, isAccessTokenFresh, saveTokens } from './client'
+import { apiRequest, getSavedSession, isAccessTokenFresh, refreshSession } from './client'
 
 // docs-api/auth.yaml → components.schemas.AuthUser
 export type AuthUser = {
@@ -191,8 +191,6 @@ export async function changePassword(input: { currentPassword: string; newPasswo
 
 // ===== Khôi phục phiên khi tải lại trang (F5) =====
 
-let restoring: Promise<AuthUser | null> | null = null
-
 /**
  * Tải lại trang: access token còn hạn → dùng luôn người dùng đã lưu; hết hạn → gọi POST /auth/refresh MỘT lần
  * (refresh token xoay vòng, gọi trùng sẽ bị coi là dùng lại và thu hồi mọi phiên). Không khôi phục được → null.
@@ -201,14 +199,5 @@ export function restoreSession(): Promise<AuthUser | null> {
   const saved = getSavedSession<AuthUser>()
   if (!saved) return Promise.resolve(null)
   if (saved.user && isAccessTokenFresh()) return Promise.resolve(saved.user)
-  restoring ??= apiRequest<AuthTokens>('/auth/refresh', { method: 'POST', body: { refreshToken: saved.refreshToken }, auth: false })
-    .then(({ body }) => {
-      saveTokens(body.data, saved.remember)
-      return body.data.user
-    })
-    .catch(() => null)
-    .finally(() => {
-      restoring = null
-    })
-  return restoring
+  return refreshSession().then((r) => (r === 'ok' ? (getSavedSession<AuthUser>()?.user ?? null) : null))
 }

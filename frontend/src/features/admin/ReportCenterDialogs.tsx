@@ -11,8 +11,6 @@ import { genericError, inputCls } from './adminUiUtils'
 // Hộp thoại M31: xuất báo cáo (UC-59, chạy nền có tiến trình) và lập lịch gửi tự động qua Gmail.
 
 const SCOPES: { value: ExportScope; label: string }[] = [
-  { value: 'REVENUE', label: 'Doanh thu tổng hợp (bàn, F&B, khu vực, theo ngày)' },
-  { value: 'SHIFTS', label: 'Đối soát doanh thu theo ca' },
   { value: 'CUSTOMERS', label: 'Khách mới & khách quay lại' },
   { value: 'CHURN', label: 'Danh sách khách lâu không ghé (SĐT đã che)' },
   { value: 'POINTS', label: 'Báo cáo sử dụng điểm & quà tặng đã đổi' },
@@ -79,7 +77,7 @@ export function ExportDialog({
   onAuthError: (err: unknown) => boolean
 }) {
   const [format, setFormat] = useState<'xlsx' | 'csv'>('xlsx')
-  const [scopes, setScopes] = useState<ExportScope[]>(['REVENUE', 'SHIFTS'])
+  const [scopes, setScopes] = useState<ExportScope[]>(['CUSTOMERS', 'POINTS'])
   const [job, setJob] = useState<ReportExportJob | null>(null)
   const [error, setError] = useState<string | null>(null)
   const alive = useRef(true)
@@ -132,7 +130,7 @@ export function ExportDialog({
 
   return (
     <Modal
-      title="Xuất báo cáo tài chính & dữ liệu"
+      title="Xuất báo cáo khách hàng & điểm"
       subtitle="Xuất dữ liệu sổ sách CRM theo bộ lọc đang chọn"
       icon="download"
       iconCls="bg-primary-container text-secondary-container"
@@ -194,7 +192,7 @@ export function ScheduleDialog({
     frequency: initial?.frequency ?? 'DAILY',
     recipients: initial?.recipients ?? [],
     format: initial?.format ?? 'xlsx',
-    scopes: initial?.scopes ?? ['REVENUE', 'SHIFTS'],
+    scopes: initial?.scopes ?? ['CUSTOMERS', 'POINTS'],
   })
   const [recipients, setRecipients] = useState((initial?.recipients ?? []).join(', '))
   const [errors, setErrors] = useState<Record<string, string>>({})

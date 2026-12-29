@@ -32,6 +32,8 @@ function mock() {
     http.get('/api/v1/attendance/me/today', () => ok({ serverTime: new Date().toISOString(), current, records: [], canCheckIn: true, unscheduled: null, nextShift: null, ...today })),
     http.get('/api/v1/attendance/me', () => ok(month())),
     http.get('/api/v1/shifts/my-week', () => ok(week)),
+    http.get('/api/v1/roster/swaps', () => ok([])),
+    http.get('/api/v1/roster/swaps/options', () => ok({ mine: [], candidates: [] })),
     http.get('/api/v1/attendance/requests/me', () => ok(myRequests)),
     http.get('/api/v1/notifications', () => HttpResponse.json({ success: true, data: [], meta: { page: 1, limit: 5, total: 0, unread: 0 } })),
   )
@@ -197,27 +199,27 @@ describe('Dashboard Nhân viên', () => {
 })
 
 describe('Màn Lịch làm việc', () => {
-  it('vẽ bảng tuần: ô của mình đứng đầu, có tên + vị trí + giờ; có nút sang Đăng ký lịch tuần sau', async () => {
+  it('vẽ bảng tuần: ô của mình đứng đầu, có tên + vị trí + giờ; có nút sang Đăng ký lịch tuần này', async () => {
     const days = week.days.map((d) => ({ ...d, shifts: d.shifts.map((s) => ({ ...s, staff: [{ id: 's2', fullName: 'Võ Phát', positionName: 'Chạy khu' }, { id: 's1', fullName: 'Lê Thị Mai', positionName: 'Quầy' }] })) }))
     server.use(http.get('/api/v1/shifts/my-week', () => ok({ ...week, days })))
     const { user, onNavigate } = renderPage('mySchedule')
     const table = await screen.findByRole('table', { name: 'Bảng lịch làm việc' })
     expect(within(table).getAllByRole('columnheader')).toHaveLength(8)
     expect(within(table).getAllByRole('listitem').map((x) => x.textContent)).toEqual(['Lê Thị MaiQuầy16:00 – 23:00', 'Võ PhátChạy khu16:00 – 23:00'])
-    await user.click(screen.getByRole('button', { name: 'Đăng ký lịch tuần sau' }))
+    await user.click(screen.getByRole('button', { name: 'Đăng ký lịch tuần này' }))
     expect(onNavigate).toHaveBeenCalledWith('shiftSignup')
   })
 })
 
-describe('Thẻ nhắc đăng ký lịch (thứ 2 – thứ 7)', () => {
+describe('Thẻ nhắc đăng ký lịch (khi quản lý mở)', () => {
   it('đang mở đăng ký → hiện thẻ nhắc, bấm "Đăng ký ngay" mở màn Đăng ký lịch', async () => {
     server.use(
       http.get('/api/v1/roster/signup', () =>
-        ok({ weekStart: '2026-12-28', weekEnd: '2027-01-03', opensAt: '2026-12-20T17:00:00.000Z', closesAt: '2026-12-26T17:00:00.000Z', status: 'OPEN', days: [], mine: { count: 2, minutes: 900, untilCloseCount: 0 } }),
+        ok({ weekStart: '2026-12-28', weekEnd: '2027-01-03', status: 'OPEN', days: [], mine: { count: 2, minutes: 900, untilCloseCount: 0 } }),
       ),
     )
     const { onNavigate } = renderPage()
-    const card = await screen.findByRole('region', { name: 'Đăng ký lịch tuần sau' })
+    const card = await screen.findByRole('region', { name: 'Đăng ký lịch tuần này' })
     expect(card).toHaveTextContent('Bạn đã đăng ký 2 ca')
     await userEvent.setup().click(within(card).getByRole('button', { name: 'Đăng ký ngay' }))
     expect(onNavigate).toHaveBeenCalledWith('shiftSignup')

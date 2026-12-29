@@ -43,6 +43,7 @@ function toVoucherTemplateDTO(v) {
     minInvoiceAmount: v.minInvoiceAmount,
     applicableCategories: v.applicableCategories,
     applicableAreas: v.applicableAreas,
+    tableTypes: v.tableTypes ?? [],
     stackingPolicy: v.stackingPolicy,
   };
 }

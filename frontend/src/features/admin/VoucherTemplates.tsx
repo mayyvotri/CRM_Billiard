@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
-import { createTemplate, listTemplates, setTemplateStatus, updateTemplate } from '../../api/vouchers'
-import type { ManagedTemplate, ServiceCategory, TemplateInput, TemplateListMeta, TemplateSort, TemplateStatus, TemplateTab, VoucherArea } from '../../api/vouchers'
+import { createTemplate, listTemplates, setTemplateStatus, TABLE_TYPES, tableNote, tablesOf, updateTemplate } from '../../api/vouchers'
+import type { ManagedTemplate, ServiceCategory, TableType, TemplateInput, TemplateListMeta, TemplateSort, TemplateStatus, TemplateTab, VoucherArea } from '../../api/vouchers'
 import { Icon } from '../../components/Icon'
 import { fmtPoints } from '../customer/format'
 import AdminLayout from './AdminLayout'
@@ -328,6 +328,7 @@ function TemplateCard({ t, onEdit, onClone, onToggle }: { t: ManagedTemplate; on
           <Cond label="Đơn tối thiểu" value={money(t.minInvoiceAmount)} />
           <Cond label="Giảm tối đa" value={t.discountType === 'PERCENT' && t.maxDiscountAmount !== null ? money(t.maxDiscountAmount) : `${money(t.discountValue)} (Cố định)`} />
           <Cond label="Khu vực" value={areaText(t.applicableAreas)} />
+          <Cond label="Loại bàn" value={tableNote(t)} />
           <Cond label="HSD" value={`${t.validDurationDays} ngày từ khi nhận`} />
         </dl>
         <div className="mt-auto flex flex-wrap items-center justify-between gap-2 text-caption text-on-surface-variant">
@@ -386,6 +387,7 @@ type FormState = {
   minInvoiceAmount: string
   categories: ServiceCategory[]
   areas: VoucherArea[]
+  tables: TableType[]
   validDurationDays: string
   codePrefix: string
   stacking: boolean
@@ -394,7 +396,7 @@ type Errors = Partial<Record<'name' | 'discountValue' | 'maxDiscountAmount' | 'm
 
 function initial(mode: FormMode): FormState {
   if (mode.kind === 'create')
-    return { name: '', description: '', discountType: 'FIXED', discountValue: '', maxDiscountAmount: '', minInvoiceAmount: '', categories: [], areas: [], validDurationDays: '14', codePrefix: '', stacking: false }
+    return { name: '', description: '', discountType: 'FIXED', discountValue: '', maxDiscountAmount: '', minInvoiceAmount: '', categories: [], areas: [], tables: [], validDurationDays: '14', codePrefix: '', stacking: false }
   const t = mode.t
   return {
     name: mode.kind === 'clone' ? `${t.name} (bản sao)`.slice(0, 60) : t.name,
@@ -405,6 +407,8 @@ function initial(mode: FormMode): FormState {
     minInvoiceAmount: String(t.minInvoiceAmount),
     categories: [...t.applicableCategories],
     areas: [...t.applicableAreas],
+    // Mẫu cũ chưa chọn loại bàn: điền sẵn theo khu; mẫu đã phát mã bị khoá nên giữ nguyên
+    tables: mode.kind === 'edit' && t.locked ? [...(t.tableTypes ?? [])] : tablesOf(t).map((x) => x.value),
     validDurationDays: String(t.validDurationDays),
     // Tiền tố không được trùng → bản sao để trống cho Boss nhập mới
     codePrefix: mode.kind === 'clone' ? '' : (t.codePrefix ?? ''),
@@ -437,6 +441,7 @@ const FIELD_OF: Record<string, keyof Errors> = {
   'body.codePrefix': 'codePrefix',
   'body.applicableCategories': 'categories',
   'body.applicableAreas': 'areas',
+  'body.tableTypes': 'areas',
 }
 
 function TemplateForm({ mode, onClose, onSaved }: { mode: FormMode; onClose: () => void; onSaved: (t: ManagedTemplate, verb: string) => void }) {
@@ -445,6 +450,21 @@ function TemplateForm({ mode, onClose, onSaved }: { mode: FormMode; onClose: () 
   const [banner, setBanner] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setF((p) => ({ ...p, [k]: v }))
+  // Khu và loại bàn luôn khớp nhau: chọn khu → chọn mọi loại bàn của khu; bỏ hết loại bàn → bỏ khu
+  const toggleArea = (a: VoucherArea) =>
+    setF((p) => {
+      const on = p.areas.includes(a)
+      return {
+        ...p,
+        areas: AREAS.filter((x) => (x === a ? !on : p.areas.includes(x))),
+        tables: TABLE_TYPES.filter((x) => (x.area === a ? !on : p.tables.includes(x.value))).map((x) => x.value),
+      }
+    })
+  const toggleTable = (v: TableType) =>
+    setF((p) => {
+      const tables = TABLE_TYPES.filter((x) => (x.value === v ? !p.tables.includes(v) : p.tables.includes(x.value)))
+      return { ...p, tables: tables.map((x) => x.value), areas: AREAS.filter((a) => (a === 'LOUNGE' ? p.areas.includes(a) : tables.some((x) => x.area === a))) }
+    })
   const editing = mode.kind === 'edit' ? mode.t : null
   const locked = Boolean(editing?.locked)
   const isDraft = !editing || editing.status === 'DRAFT'
@@ -471,6 +491,7 @@ function TemplateForm({ mode, onClose, onSaved }: { mode: FormMode; onClose: () 
       minInvoiceAmount: Number(f.minInvoiceAmount),
       applicableCategories: f.categories,
       applicableAreas: f.areas,
+      tableTypes: f.tables,
       validDurationDays: Number(f.validDurationDays),
       codePrefix: f.codePrefix || null,
       stackingPolicy: f.stacking ? 'WITH_OTHERS' : 'NONE',
@@ -629,7 +650,7 @@ function TemplateForm({ mode, onClose, onSaved }: { mode: FormMode; onClose: () 
       <fieldset disabled={locked}>
         <legend className="text-body-sm-medium text-on-surface">Khu vực bàn áp dụng</legend>
         <div className="mt-1 flex flex-wrap gap-1 rounded-xl bg-surface-container-low p-1">
-          <button type="button" aria-pressed={f.areas.length === 0} onClick={() => set('areas', [])} className={`cursor-pointer rounded-lg px-3 py-1 text-caption ${f.areas.length === 0 ? 'bg-surface-container-lowest font-semibold text-primary shadow-sm' : 'text-on-surface-variant'}`}>
+          <button type="button" aria-pressed={f.areas.length === 0} onClick={() => setF((p) => ({ ...p, areas: [], tables: [] }))} className={`cursor-pointer rounded-lg px-3 py-1 text-caption ${f.areas.length === 0 ? 'bg-surface-container-lowest font-semibold text-primary shadow-sm' : 'text-on-surface-variant'}`}>
             Tất cả khu vực
           </button>
           {AREAS.map((a) => {
@@ -639,7 +660,7 @@ function TemplateForm({ mode, onClose, onSaved }: { mode: FormMode; onClose: () 
                 key={a}
                 type="button"
                 aria-pressed={on}
-                onClick={() => set('areas', on ? f.areas.filter((x) => x !== a) : AREAS.filter((x) => x === a || f.areas.includes(x)))}
+                onClick={() => toggleArea(a)}
                 className={`cursor-pointer rounded-lg px-3 py-1 text-caption ${on ? 'bg-surface-container-lowest font-semibold text-primary shadow-sm' : 'text-on-surface-variant'}`}
               >
                 {AREA_LABEL[a]}
@@ -647,6 +668,25 @@ function TemplateForm({ mode, onClose, onSaved }: { mode: FormMode; onClose: () 
             )
           })}
         </div>
+        <div role="group" aria-label="Loại bàn áp dụng" className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-caption text-on-surface-variant">Loại bàn:</span>
+          {TABLE_TYPES.map((x) => {
+            const on = f.tables.includes(x.value)
+            return (
+              <button
+                key={x.value}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggleTable(x.value)}
+                className={`flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-caption ${on ? 'bg-primary-container text-on-primary' : 'bg-surface-container-low text-on-surface-variant'}`}
+              >
+                <Icon name={on ? 'check' : 'add'} size={14} /> {x.label}
+              </button>
+            )
+          })}
+        </div>
+        <FieldError id="tpl-areas-err" msg={errors.areas} />
+        <p className="mt-1 text-caption text-outline">Ghi trên voucher để khách và thu ngân biết: {tableNote({ applicableAreas: f.areas, tableTypes: f.tables })}.</p>
       </fieldset>
 
       <div className="grid grid-cols-2 gap-3">
@@ -714,6 +754,7 @@ function TemplateForm({ mode, onClose, onSaved }: { mode: FormMode; onClose: () 
           <div className="flex flex-1 flex-col justify-between gap-1 bg-surface-container-lowest p-3">
             <p className="truncate text-body-sm-medium text-on-surface">{f.name.trim() || 'Tên mẫu voucher'}</p>
             <p className="text-caption text-on-surface-variant">Áp dụng đơn từ {f.minInvoiceAmount ? money(Number(f.minInvoiceAmount)) : '—'}</p>
+            <p className="text-caption font-semibold text-on-surface">{tableNote({ applicableAreas: f.areas, tableTypes: f.tables })}</p>
             <p className="flex flex-wrap items-center gap-2 text-caption">
               <span className="rounded bg-secondary-fixed px-1.5 py-0.5 text-label-badge text-on-secondary-fixed">{f.stacking ? 'Dùng chung OK' : 'Dùng độc lập'}</span>
               <code data-testid="preview-code" className="font-mono text-on-surface-variant">

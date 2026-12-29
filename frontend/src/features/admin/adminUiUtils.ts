@@ -1,6 +1,7 @@
 import { createContext } from 'react'
 import { ApiError } from '../../api/client'
 import type { CounterCategory } from '../../api/invoices'
+import type { Wage, WageInput } from '../../api/payroll'
 import type { PointConfig } from '../../api/points'
 
 // Hàm dùng chung cho hộp thoại quản trị (tách khỏi adminUi.tsx để giữ fast refresh: file component chỉ export component).
@@ -26,7 +27,7 @@ export const inputCls = (invalid = false) =>
 export function adminNotificationTarget(
   n: { type: string; referenceType: string | null },
   isBoss: boolean,
-): 'pointApprovals' | 'points' | 'rewards' | 'campaigns' | 'shiftBoard' | 'rosterWeek' | 'shiftSwap' | 'mySchedule' | 'taskBoard' | 'myTasks' | null {
+): 'pointApprovals' | 'points' | 'rewards' | 'campaigns' | 'shiftBoard' | 'rosterWeek' | 'mySchedule' | 'taskBoard' | 'myTasks' | 'shiftSignup' | 'payroll' | null {
   switch (n.referenceType) {
     case 'POINT_ADJUSTMENT_REQUEST':
       return isBoss ? 'pointApprovals' : null
@@ -40,15 +41,24 @@ export function adminNotificationTarget(
     case 'ATTENDANCE_DEVICE':
     case 'ATTENDANCE_REQUEST':
       return n.type === 'APPROVAL' ? 'shiftBoard' : null
-    // Đổi ca: quản lý duyệt ở Xếp lịch tuần; nhân viên xem / trả lời ở màn Đổi ca
+    // Đổi ca: quản lý duyệt ở Xếp lịch tuần; nhân viên xem / trả lời ngay trong Lịch làm việc
     case 'SHIFT_SWAP':
-      return n.type === 'APPROVAL' ? 'rosterWeek' : 'shiftSwap'
+      return n.type === 'APPROVAL' ? 'rosterWeek' : 'mySchedule'
     // Làm 2 ca trong ngày: quản lý duyệt ở Xếp lịch tuần; nhân viên xem lịch của mình
     case 'DOUBLE_SHIFT':
       return n.type === 'APPROVAL' ? 'rosterWeek' : 'mySchedule'
     // Xin đến trễ: quản lý xếp người ở Quản lý chấm công; nhân viên xem ở Lịch làm việc
     case 'LATE_REQUEST':
       return n.type === 'APPROVAL' ? 'shiftBoard' : 'mySchedule'
+    // Quản lý xếp / huỷ ca, trả lại ca sau khi mở khoá: xem Lịch làm việc
+    case 'WORK_SHIFT':
+      return 'mySchedule'
+    // Có ca trống cần người: mở Đăng ký lịch để nhận
+    case 'OPEN_SHIFT':
+      return 'shiftSignup'
+    // Bảng lương tháng: chủ quán + quản lý
+    case 'PAYROLL':
+      return 'payroll'
     // Nhiệm vụ: quản lý giao / duyệt ở Quản lý nhiệm vụ; nhân viên xem ở Nhiệm vụ
     case 'TASK':
       return n.type === 'APPROVAL' ? 'taskBoard' : 'myTasks'
@@ -78,3 +88,15 @@ export const foldVi = (s: string) =>
     .replace(/đ/g, 'd')
     .replace(/Đ/g, 'D')
     .toLowerCase()
+
+// Ô nhập mức lương (Lương nhân viên + thông tin nhân viên)
+export type WageForm = { rate: string; overtime: string; night: boolean; from: string }
+export const vnToday = () => new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10)
+export const wageFormOf = (w: Wage | null): WageForm => ({ rate: w ? String(w.hourlyRate) : '', overtime: w?.overtimeRate ? String(w.overtimeRate) : '', night: w?.nightShift ?? false, from: vnToday() })
+/** Trả nội dung gửi máy chủ, hoặc câu báo lỗi */
+export function parseWage(f: WageForm): WageInput | string {
+  const ok = (n: number) => Number.isInteger(n) && n >= 1000
+  if (!ok(Number(f.rate))) return 'Nhập mức lương cơ bản (số nguyên, tối thiểu 1.000đ/giờ)'
+  if (f.overtime.trim() && !ok(Number(f.overtime))) return 'Lương tăng ca là số nguyên, tối thiểu 1.000đ/giờ (để trống nếu tính như giờ thường)'
+  return { hourlyRate: Number(f.rate), overtimeRate: f.overtime.trim() ? Number(f.overtime) : null, nightShift: f.night, effectiveFrom: f.from }
+}

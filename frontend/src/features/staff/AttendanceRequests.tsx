@@ -6,14 +6,14 @@ import { ApiError, clearTokens } from '../../api/client'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { Banner, CancelBtn, FieldError, Modal } from '../admin/adminUi'
+import { Banner, CancelBtn, FieldError, Modal, ReviewCard } from '../admin/adminUi'
 import { genericError } from '../admin/adminUiUtils'
 import { fmtTime, vnDateKey } from '../customer/format'
 import { dayMonth, fmtDuration, fmtOvertime, fmtRange, vnToIso, weekdayOf } from './workFormat'
 
 // Sửa công & tăng ca (22/12/2026):
 // - CorrectionDialog: nhân viên quên chấm tan ca → khai giờ về thật + lý do, chờ chủ quán duyệt.
-// - AttendanceReview: khối "Duyệt công" ở màn Lịch & Chấm công của chủ quán (đơn sửa công + tăng ca đang chờ).
+// - AttendanceReview: khối "Duyệt công" ở màn Lịch & Chấm công của chủ quán (đơn sửa công + tăng ca đang chờ): mỗi đơn 1 card, bấm vào mở chi tiết.
 
 const inputCls = 'w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none'
 const vnClock = (iso: string) => new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(11, 16)
@@ -117,46 +117,72 @@ export function AttendanceReview({ meId, onLogout, onPending, onChanged }: Revie
     if (data) onPending?.(data.pending)
   }, [data, onPending])
   const [notice, setNotice] = useState<string | null>(null)
+  const [openId, setOpenId] = useState<string | null>(null)
   const items = data?.items ?? []
+  const opened = items.find((r) => r.id === openId) // đã xử lý ở nơi khác → chi tiết tự tắt
+  const isMine = (r: AttendanceRequest) => !!meId && r.staff?.id === meId
   return (
-    <section aria-label="Duyệt công" className="space-y-space-sm rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
-      <div className="flex items-center gap-space-sm">
-        <h2 className="text-headline-sm text-on-surface">Duyệt công</h2>
-        {data && (
-          <span aria-label="Số đơn chờ duyệt" className={`rounded-full px-2 py-0.5 text-caption font-semibold ${data.pending ? 'bg-error-container text-on-error-container' : 'bg-surface-container text-on-surface-variant'}`}>
-            {data.pending} chờ duyệt
-          </span>
+    <>
+      <section aria-label="Duyệt công" className="space-y-space-sm rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
+        <div className="flex items-center gap-space-sm">
+          <h2 className="text-headline-sm text-on-surface">Duyệt công</h2>
+          {data && (
+            <span aria-label="Số đơn chờ duyệt" className={`rounded-full px-2 py-0.5 text-caption font-semibold ${data.pending ? 'bg-error-container text-on-error-container' : 'bg-surface-container text-on-surface-variant'}`}>
+              {data.pending} chờ duyệt
+            </span>
+          )}
+        </div>
+        <p className="text-caption text-on-surface-variant">Giờ công chỉ tính trong khung ca (tới giờ kết thúc + 15 phút). Tăng ca, sửa công và vào ca đột xuất chỉ được tính khi chủ quán hoặc quản lý duyệt.</p>
+        <Banner msg={error} />
+        {notice && (
+          <p role="status" className="rounded-xl bg-emerald-500/15 px-space-md py-2 text-body-sm text-on-surface">
+            {notice}
+          </p>
         )}
-      </div>
-      <p className="text-caption text-on-surface-variant">Giờ công chỉ tính trong khung ca (tới giờ kết thúc + 15 phút). Tăng ca, sửa công và vào ca đột xuất chỉ được tính khi chủ quán hoặc quản lý duyệt.</p>
-      <Banner msg={error} />
-      {notice && (
-        <p role="status" className="rounded-xl bg-emerald-500/15 px-space-md py-2 text-body-sm text-on-surface">
-          {notice}
-        </p>
+        {!data && !error && <p className="text-body-sm text-on-surface-variant">Đang tải…</p>}
+        {data && items.length === 0 && <p className="rounded-xl bg-surface-container-low p-space-md text-center text-body-sm text-on-surface-variant">Không có đơn nào đang chờ duyệt.</p>}
+        <ul className="grid gap-space-sm sm:grid-cols-2 xl:grid-cols-3">
+          {items.map((r) => (
+            <ReviewCard
+              key={r.id}
+              name={r.staff?.fullName ?? 'Nhân viên'}
+              label={`Xem chi tiết: Đơn của ${r.staff?.fullName ?? 'Nhân viên'}`}
+              lines={[describe(r).title, describe(r).when]}
+              tags={
+                <>
+                  <span className="rounded-full bg-tertiary-fixed px-2 py-0.5 text-caption font-semibold text-on-tertiary-fixed-variant">Chờ duyệt</span>
+                  {isMine(r) && <span className="rounded-full bg-surface-container-high px-2 py-0.5 text-caption font-semibold text-on-surface-variant">Của bạn</span>}
+                </>
+              }
+              onOpen={() => {
+                setNotice(null)
+                setOpenId(r.id)
+              }}
+            />
+          ))}
+        </ul>
+      </section>
+      {/* Ngoài thẻ: nền mờ của thẻ làm hộp thoại bị nhốt bên trong */}
+      {opened && (
+        <RequestDetail
+          key={opened.id}
+          r={opened}
+          mine={isMine(opened)}
+          onLogout={onLogout}
+          onClose={() => setOpenId(null)}
+          onDone={(text) => {
+            setNotice(text)
+            setOpenId(null)
+            reload()
+            onChanged?.()
+          }}
+        />
       )}
-      {!data && !error && <p className="text-body-sm text-on-surface-variant">Đang tải…</p>}
-      {data && items.length === 0 && <p className="rounded-xl bg-surface-container-low p-space-md text-center text-body-sm text-on-surface-variant">Không có đơn nào đang chờ duyệt.</p>}
-      <ul className="divide-y divide-surface-container">
-        {items.map((r) => (
-          <ReviewRow
-            key={r.id}
-            r={r}
-            mine={!!meId && r.staff?.id === meId}
-            onLogout={onLogout}
-            onDone={(text) => {
-              setNotice(text)
-              reload()
-              onChanged?.()
-            }}
-          />
-        ))}
-      </ul>
-    </section>
+    </>
   )
 }
 
-function ReviewRow({ r, mine, onDone, onLogout }: { r: AttendanceRequest; mine: boolean; onDone: (text: string) => void; onLogout: () => void }) {
+function RequestDetail({ r, mine, onClose, onDone, onLogout }: { r: AttendanceRequest; mine: boolean; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
   const [busy, setBusy] = useState(false)
   const [rejecting, setRejecting] = useState(false)
   const [note, setNote] = useState('')
@@ -188,28 +214,34 @@ function ReviewRow({ r, mine, onDone, onLogout }: { r: AttendanceRequest; mine: 
   const btn = 'cursor-pointer rounded-lg px-3 py-1.5 text-body-sm font-semibold disabled:cursor-wait disabled:opacity-60'
 
   return (
-    <li aria-label={`Đơn của ${name}`} className="space-y-space-xs py-space-sm">
-      <div className="flex flex-wrap items-start justify-between gap-space-sm">
-        <div>
-          <p className="text-body-sm font-semibold text-on-surface">
-            {name} · <span className="text-primary">{d.title}</span>
-          </p>
-          <p className="text-caption text-on-surface-variant">{d.when}</p>
-          <p className="text-caption text-on-surface-variant">{d.detail}</p>
-          {r.reason && <p className="text-caption text-on-surface">Lý do: {r.reason}</p>}
-        </div>
-        {mine && <p className="text-caption text-on-surface-variant">Đơn của bạn: cần chủ quán hoặc quản lý khác duyệt</p>}
-        {!rejecting && !mine && (
-          <div className="flex gap-space-xs">
-            <button type="button" disabled={busy} onClick={() => void approve()} className={`${btn} bg-primary text-on-primary`}>
-              <Icon name="check" size={16} /> Duyệt
-            </button>
-            <button type="button" disabled={busy} onClick={() => setRejecting(true)} className={`${btn} bg-surface-container text-on-surface hover:bg-surface-container-high`}>
-              Từ chối
-            </button>
-          </div>
-        )}
+    <Modal
+      title={`Đơn của ${name}`}
+      subtitle={d.when}
+      icon="fact_check"
+      iconCls="bg-primary-container text-on-primary"
+      onClose={onClose}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (rejecting && !busy) void reject()
+      }}
+      footer={<CancelBtn onClose={onClose} label="Đóng" />}
+    >
+      <div className="space-y-space-xs">
+        <p className="text-body-sm font-semibold text-primary">{d.title}</p>
+        <p className="text-body-sm text-on-surface">{d.detail}</p>
+        {r.reason && <p className="text-body-sm text-on-surface">Lý do: {r.reason}</p>}
       </div>
+      {mine && <p className="text-caption text-on-surface-variant">Đơn của bạn: cần chủ quán hoặc quản lý khác duyệt</p>}
+      {!rejecting && !mine && (
+        <div className="flex gap-space-xs">
+          <button type="button" disabled={busy} onClick={() => void approve()} className={`${btn} bg-primary text-on-primary`}>
+            <Icon name="check" size={16} /> Duyệt
+          </button>
+          <button type="button" disabled={busy} onClick={() => setRejecting(true)} className={`${btn} bg-surface-container text-on-surface hover:bg-surface-container-high`}>
+            Từ chối
+          </button>
+        </div>
+      )}
       {rejecting && (
         <div className="flex flex-wrap items-center gap-space-xs">
           <input aria-label="Lý do từ chối" value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Vd: camera thấy về lúc 22:00" className={`${inputCls} max-w-md flex-1`} />
@@ -226,6 +258,6 @@ function ReviewRow({ r, mine, onDone, onLogout }: { r: AttendanceRequest; mine: 
           {err}
         </p>
       )}
-    </li>
+    </Modal>
   )
 }

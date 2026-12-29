@@ -11,7 +11,7 @@ import { AppError } from '../utils/AppError.js';
 // - Mẫu đã phát voucher cho khách: chỉ sửa tên + mô tả (TC-M25-11), muốn đổi giá trị thì nhân bản.
 
 // Các trường ảnh hưởng tới giá trị / điều kiện voucher → khoá khi đã phát
-const LOCKED_FIELDS = ['discountType', 'discountValue', 'maxDiscountAmount', 'minInvoiceAmount', 'applicableCategories', 'applicableAreas', 'validDurationDays', 'codePrefix', 'stackingPolicy'];
+const LOCKED_FIELDS = ['discountType', 'discountValue', 'maxDiscountAmount', 'minInvoiceAmount', 'applicableCategories', 'applicableAreas', 'tableTypes', 'validDurationDays', 'codePrefix', 'stackingPolicy'];
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -51,6 +51,7 @@ export function toTemplateDTO(v, s = { campaignCount: 0, issuedCount: 0, redeeme
     minInvoiceAmount: v.minInvoiceAmount ?? 0,
     applicableCategories: v.applicableCategories ?? [],
     applicableAreas: v.applicableAreas ?? [],
+    tableTypes: v.tableTypes ?? [],
     validDurationDays: v.validDurationDays,
     codePrefix: v.codePrefix ?? null,
     stackingPolicy: v.stackingPolicy ?? 'NONE',

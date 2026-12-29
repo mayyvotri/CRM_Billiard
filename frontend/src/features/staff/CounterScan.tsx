@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
 import { findRedemptionByCode, verifyRedemption } from '../../api/rewards'
 import type { AdminRedemption } from '../../api/rewards'
-import { findCustomerVoucherByCode, findCustomerVoucherByOtp, redeemCustomerVoucher, VOUCHER_STATUS_LABEL } from '../../api/vouchers'
+import { findCustomerVoucherByCode, findCustomerVoucherByOtp, redeemCustomerVoucher, tableNote, VOUCHER_STATUS_LABEL } from '../../api/vouchers'
 import type { CustomerVoucherLookup } from '../../api/vouchers'
 import { Icon } from '../../components/Icon'
 import CameraScanner from './CameraScanner'
@@ -31,7 +31,6 @@ const OTP_RE = /^\d{6}$/
 const REWARD_RE = /^RED-/i
 const fmtVnd = (n: number) => `${fmtPoints(n)}đ`
 
-const AREA_LABEL: Record<string, string> = { POCKET: 'Khu Pocket', CARAM: 'Khu Carom', LOUNGE: 'Lounge' }
 const CATEGORY_LABEL: Record<string, string> = { TABLE_POCKET: 'Giờ chơi Pocket', TABLE_CARAM: 'Giờ chơi Carom', DRINK: 'Đồ uống', FOOD: 'Đồ ăn', OTHER: 'Khác' }
 const REWARD_STATUS_LABEL: Record<string, string> = { PENDING: 'Chờ nhận tại quầy', COMPLETED: 'Đã trao quà', CANCELLED: 'Đã hủy', EXPIRED: 'Quá hạn nhận' }
 
@@ -42,7 +41,6 @@ function discountText(v: Tpl) {
 }
 function conditions(v: Tpl) {
   const out = [v.minInvoiceAmount > 0 ? `Cho hoá đơn từ ${fmtVnd(v.minInvoiceAmount)}` : 'Áp dụng mọi hoá đơn']
-  if (v.applicableAreas.length) out.push(v.applicableAreas.map((a) => AREA_LABEL[a] ?? a).join(', '))
   if (v.applicableCategories.length) out.push(`Áp dụng cho: ${v.applicableCategories.map((c) => CATEGORY_LABEL[c] ?? c).join(', ')}`)
   if (v.stackingPolicy === 'NONE') out.push('Không dùng chung với mã khác')
   return out
@@ -294,6 +292,11 @@ function VoucherResult({
       {tpl && (
         <div className="rounded-xl bg-surface-container-low p-space-md">
           <p className="text-headline-sm text-primary">{discountText(tpl)}</p>
+          {/* Lưu ý loại bàn: chỉ nhắc thu ngân, không chặn */}
+          <p role="note" className="mt-space-xs flex items-start gap-space-xs rounded-lg bg-tertiary-fixed px-space-sm py-1.5 text-body-sm font-semibold text-on-tertiary-fixed-variant">
+            <Icon name="info" size={18} className="shrink-0" />
+            Lưu ý: {tableNote(tpl)}
+          </p>
           <ul className="mt-space-xs space-y-0.5 text-body-sm text-on-surface-variant">
             {conditions(tpl).map((c) => (
               <li key={c} className="flex items-center gap-space-xs">

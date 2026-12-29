@@ -56,6 +56,12 @@ async function computeMismatches() {
   return { totalCustomers: customers.length, totalTransactions, mismatches };
 }
 
+/** Chênh lệch ngay lúc này của 1 khách = Ví − Tổng sổ cái (dùng khi tạo và khi duyệt đề xuất đối soát). */
+export async function currentGap(customer, session = null) {
+  const [row] = await PointTransaction.aggregate([{ $match: { customerId: customer._id } }, { $group: { _id: null, sum: { $sum: '$points' } } }]).session(session);
+  return customer.pointBalance - (row?.sum ?? 0);
+}
+
 async function computeMissingDebits() {
   const [debitedVouchers, debitedRedemptions] = await Promise.all([
     PointTransaction.distinct('customerVoucherId', { customerVoucherId: { $ne: null } }),
@@ -121,6 +127,12 @@ async function proposalsOf(reportIds) {
   return map;
 }
 
+// Đề xuất đối soát đang chờ duyệt của các khách, tính cả đề xuất tạo từ lần quét khác: { customerId → request }
+async function pendingOf(customerIds) {
+  const reqs = await PointAdjustmentRequest.find({ source: 'RECONCILIATION', status: 'PENDING_APPROVAL', customerId: { $in: customerIds } });
+  return new Map(reqs.map((r) => [r.customerId.toString(), r]));
+}
+
 // Huy hiệu lịch sử (TC-M22-08): KHỚP 100% / ĐÃ CÂN BẰNG BỞI BOSS (mọi sai lệch đã được duyệt điều chỉnh) / CÓ SAI LỆCH
 function badgeOf(report, proposals) {
   if (report.status !== 'DONE') return report.status;
@@ -164,12 +176,14 @@ export async function getReport(id, { q }, viewer) {
     return null;
   }
   const proposals = await proposalsOf([r._id]);
+  const pending = await pendingOf(r.mismatches.map((m) => m.customerId));
   const canViewPhone = viewer.permissions.has('customer.viewFullPhone');
   const re = q ? new RegExp(escapeRegex(q), 'i') : null;
   const rows = r.mismatches
     .filter((m) => !re || re.test(m.fullName) || re.test(m.customerCode) || re.test(m.phone ?? ''))
     .map((m) => {
-      const p = proposals.get(`${r._id}:${m.customerId}`);
+      // Khách còn đề xuất chờ duyệt từ lần quét khác → hiện "Chờ duyệt", không cho tạo thêm
+      const p = pending.get(m.customerId.toString()) ?? proposals.get(`${r._id}:${m.customerId}`);
       return {
         customerId: m.customerId.toString(),
         customerCode: m.customerCode,
@@ -213,14 +227,15 @@ export async function exportReport(id, format, viewer) {
 
 /**
  * Tạo đề xuất điều chỉnh từ sai lệch (từng dòng / hàng loạt, TC-M22-04/06).
- * Mỗi đề xuất: points = Chênh lệch (Ví − Sổ cái), loại lý do RECONCILIATION, vào hàng đợi M23; số dư CHƯA đổi.
- * Bỏ qua khách đã có đề xuất đang chờ / đã duyệt cho cùng lần quét.
+ * Mỗi đề xuất: points = Chênh lệch tính lại lúc tạo (Ví − Sổ cái), loại lý do RECONCILIATION, vào hàng đợi M23; số dư CHƯA đổi.
+ * Bỏ qua khách còn đề xuất chờ duyệt (kể cả từ lần quét khác), đã duyệt cho cùng lần quét, hoặc sổ cái đã khớp ví.
  */
 export async function createProposals(reportId, { items }, { actor, requestId }) {
   const r = await ReconciliationReport.findById(reportId);
   if (!r) throw new AppError('NOT_FOUND', 'Không tìm thấy kết quả đối soát');
   const byCustomer = new Map(r.mismatches.map((m) => [m.customerId.toString(), m]));
   const existing = await proposalsOf([r._id]);
+  const pending = await pendingOf(r.mismatches.map((m) => m.customerId));
   const created = [];
   const skipped = [];
   for (const it of items) {
@@ -229,30 +244,42 @@ export async function createProposals(reportId, { items }, { actor, requestId })
       skipped.push({ customerId: it.customerId, reason: 'NOT_IN_REPORT' });
       continue;
     }
+    if (pending.has(it.customerId)) {
+      skipped.push({ customerId: it.customerId, reason: 'ALREADY_PROPOSED' });
+      continue;
+    }
     const prev = existing.get(`${r._id}:${it.customerId}`);
     if (prev && prev.status !== 'REJECTED') {
       skipped.push({ customerId: it.customerId, reason: 'ALREADY_PROPOSED' });
       continue;
     }
+    // Báo cáo có thể đã cũ → lấy mức lệch hiện tại, đã khớp thì thôi
+    const customer = await Customer.findById(m.customerId);
+    const gap = customer ? await currentGap(customer) : 0;
+    if (gap === 0) {
+      skipped.push({ customerId: it.customerId, reason: 'ALREADY_BALANCED' });
+      continue;
+    }
     const req = await PointAdjustmentRequest.create({
       customerId: m.customerId,
-      points: m.diff,
+      points: gap,
       reasonType: 'RECONCILIATION',
       reason: it.reason,
       requestedBy: actor.id,
       source: 'RECONCILIATION',
       reconciliationReportId: r._id,
     });
+    pending.set(it.customerId, req); // cùng khách lặp lại trong 1 lượt gửi
     await AuditLog.create({
       actorId: actor.id,
       action: 'POINT_ADJUST_REQUEST',
       entityType: 'PointAdjustmentRequest',
       entityId: req._id,
-      after: { customerCode: m.customerCode, points: m.diff, source: 'RECONCILIATION' },
+      after: { customerCode: m.customerCode, points: gap, source: 'RECONCILIATION' },
       reason: it.reason,
       requestId,
     });
-    created.push({ id: req._id.toString(), customerId: it.customerId, customerCode: m.customerCode, points: m.diff, status: req.status });
+    created.push({ id: req._id.toString(), customerId: it.customerId, customerCode: m.customerCode, points: gap, status: req.status });
   }
   return { created, skipped };
 }

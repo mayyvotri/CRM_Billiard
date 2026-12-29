@@ -13,7 +13,8 @@ import { UnfinishedTasks } from './MyTasks'
 // Mở bằng trình duyệt trên điện thoại → chỉ hướng dẫn cài / mở app (trình duyệt và app là 2 "máy" khác nhau).
 // UNSCHEDULED = xin vào ca đột xuất (không có ca trong lịch): cùng điều kiện + lý do, quản lý duyệt mới tính công.
 export type ClockAction = 'IN' | 'OUT' | 'UNSCHEDULED'
-type Props = { action: ClockAction; onClose: () => void; onDone: (a: Attendance) => void; onRequested: () => void; onLogout: () => void }
+// manager: quản lý không có nhiệm vụ nên không nhắc việc chưa xong khi tan ca
+type Props = { action: ClockAction; manager?: boolean; onClose: () => void; onDone: (a: Attendance) => void; onRequested: () => void; onLogout: () => void }
 
 export default function ClockDialog(props: Props) {
   return isPhoneBrowser() ? <OpenAppGuide action={props.action} onClose={props.onClose} /> : <ClockConfirm {...props} />
@@ -22,7 +23,7 @@ export default function ClockDialog(props: Props) {
 const TITLE: Record<ClockAction, string> = { IN: 'Vào ca', OUT: 'Tan ca', UNSCHEDULED: 'Xin vào ca đột xuất' }
 const submitCls = 'flex cursor-pointer items-center justify-center gap-space-xs rounded-lg bg-primary-container px-5 py-2.5 text-body-sm font-semibold text-on-primary hover:bg-primary disabled:cursor-wait disabled:opacity-60'
 
-function ClockConfirm({ action, onClose, onDone, onRequested, onLogout }: Props) {
+function ClockConfirm({ action, manager, onClose, onDone, onRequested, onLogout }: Props) {
   const asking = action === 'UNSCHEDULED'
   const [reason, setReason] = useState('')
   const [reasonErr, setReasonErr] = useState<string | undefined>()
@@ -72,7 +73,7 @@ function ClockConfirm({ action, onClose, onDone, onRequested, onLogout }: Props)
       }
     >
       <Banner msg={error} />
-      {action === 'OUT' && <UnfinishedTasks onLogout={onLogout} />}
+      {action === 'OUT' && !manager && <UnfinishedTasks onLogout={onLogout} />}
       {asking && (
         <>
           <p className="text-body-sm text-on-surface-variant">Quản lý duyệt xong mới tính công, giờ vào ca tính từ lúc bạn gửi. Không được duyệt thì không tính công.</p>

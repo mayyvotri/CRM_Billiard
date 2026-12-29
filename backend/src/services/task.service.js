@@ -12,6 +12,7 @@ import { WorkPosition } from '../models/WorkPosition.js';
 import { emitToStoreStaff } from '../sockets/emitter.js';
 import { AppError } from '../utils/AppError.js';
 import { currentStoreId, storeFilter, storeSettingKey } from '../utils/tenant.js';
+import { isShiftManager } from '../utils/permissions.js';
 import { reviewersOf } from './attendance.service.js';
 import { notifySafe } from './notification.service.js';
 import { endOf } from './roster.service.js';
@@ -20,9 +21,14 @@ import { endOf } from './roster.service.js';
 // - Quản lý / chủ quán đặt nhiệm vụ: bắt buộc hay tự nguyện, mỗi ngày / mỗi tuần / 1 lần, thưởng cho MỖI người, cần mấy người;
 //   chung cho mọi người hoặc riêng 1 khu vực (vị trí làm việc), 1 ca mẫu.
 // - Tự nguyện: nhân viên nhận bằng 1 ca của mình, tối đa maxPerDay việc mỗi ngày. Nhiều người thì mọi người phải CÙNG CA với người đầu tiên.
-//   Sau 3 ngày chưa đủ người → thành bắt buộc. Việc mở tới khi có người làm, chưa xong thì không sinh thêm việc mới.
+//   Quá hạn trên bảng chưa đủ người → thành bắt buộc. Việc mở tới khi có người làm, chưa xong thì không sinh thêm việc mới.
 // - Bắt buộc: hệ thống tự chia (autoSplit) cho người có ca, đúng khu vực, đang ít việc nhất; trừ người quản lý loại ra.
 //   Hết ca chưa làm → ghi vào misses, tính vào chỉ tiêu tháng; khách đông không kịp thì xin quản lý bỏ qua (EXCUSE).
+// - Lịch tuần (30/12/2026): chỉ việc BẮT BUỘC. Quản lý kéo vào 1 ngày (và 1 ca) + chọn khu vực (positionId) → sinh việc riêng cho ngày đó (plannedAt).
+//   Có khu vực: ai đăng ký / được xếp đứng khu đó ngày đó thì việc gắn luôn cho người đó. Không khu vực: 5h sáng đúng ngày mới tự chia.
+//   Ngày đã xếp tay thì không sinh thêm việc tự lặp.
+// - Việc tự nguyện có thưởng: quản lý đưa lên bảng nhiệm vụ (postToBoard) để nhân viên tự nhận. Quá boardDays ngày chưa đủ người → bắt buộc,
+//   nằm ở "Chưa phân" (mandatoryAt, chưa có plannedAt) chờ quản lý kéo vào lịch, KHÔNG tự chia. Xếp rồi mà hết ngày không ai làm → quay lại "Chưa phân".
 // - Làm xong bấm "Báo xong" (đủ người + đã vào ca); quản lý đánh giá % hoàn thành → thưởng × % vào lương (payroll.service), 0% = huỷ thưởng.
 
 const HOUR = 60 * 60 * 1000;
@@ -32,6 +38,8 @@ export const MANDATORY_AFTER_DAYS = 3;
 export const REPORT_GRACE_HOURS = 2; // hết ca 2 tiếng mà chưa báo xong → trả việc lại
 const CLOSE_HOUR = 6; // việc bắt buộc đóng lúc 6h sáng hôm sau (ca khuya còn làm qua 0h)
 const TAKE_AHEAD_DAYS = 7;
+const BIND_AHEAD_DAYS = 14; // việc theo khu vực gắn cho người đăng ký tới hết tuần sau
+const PLAN_AHEAD_DAYS = 56; // xếp lịch trước tối đa 8 tuần
 const MAX_TEMPLATES = 100;
 const SPLIT_HOUR = 5; // tự chia việc trong ngày từ 5h sáng (không báo lúc nửa đêm)
 const SPLIT_MIN_LEFT = HOUR; // ca còn dưới 1 tiếng thì không chia thêm việc
@@ -50,6 +58,10 @@ const vnd = (n) => `${new Intl.NumberFormat('vi-VN').format(n)}đ`;
 const startOf = (s) => new Date(s.plannedStartAt ?? s.startAt);
 const invalid = (message, reason) => new AppError('INVALID_STATE', message, [{ reason }]);
 const isMandatory = (t) => t.mandatory || !!t.mandatoryAt;
+/** Việc quản lý đã xếp cho 1 khu vực: gắn ngay cho người đứng khu đó, không đợi 5h sáng. */
+const isBound = (t) => !!t.plannedAt && !!t.positionId;
+/** Việc thưởng quá hạn trên bảng, chờ quản lý phân vào lịch. */
+const isWaiting = (t) => !!t.mandatoryAt && !t.plannedAt && !t.takers.length;
 const isFull = (t) => t.takers.length >= t.needed;
 /** Đủ người để làm: tính cả người cùng ca đã được quản lý cho bỏ qua (người còn lại vẫn báo xong được). */
 const isStaffed = (t) => t.takers.length + (t.misses ?? []).filter((x) => t.shiftId && same(x.shiftId, t.shiftId)).length >= t.needed;
@@ -62,12 +74,14 @@ const audit = (ctx, action, entityType, entityId, before, after) => AuditLog.cre
 
 function assertEmployee(actor) {
   if (actor.role !== 'STAFF' || (actor.staffType ?? 'EMPLOYEE') !== 'EMPLOYEE') throw new AppError('FORBIDDEN', 'Chỉ tài khoản nhân viên mới nhận nhiệm vụ');
+  if (isShiftManager(actor)) throw new AppError('FORBIDDEN', 'Quản lý không nhận nhiệm vụ, chỉ đặt và đánh giá');
 }
 
 // ---------------- Sinh việc + dọn trạng thái ----------------
 
 /** Kỳ hiện tại của 1 nhiệm vụ. Đặt giữa tuần: tính từ hôm nay để đủ 3 ngày mới thành bắt buộc. null = không còn gì để sinh. */
 function periodOf(t, today) {
+  if (t.repeat === 'MANUAL') return null;
   if (t.repeat === 'ONCE') return t.date >= today ? { periodKey: t.date, fromDate: t.date, toDate: t.date } : null;
   if (t.repeat === 'DAILY') return { periodKey: today, fromDate: today, toDate: today };
   const monday = mondayOf(today);
@@ -77,11 +91,13 @@ const contentOf = (t) => ({
   name: t.name, description: t.description ?? null, reward: t.reward, needed: t.needed,
   positionId: t.positionId ?? null, positionName: t.positionName ?? null, shiftTemplateId: t.shiftTemplateId ?? null, shiftTemplateName: t.shiftTemplateName ?? null,
 });
-const EMPLOYEES = () => ({ ...storeFilter(), role: 'STAFF', status: 'ACTIVE', staffType: { $ne: 'COUNTER' } });
+/** Người nhận được nhiệm vụ: nhân viên đang làm, không gồm tài khoản quầy và quản lý (quản lý không có nhiệm vụ của mình, 30/12/2026). */
+const workers = async (filter = {}) =>
+  (await User.find({ ...filter, ...storeFilter(), role: 'STAFF', status: 'ACTIVE', staffType: { $ne: 'COUNTER' } }, { fullName: 1, role: 1, staffType: 1, permissions: 1, revokedPermissions: 1 }).sort({ fullName: 1 }).lean()).filter((u) => !isShiftManager(u));
 
 async function loadSettings() {
   const v = (await Setting.findById(storeSettingKey(SETTINGS_KEY)).lean())?.value;
-  return { maxPerDay: v?.maxPerDay ?? DEFAULT_MAX_PER_DAY, excludedIds: (v?.excludedIds ?? []).map(String) };
+  return { maxPerDay: v?.maxPerDay ?? DEFAULT_MAX_PER_DAY, excludedIds: (v?.excludedIds ?? []).map(String), boardDays: v?.boardDays ?? MANDATORY_AFTER_DAYS };
 }
 
 async function ensureTasks(now) {
@@ -89,13 +105,16 @@ async function ensureTasks(now) {
   const templates = await TaskTemplate.find({ archivedAt: null }).lean();
   if (!templates.length) return false;
   const wanted = templates.map((t) => ({ t, p: periodOf(t, today) })).filter((x) => x.p);
-  const rows = await Task.find({ templateId: { $in: templates.map((t) => t._id) }, $or: [{ status: 'OPEN' }, { periodKey: { $in: [...new Set(wanted.map((x) => x.p.periodKey))] } }] }, { templateId: 1, periodKey: 1, status: 1, takers: 1 }).lean();
+  const monday = mondayOf(today);
+  const rows = await Task.find({ templateId: { $in: templates.map((t) => t._id) }, $or: [{ status: 'OPEN' }, { plannedAt: { $ne: null }, fromDate: { $gte: monday } }, { periodKey: { $in: [...new Set(wanted.map((x) => x.p.periodKey))] } }] }, { templateId: 1, periodKey: 1, status: 1, takers: 1, plannedAt: 1, fromDate: 1 }).lean();
   // Việc tự nguyện chưa làm xong thì chưa sinh việc mới (đã báo xong, chỉ còn chờ duyệt thì vẫn sinh)
-  const unfinished = (r) => r.status === 'OPEN' && (!r.takers.length || r.takers.some((x) => x.status === 'TAKEN'));
+  const unfinished = (r) => !r.plannedAt && r.status === 'OPEN' && (!r.takers.length || r.takers.some((x) => x.status === 'TAKEN'));
+  // Kỳ này quản lý đã xếp tay trên lịch tuần (kể cả đã bỏ khỏi hôm nay) thì không sinh thêm
+  const planned = (r, t, p) => r.plannedAt && r.fromDate >= (t.repeat === 'WEEKLY' ? monday : p.fromDate) && r.fromDate <= p.toDate;
   let made = false;
   for (const { t, p } of wanted) {
     const mine = rows.filter((r) => same(r.templateId, t._id));
-    if (mine.some((r) => r.periodKey === p.periodKey) || (!t.mandatory && mine.some(unfinished))) continue;
+    if (mine.some((r) => r.periodKey === p.periodKey || planned(r, t, p)) || (!t.mandatory && mine.some(unfinished))) continue;
     try {
       await Task.create({ templateId: t._id, repeat: t.repeat, mandatory: t.mandatory, ...contentOf(t), ...p, toDate: t.mandatory ? p.toDate : null });
       made = true;
@@ -106,9 +125,10 @@ async function ensureTasks(now) {
   return made;
 }
 
-/** Sinh việc của kỳ này + dọn: hết ca chưa làm, đổi ca, quá 3 ngày chưa đủ người, hết hạn; rồi chia việc bắt buộc. Chạy trước mỗi lần xem / thao tác + định kỳ. */
+/** Sinh việc của kỳ này + dọn: hết ca chưa làm, đổi ca, quá hạn trên bảng chưa đủ người, hết hạn; rồi chia việc bắt buộc. Chạy trước mỗi lần xem / thao tác + định kỳ. */
 export async function refreshTasks(now = new Date()) {
   let touched = await ensureTasks(now);
+  const { boardDays } = await loadSettings();
   const today = vnDay(now);
   const rows = await Task.find({ status: 'OPEN' }).lean();
   const shifts = await Shift.find({ _id: { $in: rows.filter((r) => r.shiftId).map((r) => r.shiftId) } }).lean();
@@ -127,9 +147,15 @@ export async function refreshTasks(now = new Date()) {
     if (missed.length) set.misses = [...(r.misses ?? []), ...missed.map((x) => ({ userId: x.userId, state: 'MISSED', shiftId: r.shiftId, shiftDate: r.shiftDate, shiftName: r.shiftName, at: now, reason: x.excuseReason ?? null, reviewedBy: x.reviewedBy ?? null }))];
     if (r.shiftId && !takers.length) Object.assign(set, { shiftId: null, shiftDate: null, shiftName: null });
     if (over && takers.length && takers.every((x) => x.status === 'APPROVED')) Object.assign(set, { status: 'DONE', closedAt: now });
-    const turned = !isMandatory(r) && takers.length < r.needed && !(over && takers.length) && today >= addDays(r.fromDate, MANDATORY_AFTER_DAYS);
+    const turned = !isMandatory(r) && !r.toDate && takers.length < r.needed && !(over && takers.length) && today >= addDays(r.fromDate, boardDays);
     if (turned) set.mandatoryAt = now;
-    if (r.toDate && !takers.length && now >= new Date(vnMidnight(addDays(r.toDate, 1)).getTime() + CLOSE_HOUR * HOUR)) Object.assign(set, { status: 'MISSED', closedAt: now });
+    const expired = !!r.toDate && !takers.length && now >= new Date(vnMidnight(addDays(r.toDate, 1)).getTime() + CLOSE_HOUR * HOUR);
+    // Việc thưởng đã xếp vào lịch mà hết ngày không ai làm: về lại "Chưa phân", không đóng luôn kẻo quản lý không thấy
+    const back = expired && !!r.plannedAt && (!!r.mandatoryAt || !r.mandatory);
+    if (back) {
+      const base = await TaskTemplate.findById(r.templateId).lean();
+      Object.assign(set, { mandatoryAt: r.mandatoryAt ?? now, plannedAt: null, toDate: null, periodKey: `turned:${r._id}`, positionId: base?.positionId ?? null, positionName: base?.positionName ?? null, shiftTemplateId: base?.shiftTemplateId ?? null, shiftTemplateName: base?.shiftTemplateName ?? null });
+    } else if (expired) Object.assign(set, { status: 'MISSED', closedAt: now });
     if (!Object.keys(set).length) continue;
     const res = await Task.updateOne({ _id: r._id, status: 'OPEN', rev: r.rev }, { $set: set, $inc: { rev: 1 } });
     if (!res.modifiedCount) continue; // vừa có thao tác khác, lần sau dọn tiếp
@@ -138,8 +164,9 @@ export async function refreshTasks(now = new Date()) {
       if (missed.includes(x)) await tell(x.userId, r, 'Nhiệm vụ bắt buộc chưa hoàn thành', `Hết ${r.shiftName} ngày ${ddmm(r.shiftDate)} mà "${r.name}" chưa báo xong, tính là chưa hoàn thành trong chỉ tiêu tháng.`);
       else await tell(x.userId, r, 'Nhiệm vụ đã được trả lại', over ? `Hết ca mà bạn chưa báo xong "${r.name}" nên nhiệm vụ được trả lại cho người khác nhận.` : `Bạn không còn làm ca đã nhận "${r.name}" nên nhiệm vụ được trả lại.`);
     }
-    if (turned && !set.status) {
-      for (const m of await reviewersOf(null)) await tell(m._id, r, 'Nhiệm vụ thành bắt buộc', `"${r.name}" đã ${MANDATORY_AFTER_DAYS} ngày chưa đủ người nhận nên thành bắt buộc. Hệ thống tự chia cho người có ca, không đủ người thì bạn hãy giao.`, 'APPROVAL');
+    if ((turned && !set.status) || back) {
+      const why = turned ? `đã ${boardDays} ngày trên bảng mà chưa đủ người nhận nên thành bắt buộc` : `xếp ngày ${ddmm(r.fromDate)} nhưng chưa ai làm`;
+      for (const m of await reviewersOf(null)) await tell(m._id, r, 'Nhiệm vụ bắt buộc chưa phân', `"${r.name}" ${why}. Mở Quản lý nhiệm vụ, mục "Chưa phân" để xếp vào lịch.`, 'APPROVAL');
     }
   }
   if (await autoSplit(now)) touched = true;
@@ -147,20 +174,21 @@ export async function refreshTasks(now = new Date()) {
 }
 
 /**
- * Tự chia việc bắt buộc còn thiếu người: đúng khu vực, cùng 1 ca, ưu tiên người đang ít việc bắt buộc nhất trong ngày rồi trong tháng.
+ * Việc đã xếp cho 1 khu vực: gắn ngay cho người đứng khu đó (kể cả ca những ngày tới), ca đã định thì có người nào gắn người đó.
+ * Việc thưởng quá hạn chờ quản lý phân thì bỏ qua. Còn lại, từ 5h sáng: tự chia việc bắt buộc còn thiếu người: đúng khu vực, cùng 1 ca, ưu tiên người đang ít việc bắt buộc nhất trong ngày rồi trong tháng.
  * Bỏ qua người quản lý loại ra, người quản lý vừa gỡ khỏi việc, người chưa vào ca dù ca đã bắt đầu. Không đủ người thì để quản lý giao.
  */
 async function autoSplit(now) {
   const today = vnDay(now);
-  if (now < new Date(vnMidnight(today).getTime() + SPLIT_HOUR * HOUR)) return false;
-  const tasks = (await Task.find({ status: 'OPEN', $or: [{ mandatory: true }, { mandatoryAt: { $ne: null } }] }).sort({ needed: -1, fromDate: 1, createdAt: 1 }).lean()).filter((t) => !isFull(t));
+  const early = now < new Date(vnMidnight(today).getTime() + SPLIT_HOUR * HOUR);
+  const tasks = (await Task.find({ status: 'OPEN', $or: [{ mandatory: true }, { mandatoryAt: { $ne: null } }] }).sort({ needed: -1, fromDate: 1, createdAt: 1 }).lean()).filter((t) => !isFull(t) && !isWaiting(t) && (isBound(t) || (!early && !(t.plannedAt && t.fromDate > today)))); // việc xếp trước cho cả ca: tới ngày mới chia, để quản lý kịp giao tay
   if (!tasks.length) return false;
-  const shifts = (await upcoming({}, now)).filter((s) => endOf(s) - now >= SPLIT_MIN_LEFT);
+  const shifts = (await upcoming({}, now, BIND_AHEAD_DAYS)).filter((s) => endOf(s) - now >= SPLIT_MIN_LEFT);
   if (!shifts.length) return false;
   const month = today.slice(0, 7);
   const [settings, users, clocked, counted] = await Promise.all([
     loadSettings(),
-    User.find({ _id: { $in: shifts.flatMap((s) => s.staffIds ?? []) }, ...EMPLOYEES() }, { _id: 1 }).lean(),
+    workers({ _id: { $in: shifts.flatMap((s) => s.staffIds ?? []) } }),
     Attendance.find({ shiftId: { $in: shifts.map((s) => s._id) }, status: 'OPEN' }, { userId: 1, shiftId: 1 }).lean(),
     Task.find({ shiftDate: { $gte: `${month}-01` }, 'takers.0': { $exists: true }, $or: [{ mandatory: true }, { mandatoryAt: { $ne: null } }] }, { shiftDate: 1, 'takers.userId': 1 }).lean(),
   ]);
@@ -175,15 +203,17 @@ async function autoSplit(now) {
   const given = new Map(); // userId → [{ t, s }]
   for (const t of tasks) {
     const need = t.needed - t.takers.length;
+    const partial = isBound(t) && (t.shiftId || t.shiftTemplateId); // đã định ca: gắn dần, người đăng ký sau vào nốt chỗ còn lại
+    const until = new Date(now.getTime() + (isBound(t) ? BIND_AHEAD_DAYS : TAKE_AHEAD_DAYS) * DAY);
     let best = null;
     for (const s of shifts) {
-      if (!fits(t, s, now) || (!t.toDate && s.shiftDate !== today && !t.shiftId)) continue;
+      if (startOf(s) >= until || !fits(t, s, now) || (!t.toDate && s.shiftDate !== today && !t.shiftId)) continue;
       const people = [...new Set((s.staffIds ?? []).map(String))]
         .filter((id) => usable.has(id) && inArea(t, s, id) && (startOf(s) > now || working.has(`${s._id}|${id}`)))
         .filter((id) => !t.takers.some((x) => same(x.userId, id)) && !(t.noAuto ?? []).some((x) => same(x, id)) && !(t.misses ?? []).some((x) => same(x.userId, id) && same(x.shiftId, s._id)))
         .sort((a, b) => score(a, s.shiftDate) - score(b, s.shiftDate) || a.localeCompare(b))
         .slice(0, need);
-      if (people.length < need) continue;
+      if (!people.length || (people.length < need && !partial)) continue;
       const total = people.reduce((n, id) => n + score(id, s.shiftDate), 0);
       if (!best || total < best.total) best = { s, people, total };
     }
@@ -201,7 +231,7 @@ async function autoSplit(now) {
   }
   // Mỗi người 1 thông báo gộp, không gửi từng việc
   for (const [id, list] of given) {
-    await tell(id, list[0].t, `Bạn được chia ${list.length} nhiệm vụ bắt buộc`, `${list.map(({ t, s }) => `"${t.name}" (${s.name} ${ddmm(s.shiftDate)})`).join(', ')}. Làm xong bấm "Báo xong", không kịp thì báo quản lý trước khi hết ca.`);
+    await tell(id, list[0].t, `Bạn được chia ${list.length} nhiệm vụ bắt buộc`, `${list.map(({ t, s }) => `"${t.name}" (${t.positionName ? `${t.positionName}, ` : ''}${s.name} ${ddmm(s.shiftDate)})`).join(', ')}. Làm xong bấm "Báo xong", không kịp thì báo quản lý trước khi hết ca.`);
   }
   return given.size > 0;
 }
@@ -211,6 +241,7 @@ async function autoSplit(now) {
 const briefShift = (s) => ({ id: String(s._id), name: s.name, date: s.shiftDate, startAt: iso(startOf(s)), endAt: iso(s.plannedEndAt) });
 
 async function toDTOs(rows, meId) {
+  const { boardDays } = await loadSettings();
   const ids = [...new Set(rows.flatMap((r) => [...r.takers, ...(r.misses ?? [])].map((x) => String(x.userId))))];
   const users = ids.length ? await User.find({ _id: { $in: ids } }, { fullName: 1 }).lean() : [];
   const nameOf = new Map(users.map((u) => [String(u._id), u.fullName]));
@@ -225,8 +256,9 @@ async function toDTOs(rows, meId) {
     left: Math.max(0, r.needed - r.takers.length),
     staffed: isStaffed(r), // đủ người để báo xong
     mandatory: isMandatory(r),
-    overdueFrom: r.mandatoryAt ? r.fromDate : null, // tự nguyện từ ngày này, không đủ người nên thành bắt buộc
-    becomesMandatoryOn: isMandatory(r) ? null : addDays(r.fromDate, MANDATORY_AFTER_DAYS),
+    overdueFrom: r.mandatoryAt && !r.plannedAt ? r.fromDate : null, // tự nguyện từ ngày này, không đủ người nên thành bắt buộc
+    turned: !!r.mandatoryAt, // vốn là việc thưởng trên bảng
+    becomesMandatoryOn: isMandatory(r) || r.toDate ? null : addDays(r.fromDate, boardDays),
     fromDate: r.fromDate,
     toDate: r.toDate ?? null,
     status: r.status,
@@ -235,6 +267,7 @@ async function toDTOs(rows, meId) {
     misses: (r.misses ?? []).map((x) => ({ id: String(x.userId), fullName: missName(x), state: x.state, shiftName: x.shiftName ?? null, shiftDate: x.shiftDate, reason: x.reason ?? null, mine: same(x.userId, meId) })),
     position: r.positionId ? { id: String(r.positionId), name: r.positionName } : null,
     onlyShift: r.shiftTemplateId ? { id: String(r.shiftTemplateId), name: r.shiftTemplateName } : null,
+    planned: !!r.plannedAt, // quản lý xếp trên lịch tuần
     closedAt: iso(r.closedAt),
   }));
 }
@@ -248,8 +281,8 @@ function fits(t, s, now) {
 }
 /** Việc riêng của 1 khu vực: người này phải đứng khu vực đó trong ca. */
 const inArea = (t, s, userId) => !t.positionId || (s.assignments ?? []).some((a) => same(a.userId, userId) && same(a.positionId, t.positionId));
-const upcoming = (filter, now) =>
-  Shift.find({ ...filter, scheduledBy: { $ne: null }, startAt: { $gt: new Date(now - DAY), $lt: new Date(now.getTime() + TAKE_AHEAD_DAYS * DAY) } }).sort({ startAt: 1 }).lean();
+const upcoming = (filter, now, days = TAKE_AHEAD_DAYS) =>
+  Shift.find({ ...filter, scheduledBy: { $ne: null }, startAt: { $gt: new Date(now - DAY), $lt: new Date(now.getTime() + days * DAY) } }).sort({ startAt: 1 }).lean();
 
 // ---------------- Nhân viên ----------------
 
@@ -273,7 +306,7 @@ export async function getMyTasks(actor, now = new Date()) {
   return {
     mine,
     mandatory: free.filter((t) => t.mandatory && t.myShifts.length),
-    available: free.filter((t) => !t.mandatory),
+    available: free.filter((t) => !t.mandatory && (!t.planned || t.myShifts.length)), // việc xếp cho ngày tôi không làm thì khỏi hiện
     done: await toDTOs(done, actor.id),
     bonus: { month, ...(bonus.get(String(actor.id)) ?? { amount: 0, pending: 0 }) },
     stats: stats.get(String(actor.id)) ?? emptyStats(),
@@ -398,38 +431,52 @@ export async function excuseTask(id, { reason }, actor, now = new Date()) {
 
 // ---------------- Quản lý / chủ quán (shift.manage) ----------------
 
-const toTemplateDTO = (t) => ({ id: String(t._id), name: t.name, description: t.description ?? null, mandatory: t.mandatory, repeat: t.repeat, date: t.date ?? null, reward: t.reward, needed: t.needed, positionId: t.positionId ? String(t.positionId) : null, positionName: t.positionName ?? null, shiftTemplateId: t.shiftTemplateId ? String(t.shiftTemplateId) : null, shiftTemplateName: t.shiftTemplateName ?? null });
+const toTemplateDTO = (t) => ({ id: String(t._id), name: t.name, description: t.description ?? null, mandatory: t.mandatory, repeat: t.repeat, date: t.date ?? null, reward: t.reward, needed: t.needed, positionId: t.positionId ? String(t.positionId) : null, positionName: t.positionName ?? null, shiftTemplateId: t.shiftTemplateId ? String(t.shiftTemplateId) : null, shiftTemplateName: t.shiftTemplateName ?? null, times: t.times ?? 1 });
+
+/** Số lần đã xếp vào lịch trong 1 tuần của từng nhiệm vụ bắt buộc (không tính việc thưởng chuyển xuống). */
+async function plannedCount(from) {
+  const rows = await Task.find({ plannedAt: { $ne: null }, mandatory: true, mandatoryAt: null, status: { $ne: 'CANCELLED' }, fromDate: { $gte: from, $lte: addDays(from, 6) } }, { templateId: 1 }).lean();
+  const out = new Map();
+  for (const r of rows) out.set(String(r.templateId), (out.get(String(r.templateId)) ?? 0) + 1);
+  return out;
+}
+/** Chỉ việc bắt buộc theo lịch tuần mới cần quản lý phân; tự lặp thì hệ thống lo. */
+const needsPlan = (t) => t.mandatory && t.repeat === 'MANUAL';
 
 /** GET /tasks/board: việc đang mở, việc đã đóng 14 ngày qua, danh sách nhiệm vụ. */
 export async function getTaskBoard(actor, now = new Date()) {
   await refreshTasks(now);
-  const [open, closed, templates, settings, staff, positions, shiftTemplates] = await Promise.all([
+  const [open, closed, templates, settings, staff, positions, shiftTemplates, planned] = await Promise.all([
     Task.find({ status: 'OPEN' }).sort({ fromDate: 1, createdAt: 1 }).limit(200).lean(),
     Task.find({ status: { $in: ['DONE', 'MISSED'] }, closedAt: { $gt: new Date(now - 14 * DAY) } }).sort({ closedAt: -1 }).limit(60).lean(),
     TaskTemplate.find({ archivedAt: null }).sort({ mandatory: -1, createdAt: 1 }).lean(),
     loadSettings(),
-    User.find(EMPLOYEES(), { fullName: 1 }).sort({ fullName: 1 }).lean(),
+    workers(),
     WorkPosition.find({ archivedAt: null }, { name: 1 }).sort({ sortOrder: 1 }).lean(),
     ShiftTemplate.find({ archivedAt: null }, { name: 1 }).sort({ startTime: 1 }).lean(),
+    plannedCount(mondayOf(vnDay(now))),
   ]);
+  const countOf = (t) => planned.get(String(t._id)) ?? 0;
   return {
     open: await toDTOs(open, actor.id),
     closed: await toDTOs(closed, actor.id),
-    templates: templates.map(toTemplateDTO),
+    templates: templates.map((t) => ({ ...toTemplateDTO(t), plannedThisWeek: countOf(t) })),
+    // Chưa phân tuần này: việc thưởng quá hạn + nhiệm vụ bắt buộc chưa xếp đủ số lần
+    unassigned: open.filter(isWaiting).length + templates.filter((t) => needsPlan(t) && countOf(t) < (t.times ?? 1)).length,
     settings,
     staff: staff.map((u) => ({ id: String(u._id), fullName: u.fullName ?? null })),
     positions: positions.map((p) => ({ id: String(p._id), name: p.name })),
     shiftTemplates: shiftTemplates.map((s) => ({ id: String(s._id), name: s.name })),
-    rules: { mandatoryAfterDays: MANDATORY_AFTER_DAYS },
+    rules: { mandatoryAfterDays: settings.boardDays },
   };
 }
 
-/** PUT /tasks/settings: số việc tự nguyện tối đa mỗi người mỗi ngày + người không được tự chia việc bắt buộc. */
-export async function saveSettings({ maxPerDay, excludedIds }, ctx, now = new Date()) {
+/** PUT /tasks/settings: số việc tự nguyện tối đa mỗi người mỗi ngày, số ngày để trên bảng trước khi thành bắt buộc + người không được tự chia việc bắt buộc. */
+export async function saveSettings({ maxPerDay, excludedIds, boardDays }, ctx, now = new Date()) {
   const ids = [...new Set(excludedIds)];
   if ((await User.countDocuments({ _id: { $in: ids }, ...storeFilter(), role: 'STAFF' })) !== ids.length) throw new AppError('NOT_FOUND', 'Không tìm thấy nhân viên');
   const before = await loadSettings();
-  const after = { maxPerDay, excludedIds: ids };
+  const after = { maxPerDay, excludedIds: ids, boardDays: boardDays ?? before.boardDays };
   await Setting.updateOne({ _id: storeSettingKey(SETTINGS_KEY) }, { $set: { value: after, updatedBy: ctx.actor.id } }, { upsert: true });
   await audit(ctx, 'TASK_SETTINGS', 'Store', currentStoreId() ?? ctx.actor.id, before, after);
   changed();
@@ -470,11 +517,16 @@ export async function updateTemplate(id, body, ctx, now = new Date()) {
   const date = body.repeat === 'ONCE' ? body.date : null;
   if (date && date !== before.date && date < vnDay(now)) throw new AppError('VALIDATION_ERROR', 'Ngày làm phải từ hôm nay trở đi', [{ field: 'body.date', reason: 'DATE_PAST' }]);
   const after = { ...before, ...body, ...(await placeOf(body)), description: body.description ?? null, date };
-  await TaskTemplate.updateOne({ _id: before._id }, { $set: { ...contentOf(after), mandatory: after.mandatory, repeat: after.repeat, date } });
+  await TaskTemplate.updateOne({ _id: before._id }, { $set: { ...contentOf(after), mandatory: after.mandatory, repeat: after.repeat, date, times: after.times ?? 1 } });
   const reschedule = before.repeat !== after.repeat || before.mandatory !== after.mandatory || (before.date ?? null) !== date;
   // Đổi cách lặp / tính bắt buộc: bỏ việc chưa ai nhận để sinh lại theo kỳ mới. Chỉ đổi nội dung: giữ mốc 3 ngày
-  if (reschedule) await Task.deleteMany({ ...untaken(before._id), 'misses.0': { $exists: false } });
-  else await Task.updateMany(untaken(before._id), { $set: contentOf(after), $inc: { rev: 1 } });
+  if (reschedule) await Task.deleteMany({ ...untaken(before._id), plannedAt: null, 'misses.0': { $exists: false } });
+  else await Task.updateMany({ ...untaken(before._id), plannedAt: null }, { $set: contentOf(after), $inc: { rev: 1 } });
+  // Việc đã xếp trên lịch tuần: giữ nguyên ngày và ca, chỉ đổi nội dung
+  const { shiftTemplateId: _s, shiftTemplateName: _n, positionId, positionName, ...content } = contentOf(after);
+  await Task.updateMany({ ...untaken(before._id), plannedAt: { $ne: null } }, { $set: { ...content, mandatory: after.mandatory }, $inc: { rev: 1 } });
+  // Khu vực quản lý chọn riêng lúc xếp lịch thì giữ; chỉ đổi việc đang theo khu vực cũ của nhiệm vụ
+  await Task.updateMany({ ...untaken(before._id), plannedAt: { $ne: null }, positionId: before.positionId ?? null }, { $set: { positionId, positionName }, $inc: { rev: 1 } });
   await audit(ctx, 'TASK_UPDATE', 'TaskTemplate', before._id, toTemplateDTO(before), toTemplateDTO(after));
   changed();
   return getTaskBoard(ctx.actor, now);
@@ -490,11 +542,168 @@ export async function archiveTemplate(id, ctx, now = new Date()) {
   return getTaskBoard(ctx.actor, now);
 }
 
+// ---------------- Lịch tuần: kéo nhiệm vụ vào ngày ----------------
+
+/** GET /tasks/week?week=: việc của 1 tuần, mỗi việc kèm ô (ngày + ca mẫu, null = cả ngày) để vẽ bảng. */
+export async function getTaskWeek({ week } = {}, actor, now = new Date()) {
+  await refreshTasks(now);
+  const today = vnDay(now);
+  const from = mondayOf(week ?? today);
+  const to = addDays(from, 6);
+  const inWeek = { $gte: from, $lte: to };
+  const [rows, shiftTemplates, open, planned] = await Promise.all([
+    Task.find({ status: { $ne: 'CANCELLED' }, $or: [{ shiftDate: inWeek }, { shiftDate: null, $or: [{ status: 'OPEN' }, { fromDate: { $lte: to }, toDate: { $gte: from } }] }] }).sort({ mandatory: -1, createdAt: 1 }).limit(1000).lean(),
+    ShiftTemplate.find({ archivedAt: null }).sort({ startTime: 1 }).lean(),
+    Task.find({ status: 'OPEN', plannedAt: null, mandatory: false }).sort({ fromDate: 1, createdAt: 1 }).limit(200).lean(),
+    plannedCount(from),
+  ]);
+  const waiting = open.filter(isWaiting);
+  const onBoard = open.filter((r) => !isMandatory(r));
+  // Chưa có người: việc đang mở nằm ở hôm nay (hoặc ngày bắt đầu nếu chưa tới), việc đã đóng nằm ở ngày hết hạn
+  const dayOf = (r) => {
+    if (r.shiftDate) return r.shiftDate;
+    if (r.status !== 'OPEN') return r.toDate ?? r.fromDate;
+    const day = r.fromDate > today ? r.fromDate : today;
+    return r.toDate && r.toDate < day ? r.toDate : day;
+  };
+  // Chưa phân và còn trên bảng thì không nằm trên lịch
+  const shown = rows.filter((r) => !isWaiting(r) && (r.status !== 'OPEN' || r.plannedAt || r.mandatory || r.takers.length) && dayOf(r) >= from && dayOf(r) <= to);
+  const shifts = await Shift.find({ _id: { $in: shown.filter((r) => r.shiftId).map((r) => r.shiftId) } }, { templateId: 1 }).lean();
+  const templateOf = new Map(shifts.map((s) => [String(s._id), s.templateId]));
+  const active = new Set(shiftTemplates.map((s) => String(s._id)));
+  const dtos = await toDTOs(shown, actor.id);
+  const withTemplate = async (list) => (await toDTOs(list, actor.id)).map((dto, i) => ({ ...dto, templateId: String(list[i].templateId) }));
+  return {
+    weekStart: from,
+    today,
+    lastDate: addDays(today, PLAN_AHEAD_DAYS),
+    shifts: shiftTemplates.map((s) => ({ id: String(s._id), name: s.name, startTime: s.startTime, endTime: s.endTime ?? null })),
+    unassigned: await withTemplate(waiting), // việc thưởng quá hạn, chờ quản lý phân
+    board: await withTemplate(onBoard), // việc thưởng đang trên bảng nhiệm vụ
+    planned: Object.fromEntries(planned), // nhiệm vụ → số lần đã xếp trong tuần này
+    tasks: dtos.map((dto, i) => {
+      const key = String(shown[i].shiftTemplateId ?? templateOf.get(String(shown[i].shiftId)) ?? '');
+      return { ...dto, templateId: String(shown[i].templateId), place: { date: dayOf(shown[i]), shiftTemplateId: active.has(key) ? key : null } };
+    }),
+  };
+}
+
+/** Kiểm tra ô được thả vào → các trường ngày + ca + khu vực của việc. t.positionId: khu vực đặt sẵn trong nhiệm vụ (không đổi được); null thì chọn lúc xếp. */
+async function slotOf(t, { date, shiftTemplateId, positionId }, now) {
+  const today = vnDay(now);
+  if (date < today) throw invalid('Ngày này đã qua, hãy xếp từ hôm nay trở đi', 'DATE_PAST');
+  if (date > addDays(today, PLAN_AHEAD_DAYS)) throw invalid(`Chỉ xếp trước tối đa ${PLAN_AHEAD_DAYS / 7} tuần`, 'TOO_FAR');
+  if (t.shiftTemplateId && shiftTemplateId && !same(t.shiftTemplateId, shiftTemplateId)) throw invalid(`"${t.name}" chỉ làm trong ${t.shiftTemplateName}`, 'WRONG_SHIFT');
+  const id = shiftTemplateId ?? t.shiftTemplateId ?? null;
+  const s = id ? await ShiftTemplate.findOne({ _id: id, archivedAt: null }).lean() : null;
+  if (id && !s) throw invalid('Ca này không còn trong Thiết lập ca, hãy tải lại', 'SHIFT_GONE');
+  if (s) {
+    // Ca qua đêm / tới hết khách: tính tới 6h sáng hôm sau
+    const end = s.endTime && s.endTime > s.startTime ? new Date(`${date}T${s.endTime}:00+07:00`) : new Date(vnMidnight(addDays(date, 1)).getTime() + CLOSE_HOUR * HOUR);
+    if (end <= now) throw invalid(`${s.name} hôm nay đã hết giờ`, 'SHIFT_OVER');
+  }
+  if (t.positionId && positionId && !same(t.positionId, positionId)) throw invalid(`"${t.name}" chỉ dành cho ${t.positionName}`, 'WRONG_AREA');
+  const area = t.positionId ?? positionId ?? null;
+  const p = area ? await WorkPosition.findOne({ _id: area, archivedAt: null }).lean() : null;
+  if (area && !p) throw invalid('Khu vực này không còn trong Thiết lập ca, hãy chọn lại', 'POSITION_GONE');
+  // Cùng ô vẫn xếp được cho nhiều khu vực, mỗi khu vực 1 việc
+  return { periodKey: `plan:${date}:${id ?? 'any'}${p && !t.positionId ? `:${p._id}` : ''}`, positionId: p?._id ?? null, positionName: p?.name ?? null, fromDate: date, toDate: date, shiftTemplateId: s?._id ?? null, shiftTemplateName: s?.name ?? null };
+}
+const EMPTY = { 'takers.0': { $exists: false }, 'misses.0': { $exists: false } };
+/** Ghi việc vào ô; ô đó đang có đúng nhiệm vụ này thì báo lại. Việc đã bỏ khỏi ô (chưa ai làm) thì dọn trước để đặt lại được. */
+async function putInSlot(templateId, slot, name, write) {
+  await Task.deleteOne({ templateId, periodKey: slot.periodKey, status: 'CANCELLED', ...EMPTY });
+  try {
+    return await write();
+  } catch (err) {
+    if (err?.code === 11000) throw invalid(`"${name}" đã có trong ô này rồi`, 'ALREADY_PLANNED');
+    throw err;
+  }
+}
+
+/** POST /tasks/plan: kéo 1 nhiệm vụ bắt buộc vào 1 ngày (và 1 ca), gắn khu vực. Việc tự lặp của đúng ngày đó chưa ai nhận thì dời vào ô này, không tạo trùng. */
+export async function planTask({ templateId, date, shiftTemplateId, positionId }, ctx, now = new Date()) {
+  const t = await findTemplate(templateId);
+  if (!t.mandatory) throw invalid('Việc tự nguyện thì đưa lên bảng nhiệm vụ để nhân viên tự nhận', 'USE_BOARD');
+  const slot = await slotOf(t, { date, shiftTemplateId, positionId }, now);
+  await refreshTasks(now);
+  const task = await putInSlot(t._id, slot, t.name, async () => {
+    const moved = await Task.findOneAndUpdate({ templateId: t._id, status: 'OPEN', plannedAt: null, periodKey: date, repeat: { $in: ['DAILY', 'ONCE'] }, mandatoryAt: null, ...EMPTY }, { $set: { ...slot, plannedAt: now }, $inc: { rev: 1 } }, { returnDocument: 'after' });
+    return moved ?? Task.create({ templateId: t._id, repeat: t.repeat, mandatory: t.mandatory, ...contentOf(t), ...slot, plannedAt: now });
+  });
+  await audit(ctx, 'TASK_PLAN', 'Task', task._id, null, { templateId, date, shiftTemplateId: slot.shiftTemplateId, positionId: slot.positionId });
+  await refreshTasks(now); // khu vực đó đã có người thì gắn luôn
+  changed();
+  return getTaskWeek({ week: date }, ctx.actor, now);
+}
+
+/** POST /tasks/board/:id: đưa 1 nhiệm vụ tự nguyện lên bảng để nhân viên tự nhận, tính ngày từ hôm nay. */
+export async function postToBoard(templateId, ctx, now = new Date()) {
+  const t = await findTemplate(templateId);
+  if (t.mandatory) throw invalid('Việc bắt buộc thì kéo vào lịch tuần', 'USE_WEEK');
+  await refreshTasks(now);
+  const today = vnDay(now);
+  const busy = invalid(`"${t.name}" đang có trên bảng, xong rồi mới đưa lên lại`, 'ALREADY_ON_BOARD');
+  if (await Task.exists({ templateId: t._id, status: 'OPEN', plannedAt: null, $or: [{ 'takers.0': { $exists: false } }, { 'takers.status': 'TAKEN' }] })) throw busy;
+  const n = await Task.countDocuments({ templateId: t._id, periodKey: { $regex: `^board:${today}:` } });
+  let task;
+  try {
+    task = await Task.create({ templateId: t._id, repeat: t.repeat, mandatory: false, ...contentOf(t), periodKey: `board:${today}:${n}`, fromDate: today, toDate: null });
+  } catch (err) {
+    if (err?.code === 11000) throw busy; // người khác vừa đưa lên
+    throw err;
+  }
+  await audit(ctx, 'TASK_POST', 'Task', task._id, null, { templateId: String(t._id), date: today });
+  changed();
+  return getTaskWeek({}, ctx.actor, now);
+}
+
+/** PUT /tasks/:id/plan: dời việc đã xếp sang ô khác khi chưa ai nhận, hoặc phân việc thưởng quá hạn (đang "Chưa phân") vào lịch. */
+export async function movePlanned(id, { date, shiftTemplateId, positionId }, ctx, now = new Date()) {
+  const t = await loadOpen(id, now);
+  const waiting = isWaiting(t);
+  if (!t.plannedAt && !waiting) throw invalid('Việc này tự lặp nên không dời được, hãy kéo từ danh sách nhiệm vụ', 'NOT_PLANNED');
+  if (t.takers.length || (t.misses?.length && !waiting)) throw invalid('Việc này đã có người làm, hãy bỏ người ra trước rồi dời', 'HAS_PEOPLE');
+  const base = await TaskTemplate.findById(t.templateId).lean();
+  // Không gửi khu vực = giữ khu vực đang có
+  const slot = await slotOf({ name: t.name, shiftTemplateId: base?.shiftTemplateId, shiftTemplateName: base?.shiftTemplateName, positionId: base?.positionId, positionName: base?.positionName }, { date, shiftTemplateId, positionId: positionId === undefined ? t.positionId : positionId }, now);
+  if (slot.periodKey !== t.periodKey) {
+    const res = await putInSlot(t.templateId, slot, t.name, () => Task.updateOne({ _id: t._id, status: 'OPEN', ...(waiting ? { 'takers.0': { $exists: false }, plannedAt: null } : EMPTY) }, { $set: { ...slot, plannedAt: t.plannedAt ?? now }, $inc: { rev: 1 } }));
+    if (!res.modifiedCount) throw invalid('Việc này vừa có người nhận, hãy tải lại', 'HAS_PEOPLE');
+    await audit(ctx, 'TASK_PLAN_MOVE', 'Task', t._id, { date: waiting ? null : t.fromDate, shiftTemplateId: t.shiftTemplateId, positionId: t.positionId }, { date, shiftTemplateId: slot.shiftTemplateId, positionId: slot.positionId });
+    await refreshTasks(now);
+    changed();
+  }
+  return getTaskWeek({ week: date }, ctx.actor, now);
+}
+
+/** DELETE /tasks/:id/plan: bỏ việc khỏi lịch. Có người báo xong / đã đánh giá thì không bỏ được; người đang làm được báo lại. */
+export async function removeFromWeek(id, ctx, now = new Date()) {
+  const t = await loadOpen(id, now);
+  if (t.takers.some((x) => x.status !== 'TAKEN')) throw invalid('Đã có người báo xong hoặc xin bỏ qua việc này, hãy xem ở tab Chờ đánh giá', 'ALREADY_REPORTED');
+  const current = { _id: t._id, status: 'OPEN', rev: t.rev };
+  // Ngày chưa tới: xoá hẳn để việc tự lặp vẫn sinh như thường. Từ hôm nay: giữ dòng đã huỷ để hôm nay không tự sinh lại.
+  const gone = t.plannedAt && t.fromDate > vnDay(now) && !t.misses?.length
+    ? (await Task.deleteOne(current)).deletedCount
+    : (await Task.updateOne(current, { $set: { status: 'CANCELLED', closedAt: now, takers: [], shiftId: null, shiftDate: null, shiftName: null }, $inc: { rev: 1 } })).modifiedCount;
+  if (!gone) throw invalid('Việc này vừa thay đổi, hãy tải lại', 'TASK_CLOSED');
+  await audit(ctx, 'TASK_UNPLAN', 'Task', t._id, { templateId: t.templateId, date: t.shiftDate ?? t.fromDate, userIds: t.takers.map((x) => x.userId) }, null);
+  for (const x of t.takers) if (!same(x.userId, ctx.actor.id)) await tell(x.userId, t, 'Bạn không còn nhiệm vụ này', `Quản lý đã bỏ "${t.name}" (${t.shiftName} ${ddmm(t.shiftDate)}) khỏi lịch.`);
+  changed();
+  return getTaskWeek({ week: t.shiftDate ?? t.fromDate }, ctx.actor, now);
+}
+
+/** Việc bắt buộc đã gắn khu vực, còn thiếu người, từ 1 ngày trở đi, để màn Đăng ký lịch báo trước "đứng khu này thì làm việc gì". */
+export async function listAreaTasks(from) {
+  const rows = await Task.find({ status: 'OPEN', plannedAt: { $ne: null }, positionId: { $ne: null }, fromDate: { $gte: from } }, { name: 1, reward: 1, needed: 1, 'takers.userId': 1, fromDate: 1, shiftTemplateId: 1, positionId: 1 }).sort({ createdAt: 1 }).limit(500).lean();
+  return rows.filter((r) => !isFull(r)).map((r) => ({ id: String(r._id), name: r.name, reward: r.reward, date: r.fromDate, shiftTemplateId: r.shiftTemplateId ? String(r.shiftTemplateId) : null, positionId: String(r.positionId) }));
+}
+
 /** GET /tasks/:id/candidates: các ca dùng được + nhân viên từng ca (để giao việc). */
 export async function listCandidates(id, now = new Date()) {
   const t = await loadOpen(id, now);
-  const shifts = (await upcoming(t.shiftId ? { _id: t.shiftId } : {}, now)).filter((s) => fits(t, s, now));
-  const users = await User.find({ _id: { $in: shifts.flatMap((s) => s.staffIds ?? []) }, ...storeFilter(), role: 'STAFF', status: 'ACTIVE', staffType: { $ne: 'COUNTER' } }, { fullName: 1 }).lean();
+  const shifts = (await upcoming(t.shiftId ? { _id: t.shiftId } : {}, now, t.plannedAt ? PLAN_AHEAD_DAYS + 2 : undefined)).filter((s) => fits(t, s, now));
+  const users = await workers({ _id: { $in: shifts.flatMap((s) => s.staffIds ?? []) } });
   const nameOf = new Map(users.map((u) => [String(u._id), u.fullName ?? null]));
   return shifts
     .map((s) => ({ ...briefShift(s), staff: (s.staffIds ?? []).map(String).filter((u) => nameOf.has(u) && inArea(t, s, u) && !t.takers.some((x) => same(x.userId, u))).map((u) => ({ id: u, fullName: nameOf.get(u) })) }))
@@ -504,7 +713,7 @@ export async function listCandidates(id, now = new Date()) {
 /** POST /tasks/:id/assign: giao việc cho 1 người trong ca. */
 export async function assignTask(id, { userId, shiftId }, ctx, now = new Date()) {
   const t = await loadOpen(id, now);
-  const u = await User.findOne({ _id: userId, ...storeFilter(), role: 'STAFF', status: 'ACTIVE', staffType: { $ne: 'COUNTER' } }, { _id: 1 }).lean();
+  const [u] = await workers({ _id: userId });
   if (!u) throw new AppError('NOT_FOUND', 'Không tìm thấy nhân viên');
   const s = await addTaker(t, userId, shiftId, ctx.actor.id, now);
   await audit(ctx, 'TASK_ASSIGN', 'Task', t._id, null, { userId, shiftId });
@@ -595,7 +804,7 @@ export async function rejectExcuse(id, userId, { note }, ctx, now = new Date()) 
 const emptyStats = () => ({ done: 0, missed: 0, excused: 0, rate: null, extra: 0 });
 
 /** Chỉ tiêu của từng người (theo ngày của ca): rate = trung bình % các việc bắt buộc đã đánh giá, chưa làm = 0%, được bỏ qua không tính. */
-async function statsOf(month, userId = null, shiftTotals = null) {
+async function statsOf(month, userId = null, shiftTotals = null, items = null) {
   const range = { $gte: `${month}-01`, $lte: `${month}-31` };
   const mine = (key) => (userId ? { [`${key}.userId`]: userId } : { [`${key}.0`]: { $exists: true } });
   const rows = await Task.find({ $or: [{ shiftDate: range, ...mine('takers') }, { 'misses.shiftDate': range, ...mine('misses') }] }).lean();
@@ -607,11 +816,15 @@ async function statsOf(month, userId = null, shiftTotals = null) {
     cur[key] += 1;
     shiftTotals.set(name ?? 'Ca khác', cur);
   };
+  // Từng kết quả theo ngày để vẽ bảng lịch (chỉ màn quản lý cần)
+  const add = (t, x, date, shiftName, state) =>
+    items?.push({ taskId: String(t._id), userId: String(x.userId), date, name: t.name, shiftName: shiftName ?? null, mandatory: isMandatory(t), state, percent: state === 'DONE' ? (x.percent ?? 100) : null });
   for (const t of rows) {
     if (t.shiftDate?.startsWith(month)) {
       for (const x of t.takers) {
         if (x.status !== 'APPROVED' || (userId && !same(x.userId, userId))) continue;
         const s = of(x.userId);
+        add(t, x, t.shiftDate, t.shiftName, 'DONE');
         if (!isMandatory(t)) s.extra += 1;
         else {
           s.done += 1;
@@ -625,21 +838,23 @@ async function statsOf(month, userId = null, shiftTotals = null) {
       const key = x.state === 'EXCUSED' ? 'excused' : 'missed';
       of(x.userId)[key] += 1;
       bump(x.shiftName, key);
+      add(t, x, x.shiftDate, x.shiftName, x.state);
     }
   }
   for (const [id, { sum, ...s }] of out) out.set(id, { ...s, rate: s.done + s.missed ? Math.round(sum / (s.done + s.missed)) : null });
   return out;
 }
 
-/** GET /tasks/stats?month=: chỉ tiêu từng nhân viên, từng ca, số việc bắt buộc không có ai làm. */
+/** GET /tasks/stats?month=: chỉ tiêu từng nhân viên, từng ca, kết quả từng ngày (items; userId null = việc bắt buộc hết hạn mà chưa xong). */
 export async function getTaskStats({ month } = {}, now = new Date()) {
   await refreshTasks(now);
   const m = month ?? vnDay(now).slice(0, 7);
   const byShift = new Map();
+  const items = [];
   const [stats, bonus, nobody] = await Promise.all([
-    statsOf(m, null, byShift),
+    statsOf(m, null, byShift, items),
     bonusOf(null, m),
-    Task.countDocuments({ status: 'MISSED', toDate: { $gte: `${m}-01`, $lte: `${m}-31` } }),
+    Task.find({ status: 'MISSED', $or: [{ mandatory: true }, { mandatoryAt: { $ne: null } }], toDate: { $gte: `${m}-01`, $lte: `${m}-31` } }, { name: 1, toDate: 1 }).lean(),
   ]);
   const users = await User.find({ _id: { $in: [...stats.keys()] } }, { fullName: 1 }).lean();
   const nameOf = new Map(users.map((u) => [String(u._id), u.fullName ?? null]));
@@ -647,7 +862,11 @@ export async function getTaskStats({ month } = {}, now = new Date()) {
     month: m,
     rows: [...stats].map(([id, s]) => ({ id, fullName: nameOf.get(id) ?? null, ...s, bonus: bonus.get(id)?.amount ?? 0 })).sort((a, b) => b.done + b.extra - (a.done + a.extra) || a.missed - b.missed),
     shifts: [...byShift].map(([name, v]) => ({ name, ...v })).sort((a, b) => b.missed - a.missed || a.name.localeCompare(b.name, 'vi')),
-    nobody,
+    nobody: nobody.length,
+    items: [
+      ...items,
+      ...nobody.map((t) => ({ taskId: String(t._id), userId: null, date: t.toDate, name: t.name, shiftName: null, mandatory: true, state: 'MISSED', percent: null })),
+    ].sort((a, b) => a.date.localeCompare(b.date) || Number(b.mandatory) - Number(a.mandatory) || a.name.localeCompare(b.name, 'vi')),
   };
 }
 

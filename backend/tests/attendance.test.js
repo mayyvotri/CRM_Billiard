@@ -8,7 +8,7 @@ import { Shift } from '../src/models/Shift.js';
 import { Store } from '../src/models/Store.js';
 import { User } from '../src/models/User.js';
 import { Setting } from '../src/models/Setting.js';
-import { clock, getDayBoard } from '../src/services/attendance.service.js';
+import { approveRequest, clock, createCorrection, getDayBoard, getMyToday, requestUnscheduled } from '../src/services/attendance.service.js';
 import { runWithStore, storeSettingKey } from '../src/utils/tenant.js';
 
 // Chấm công: /api/v1/attendance
@@ -148,6 +148,27 @@ describe('Chấm công bằng Wi-Fi quán', () => {
       ['Võ Phát', 'Ca tối', 'NOT_IN'],
     ]);
     assert.deepEqual(b.summary, { working: 1, closed: 0, late: 0, notIn: 2, missingOut: 0, review: 0 });
+  });
+
+  it('quản lý không cần có ca: vào / tan ca lúc nào cũng được, tính công theo giờ thật, không trễ, không tăng ca; vẫn phải dùng Wi-Fi quán', async () => {
+    const boss2 = await User.create({ fullName: 'Quân', email: 'quan@t.vn', role: 'STAFF', status: 'ACTIVE', staffType: 'EMPLOYEE', permissions: ['shift.manage'] });
+    const me = { ...actor(boss2), permissions: boss2.permissions };
+    const go = (action, t, ip = IP) => clock(me, { action }, at(t), { ip, deviceId: dev(boss2) });
+    const today = await getMyToday(me, at('2026-12-22T02:00:00.000Z'));
+    assert.deepEqual([today.freeClock, today.canCheckIn, today.nextShift], [true, true, null]);
+    await assert.rejects(go('IN', '2026-12-22T02:00:00.000Z', '198.51.100.9'), reasonIs('NOT_STORE_NETWORK'));
+    const a = await go('IN', '2026-12-22T02:00:00.000Z');
+    assert.deepEqual([a.shiftName, a.workDate, a.plannedStartAt, a.lateMinutes], ['Quản lý', '2026-12-22', null, 0]);
+    await assert.rejects(go('IN', '2026-12-22T03:00:00.000Z'), reasonIs('ALREADY_CHECKED_IN'));
+    const b = await go('OUT', '2026-12-22T12:20:00.000Z');
+    assert.deepEqual([b.status, b.workedMinutes, b.overtimeMinutes, b.earlyMinutes, b.flags], ['CLOSED', 620, 0, 0, []]);
+    await assert.rejects(requestUnscheduled(me, { reason: 'Vào làm' }, at('2026-12-22T13:00:00.000Z'), { ip: IP, deviceId: dev(boss2) }), reasonIs('FREE_CLOCK'));
+    // Quên tan ca: quá 16 giờ → sửa công như nhân viên, giờ công theo giờ khai
+    const c = await go('IN', '2026-12-23T02:00:00.000Z');
+    await assert.rejects(go('OUT', '2026-12-23T20:00:00.000Z'), reasonIs('MISSING_OUT'));
+    const r = await createCorrection(me, { attendanceId: c.id, checkOutAt: '2026-12-23T10:00:00.000Z', reason: 'Quên bấm' }, at('2026-12-23T21:00:00.000Z'));
+    await approveRequest(r.id, {}, { actor: { ...actor(boss), permissions: new Set(['shift.manage']) }, requestId: 'r' }, at('2026-12-23T22:00:00.000Z'));
+    assert.equal((await Attendance.findById(c.id)).workedMinutes, 480);
   });
 
   it('phân quyền: chưa đăng nhập 401; Boss không chấm công; Staff không xem bảng công; khách 403', async () => {

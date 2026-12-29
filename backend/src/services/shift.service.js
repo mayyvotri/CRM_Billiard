@@ -3,9 +3,12 @@ import { AuditLog } from '../models/AuditLog.js';
 import { Invoice, PAID_STATUSES } from '../models/Invoice.js';
 import { Shift } from '../models/Shift.js';
 import { User } from '../models/User.js';
-import { storeFilter } from '../utils/tenant.js';
+import { currentStoreId, storeFilter } from '../utils/tenant.js';
 import { AppError } from '../utils/AppError.js';
-import { doubleShiftError, sameDayShifts, SELF_DOUBLE_MESSAGE } from './roster.service.js';
+import { emitToStoreStaff } from '../sockets/emitter.js';
+import { notifySafe } from './notification.service.js';
+import { isShiftManager } from '../utils/permissions.js';
+import { doubleShiftError, managerNoShift, sameDayShifts, SELF_DOUBLE_MESSAGE, slotLabel } from './roster.service.js';
 
 // UC-70 Quản lý ca làm việc + UC-B03 Kết ca & bàn giao tiền (M36 nút F4, lịch ca tuần).
 // - Boss (shift.manage) xếp ca SCHEDULED cho nhân viên.
@@ -212,6 +215,19 @@ export async function getMyWeek(actor, { date }, now = new Date()) {
 
 // ---------------- Boss: xếp ca ----------------
 
+/** Báo nhân viên trong ca khi quản lý xếp / huỷ ca (trừ chính người thao tác). Ca đã kết thúc thì không báo. */
+async function tellStaff(shift, actor, title, text, now = new Date()) {
+  emitToStoreStaff(currentStoreId(), 'roster:changed', { shiftId: String(shift._id) });
+  const end = shift.plannedEndAt ?? new Date(new Date(shift.startAt).getTime() + DEFAULT_SHIFT_HOURS * HOUR);
+  if (end <= now) return;
+  const plain = shift.toObject?.() ?? shift;
+  for (const id of plain.staffIds ?? []) {
+    if (String(id) === String(actor.id)) continue;
+    const label = slotLabel(plain, positionOf(plain, String(id)).positionName ?? 'nhân viên');
+    await notifySafe(id, { type: 'SYSTEM', title, message: text(label), referenceType: 'WORK_SHIFT', referenceId: plain._id });
+  }
+}
+
 /** GET /shifts?from&to&status: danh sách ca (shift.manage). */
 export async function listShifts({ from, to, status }) {
   const filter = {};
@@ -227,8 +243,10 @@ export async function scheduleShift({ name, startAt, plannedEndAt, staffIds, all
   const start = new Date(startAt);
   const end = new Date(plannedEndAt);
   if (end <= start) throw new AppError('VALIDATION_ERROR', 'Giờ kết thúc phải sau giờ bắt đầu', [{ field: 'body.plannedEndAt', message: 'Giờ kết thúc phải sau giờ bắt đầu' }]);
-  const users = await User.find({ _id: { $in: staffIds }, role: { $in: ['STAFF', 'BOSS'] }, ...storeFilter() }, { role: 1, fullName: 1 }).lean();
+  const users = await User.find({ _id: { $in: staffIds }, role: { $in: ['STAFF', 'BOSS'] }, ...storeFilter() }, { role: 1, fullName: 1, staffType: 1, permissions: 1, revokedPermissions: 1 }).lean();
   if (users.length !== new Set(staffIds).size) throw new AppError('VALIDATION_ERROR', 'Có nhân viên không hợp lệ', [{ field: 'body.staffIds', message: 'Có nhân viên không tồn tại' }]);
+  const boss = users.find(isShiftManager);
+  if (boss) throw managerNoShift(boss.fullName);
   // Mỗi nhân viên 1 ca / ngày: xếp ca thứ 2 phải xác nhận; quản lý không tự xếp ca thứ 2 cho mình
   const doubles = [];
   for (const u of users) if (u.role === 'STAFF' && (await sameDayShifts(u._id, vnDate(start))).length) doubles.push(u);
@@ -246,6 +264,7 @@ export async function scheduleShift({ name, startAt, plannedEndAt, staffIds, all
     status: 'SCHEDULED',
   });
   await AuditLog.create({ actorId: actor.id, action: 'SHIFT_SCHEDULE', entityType: 'Shift', entityId: s._id, after: { code: s.code, name, startAt: iso(start), plannedEndAt: iso(end), staffCount: staffIds.length, ...(doubles.length ? { doubleShift: doubles.length } : {}) }, requestId });
+  await tellStaff(s, actor, 'Bạn được xếp thêm ca', (label) => `Quản lý đã xếp bạn vào ${label}. Xem trong Lịch làm việc.`);
   return toShiftDTO(s, await staffNames([s]));
 }
 
@@ -258,5 +277,6 @@ export async function cancelScheduledShift(id, { actor, requestId }) {
     throw new AppError('INVALID_STATE', 'Chỉ huỷ được ca chưa mở', [{ reason: 'SHIFT_NOT_SCHEDULED' }]);
   }
   await AuditLog.create({ actorId: actor.id, action: 'SHIFT_CANCEL', entityType: 'Shift', entityId: s._id, before: { code: s.code, name: s.name, startAt: iso(s.startAt) }, requestId });
+  await tellStaff(s, actor, 'Ca làm của bạn đã bị huỷ', (label) => `Quản lý đã huỷ ${label}. Thắc mắc hãy hỏi quản lý.`);
   return { id: s._id.toString(), deleted: true };
 }

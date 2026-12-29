@@ -8,6 +8,7 @@ import { startTestDB, stopTestDB, clearDB, signToken } from './setup.js';
 import app from '../src/app.js';
 import { User } from '../src/models/User.js';
 import { Session } from '../src/models/Session.js';
+import { Attendance } from '../src/models/Attendance.js';
 import { Shift } from '../src/models/Shift.js';
 import { AuditLog } from '../src/models/AuditLog.js';
 import { StaffProfile } from '../src/models/StaffProfile.js';
@@ -641,6 +642,18 @@ describe('M32 – Quản lý tài khoản nhân viên (UC-08, UC-09)', () => {
       assert.ok(by('Đang Online').lastLoginAt);
       assert.equal(res.body.meta.summary.onShift, 1);
       assert.equal(offline.status, 201);
+    });
+
+    it('"Đang trực ca" theo chấm công: đã vào ca thì hiện, tan ca hoặc quên tan ca quá 16 giờ thì không', async () => {
+      const [on, out, stale] = await Promise.all(['Đang Làm', 'Đã Về', 'Quên Tan Ca'].map((fullName) => create(staffBody({ fullName }))));
+      const row = (r, hoursAgo, over = {}) => ({ userId: r.body.data.user.id, workDate: '2026-11-23', checkInAt: new Date(Date.now() - hoursAgo * 3_600_000), status: 'OPEN', ...over });
+      await Attendance.create([row(on, 2), row(out, 5, { status: 'CLOSED', checkOutAt: new Date() }), row(stale, 20)]);
+      const res = await request(app).get(URL).set(...auth(BOSS));
+      const by = (n) => res.body.data.find((x) => x.fullName === n).presence;
+      assert.equal(by('Đang Làm'), 'ON_SHIFT');
+      assert.notEqual(by('Đã Về'), 'ON_SHIFT');
+      assert.notEqual(by('Quên Tan Ca'), 'ON_SHIFT');
+      assert.equal(res.body.meta.summary.onShift, 1);
     });
 
     it('GET /users/:id: id sai định dạng → 400, không tồn tại → 404', async () => {

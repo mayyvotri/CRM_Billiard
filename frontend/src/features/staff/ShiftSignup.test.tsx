@@ -6,7 +6,7 @@ import type { SignupWeek } from '../../api/roster'
 import { server } from '../../test/setup'
 import ShiftSignup from './ShiftSignup'
 
-// Màn Đăng ký lịch tuần sau (lịch tuần – Đợt 3)
+// Màn Đăng ký lịch tuần này (lịch tuần – Đợt 3)
 const USER = { fullName: 'Lê Mai', role: 'STAFF', staffType: 'EMPLOYEE' as const }
 const ok = (data: unknown, status = 200) => HttpResponse.json({ success: true, data }, { status })
 const fail = (status: number, code: string, message: string, reason?: string) =>
@@ -15,8 +15,6 @@ const fail = (status: number, code: string, message: string, reason?: string) =>
 const week = (over: Partial<SignupWeek> = {}): SignupWeek => ({
   weekStart: '2026-12-28',
   weekEnd: '2027-01-03',
-  opensAt: '2026-12-20T17:00:00.000Z',
-  closesAt: '2026-12-26T17:00:00.000Z',
   status: 'OPEN',
   mine: { count: 0, minutes: 0, untilCloseCount: 0 },
   days: [
@@ -41,7 +39,8 @@ const week = (over: Partial<SignupWeek> = {}): SignupWeek => ({
 let current: SignupWeek
 
 beforeEach(() => {
-  current = week()
+  const areaTask = { id: 'a1', name: 'Lau bàn', reward: 0, date: '2026-12-28', shiftTemplateId: null, positionId: 'p2' }
+  current = week({ areaTasks: [areaTask, { ...areaTask, id: 'a2', name: 'Đổ rác', reward: 5000 }, { ...areaTask, id: 'a3', name: 'Kiểm két', positionId: 'p1' }] })
   server.use(http.get('/api/v1/roster/signup', () => ok(current)))
 })
 
@@ -50,11 +49,11 @@ const renderPage = () => {
   return userEvent.setup()
 }
 
-describe('Đăng ký lịch tuần sau', () => {
+describe('Đăng ký lịch tuần này', () => {
   it('bảng tuần: 7 thứ trên 1 hàng, mỗi ca 1 hàng, mỗi chỗ 1 ô; ô có người ghi tên + vị trí + giờ, ô trống là nút +', async () => {
     renderPage()
-    const table = await screen.findByRole('table', { name: 'Bảng đăng ký lịch tuần sau' })
-    expect(screen.getByRole('note')).toHaveTextContent('tới hết thứ 7 (26/12). Đăng ký xong có 10 phút để đổi ý')
+    const table = await screen.findByRole('table', { name: 'Bảng đăng ký lịch tuần này' })
+    expect(screen.getByRole('note')).toHaveTextContent('Đăng ký xong có 10 phút để đổi ý')
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Ca', 'Thứ 228/12', 'Thứ 329/12', 'Thứ 430/12', 'Thứ 531/12', 'Thứ 601/01', 'Thứ 702/01', 'Chủ nhật03/01'])
     expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['Ca tối16:00 – 23:00', 'Ca khuya22:00 – hết khách'])
     const toi = within(table).getByRole('list', { name: 'Ca tối thứ 2 28/12' })
@@ -83,6 +82,8 @@ describe('Đăng ký lịch tuần sau', () => {
     await user.click(await screen.findByRole('button', { name: 'Đăng ký Chạy khu – Ca tối thứ 2 28/12 (chỗ 1)' }))
     const dlg = screen.getByRole('dialog', { name: 'Làm ca này?' })
     expect(dlg).toHaveTextContent('Chạy khu – Ca tối thứ 2 28/12 (16:00 – 23:00)')
+    // Báo trước việc gắn với khu mình chọn, không lẫn việc khu khác
+    expect(within(dlg).getByRole('note')).toHaveTextContent('Việc bắt buộc của khu nàyLau bàn, Đổ rác (+5.000đ)')
     expect(body).toBeUndefined()
     await user.click(within(dlg).getByRole('button', { name: 'Xác nhận làm ca' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Đã đăng ký Chạy khu – Ca tối thứ 2 28/12')
@@ -169,14 +170,14 @@ describe('Đăng ký lịch tuần sau', () => {
     expect(onNavigate).toHaveBeenCalledWith('rosterSetup')
   })
 
-  it('chưa tới giờ mở → báo ngày mở, không có lưới', async () => {
+  it('quản lý chưa mở → nói rõ, không có lưới', async () => {
     current = week({ status: 'NOT_OPEN', days: [] })
     renderPage()
-    expect(await screen.findByRole('note')).toHaveTextContent('mở đăng ký vào thứ 2 21/12')
+    expect(await screen.findByRole('note')).toHaveTextContent('Quản lý chưa mở đăng ký')
     expect(screen.queryByLabelText('Lịch đã đăng ký')).not.toBeInTheDocument()
   })
 
-  it('chủ nhật đã khoá → xem được, không có nút đăng ký / huỷ; ca của mình ghi "Ca của bạn"', async () => {
+  it('quản lý đã khoá → xem được, không có nút đăng ký / huỷ; ca của mình ghi "Ca của bạn"', async () => {
     current = week({ status: 'CLOSED' })
     current.days[0].shifts[1] = { ...current.days[0].shifts[1], myPositionId: 'p1', slots: [{ positionId: 'p1', positionName: 'Quầy', count: 1, left: 0, taken: [{ id: 'me', fullName: 'Lê Mai', mine: true }] }] }
     renderPage()
@@ -186,9 +187,40 @@ describe('Đăng ký lịch tuần sau', () => {
     expect(screen.queryByRole('button', { name: /^Huỷ/ })).not.toBeInTheDocument()
   })
 
+  it('ca đã bắt đầu → không bấm đăng ký được, ca sau vẫn được', async () => {
+    current.days[0].shifts[0] = { ...current.days[0].shifts[0], started: true }
+    renderPage()
+    for (const b of await screen.findAllByRole('button', { name: /^Đăng ký Chạy khu – Ca tối/ })) expect(b).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Đăng ký Quầy – Ca khuya/ })).toBeEnabled()
+  })
+
+  it('ca trống do khoá tài khoản → nhận được kể cả khi đã khoá đăng ký', async () => {
+    const shift = { ...week().days[0].shifts[0], id: 'v1', date: '2026-12-24', slots: [{ positionId: 'p1', positionName: 'Quầy', count: 1, left: 1, taken: [] }] }
+    current = week({ status: 'CLOSED', vacancies: [shift] })
+    let sent: unknown
+    server.use(http.post('/api/v1/roster/signup', async ({ request }) => { sent = await request.json(); return ok(week({ status: 'CLOSED', vacancies: [] }), 201) }))
+    renderPage()
+    const box = await screen.findByRole('region', { name: 'Ca trống cần người' })
+    const user = userEvent.setup()
+    await user.click(within(box).getByRole('button', { name: /^Nhận Quầy – Ca tối/ }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('cần đổi phải báo quản lý')
+    await user.click(screen.getByRole('button', { name: 'Xác nhận làm ca' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Đã đăng ký Quầy')
+    expect(sent).toEqual({ shiftId: 'v1', positionId: 'p1' })
+    expect(screen.queryByRole('region', { name: 'Ca trống cần người' })).not.toBeInTheDocument()
+  })
+
+  it('menu tài khoản có "Đổi mật khẩu" → mở hộp thoại', async () => {
+    renderPage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Tài khoản Lê Mai' }))
+    await user.click(screen.getByRole('menuitem', { name: /Đổi mật khẩu/ }))
+    expect(await screen.findByRole('dialog', { name: /mật khẩu/i })).toBeInTheDocument()
+  })
+
   it('menu nhân viên có "Đăng ký lịch"', async () => {
     renderPage()
-    await screen.findByRole('table', { name: 'Bảng đăng ký lịch tuần sau' })
+    await screen.findByRole('table', { name: 'Bảng đăng ký lịch tuần này' })
     expect(screen.getAllByRole('button', { name: /Đăng ký lịch/ }).length).toBeGreaterThan(0)
   })
 })

@@ -30,8 +30,8 @@ beforeEach(() => {
   )
 })
 
-function renderPage(user = { fullName: 'Chủ quán', role: 'BOSS' }) {
-  render(<RosterSetup user={user} onNavigate={vi.fn()} onLogout={vi.fn()} />)
+function renderPage(user = { fullName: 'Chủ quán', role: 'BOSS' }, onNavigate = vi.fn()) {
+  render(<RosterSetup user={user} onNavigate={onNavigate} onLogout={vi.fn()} />)
   return userEvent.setup()
 }
 
@@ -167,9 +167,15 @@ describe('Thiết lập ca', () => {
     expect(await screen.findByText('Thêm vị trí làm việc trước để đặt số người cho từng ca.')).toBeInTheDocument()
   })
 
-  it('quản lý (tài khoản nhân viên có shift.manage): menu có "Thiết lập ca" đang chọn', async () => {
-    renderPage({ fullName: 'Quản lý', role: 'STAFF', canManageShifts: true } as never)
+  it.each([
+    ['chủ quán', { fullName: 'Chủ quán', role: 'BOSS' }],
+    ['quản lý', { fullName: 'Quản lý', role: 'STAFF', canManageShifts: true }],
+  ])('%s: menu không có mục "Thiết lập ca", có nút về Xếp lịch tuần', async (_, who) => {
+    const onNavigate = vi.fn()
+    const user = renderPage(who, onNavigate)
     expect(await screen.findByRole('region', { name: 'Ca làm việc' })).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: /Thiết lập ca/ }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: /Thiết lập ca/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Về Xếp lịch tuần/ }))
+    expect(onNavigate).toHaveBeenCalledWith('rosterWeek')
   })
 })

@@ -1,11 +1,12 @@
 import mongoose from 'mongoose';
 import { Shift } from '../../src/models/Shift.js';
 import { ShiftTemplate } from '../../src/models/ShiftTemplate.js';
-import { User } from '../../src/models/User.js';
+import { Setting } from '../../src/models/Setting.js';
 import { WorkPosition } from '../../src/models/WorkPosition.js';
-import { signupWindow } from '../../src/services/roster.service.js';
+import { SIGNUP_KEY, signupWindow } from '../../src/services/roster.service.js';
+import { storeSettingKey } from '../../src/utils/tenant.js';
 import { DEMO_PREFIX, UPSERT } from './_helpers.js';
-import { DEMO_EMAIL_DOMAIN } from './users.seed.js';
+import { staffIdsOf } from './users.seed.js';
 
 // Dữ liệu mẫu cho màn "Thiết lập ca" (lịch tuần – Đợt 2, 23/12/2026): 2 vị trí + 4 ca mẫu + định biên theo thứ.
 // Đủ trạng thái hiển thị:
@@ -13,10 +14,10 @@ import { DEMO_EMAIL_DOMAIN } from './users.seed.js';
 //   - định biên khác nhau theo thứ (thứ 2–6 ca tối 1 Quầy + 3 Chạy khu, thứ 7–CN 1 Quầy + 5 Chạy khu),
 //     ca chỉ làm vài ngày (Khuya: thứ 6–CN), ca chưa đặt định biên (Đêm cuối tuần).
 // Quán đã có ca mẫu mẫu này thì không tự tạo 3 ca mặc định nữa; reset xoá hết → lần mở sau tạo lại ca mặc định.
-// Đợt 3 (đăng ký thứ 2 – thứ 7): tạo sẵn lịch TUẦN SAU (tính theo lúc chạy seed) từ các ca mẫu trên, có người đã đăng ký:
-//   Huy: Ca tối thứ 2 (Quầy) + Ca khuya thứ 6 (Quầy → chỗ đã hết) · Quân: Ca sáng thứ 3 (Chạy khu) + Ca tối chủ nhật
+// Đợt 3 (quản lý mở / khoá đăng ký): tạo sẵn lịch TUẦN SAU (tính theo lúc chạy seed) từ các ca mẫu trên, có người đã đăng ký:
+//   Huy: Ca tối thứ 2 (Quầy) + Ca khuya thứ 6 (Quầy → chỗ đã hết) · An: Ca sáng thứ 3 (Chạy khu) + Ca tối chủ nhật
 //   (Chạy khu, quản lý xếp). Còn nhiều chỗ trống → màn "Xếp lịch tuần" có chỗ để điền, chưa chốt lịch.
-//   Màn "Đăng ký lịch" hiện lưới cả tuần: thứ 2 – thứ 7 đang mở, chủ nhật đã khoá.
+//   Màn "Đăng ký lịch" hiện lưới TUẦN NÀY: seed để sẵn trạng thái đang mở đăng ký.
 //   Lịch của tôi / Lịch & Chấm công tuần sau thấy ngay các ca này.
 const oid = (n) => new mongoose.Types.ObjectId(`d3a0e05e0000${String(n).padStart(12, '0')}`);
 const P = { quay: oid(1), khu: oid(2) };
@@ -43,27 +44,72 @@ const WEEK_SHIFT_IDS = TEMPLATES.flatMap((_, ti) => Array.from({ length: 7 }, (_
 const SIGNUPS = [
   ['huy', 1, 1, P.quay, 'SIGNUP'],
   ['huy', 2, 5, P.quay, 'SIGNUP'],
-  ['quan', 0, 2, P.khu, 'SIGNUP'],
-  ['quan', 1, 7, P.khu, 'MANAGER'],
+  ['an', 0, 2, P.khu, 'SIGNUP'],
+  ['an', 1, 7, P.khu, 'MANAGER'],
 ];
 
 // Xin làm ca thứ 2 trong ngày, chờ duyệt (27/12/2026): Huy đã có Ca tối thứ 2, xin thêm Ca sáng thứ 2
 const DOUBLES = [['huy', 0, 1, P.khu, 'Muốn làm thêm giờ']];
 
+// Ca trống do khoá tài khoản (28/12/2026): Phát (mẫu) đang bị khoá, chỗ Quầy – Ca sáng thứ 4 được cất lại, người khác nhận được
+const HELD = [['phat', 0, 3, P.quay]];
+
+// Tài khoản thật (--staff): không tạo vị trí / ca mẫu riêng, đăng ký vào chỗ trống của các ca sắp tới quán đã có.
+// Danh sách lượt đã thêm lưu trong settings để chạy lại / reset gỡ đúng các lượt đó.
+const REAL_KEY = () => storeSettingKey('demoRoster');
+
+async function undoRealWeek() {
+  const doc = await Setting.findById(REAL_KEY()).lean();
+  for (const { shiftId, userId, double } of doc?.value ?? []) {
+    await Shift.updateOne({ _id: shiftId }, { $pull: double ? { doubleRequests: { userId } } : { assignments: { userId }, staffIds: userId } });
+  }
+  if (doc) await Setting.deleteOne({ _id: REAL_KEY() });
+  return doc?.value?.length ?? 0;
+}
+
+async function seedRealWeek(now, idOf) {
+  await undoRealWeek();
+  const added = [];
+  const week = () => Shift.find({ templateId: { $ne: null }, status: 'SCHEDULED', startAt: { $gt: new Date(now) } }).sort({ startAt: 1 }).lean();
+  const freeSlot = (s) => (s.slots ?? []).find((x) => (s.assignments ?? []).filter((a) => String(a.positionId) === String(x.positionId)).length < x.count);
+  const assign = async (userId, source) => {
+    for (const s of userId ? await week() : []) {
+      const slot = freeSlot(s);
+      if (!slot || (await Shift.exists({ shiftDate: s.shiftDate, staffIds: userId }))) continue;
+      await Shift.updateOne({ _id: s._id }, { $push: { assignments: { userId, positionId: slot.positionId, source, at: new Date(now) }, staffIds: userId } });
+      added.push({ shiftId: s._id, userId });
+      return s;
+    }
+    return null;
+  };
+  const first = await assign(idOf.huy, 'SIGNUP');
+  await assign(idOf.an, 'SIGNUP');
+  await assign(idOf.an, 'MANAGER');
+  // Xin làm ca thứ 2 cùng ngày, chờ duyệt
+  const second = first && (await week()).find((s) => s.shiftDate === first.shiftDate && String(s._id) !== String(first._id) && s.startAt >= (first.plannedEndAt ?? Infinity) && freeSlot(s));
+  if (second) {
+    await Shift.updateOne({ _id: second._id }, { $push: { doubleRequests: { userId: idOf.huy, positionId: freeSlot(second).positionId, reason: 'Muốn làm thêm giờ', at: new Date(now) } } });
+    added.push({ shiftId: second._id, userId: idOf.huy, double: true });
+  }
+  if (added.length) await Setting.updateOne({ _id: REAL_KEY() }, { $set: { value: added } }, { upsert: true });
+  return { 'lượt đăng ký ca sắp tới': added.length };
+}
+
 export default {
   name: 'roster',
-  description: 'Thiết lập ca + lịch tuần sau: 2 vị trí, 4 ca mẫu (thường / tới hết khách / qua đêm / chưa định biên), số người theo thứ; Huy, Quân đã đăng ký vài ca (có chỗ đã hết), Huy xin làm 2 ca thứ 2 (chờ duyệt)',
+  description: 'Thiết lập ca + lịch tuần sau: 2 vị trí, 4 ca mẫu (thường / tới hết khách / qua đêm / chưa định biên), số người theo thứ; Huy, An đã đăng ký vài ca (có chỗ đã hết), Huy xin làm 2 ca thứ 2 (chờ duyệt)',
   dependsOn: ['users'],
 
-  async seed({ now }) {
+  async seed({ now, staff }) {
+    if (staff) return seedRealWeek(now, await staffIdsOf(['huy', 'an'], staff));
     for (const { _id, ...p } of POSITIONS) await WorkPosition.findOneAndUpdate({ _id }, { $set: { ...p, archivedAt: null } }, UPSERT);
     for (const { _id, staffing, ...t } of TEMPLATES) {
       await ShiftTemplate.findOneAndUpdate({ _id }, { $set: { ...t, staffing: sortRows(staffing), archivedAt: null } }, UPSERT);
     }
 
-    const { weekStart } = signupWindow(new Date(now));
-    const users = await User.find({ email: { $in: ['huy', 'quan'].map((k) => `${k}${DEMO_EMAIL_DOMAIN}`) } }, { email: 1 }).lean();
-    const idOf = Object.fromEntries(users.map((u) => [u.email.split('@')[0], u._id]));
+    const thisWeek = signupWindow(new Date(now)).weekStart;
+    const weekStart = addDays(thisWeek, 7);
+    const idOf = await staffIdsOf(['huy', 'an', 'quan', 'phat']);
     const posName = Object.fromEntries(POSITIONS.map((p) => [String(p._id), p.name]));
     let shifts = 0;
     let signups = 0;
@@ -78,6 +124,7 @@ export default {
           userId: idOf[email], positionId, source, at: new Date(now),
         }));
         const doubleRequests = DOUBLES.filter(([email, i, w]) => i === ti && w === wd && idOf[email]).map(([email, , , positionId, reason]) => ({ userId: idOf[email], positionId, reason, at: new Date(now) }));
+        const heldAssignments = HELD.filter(([email, i, w]) => i === ti && w === wd && idOf[email]).map(([email, , , positionId]) => ({ userId: idOf[email], positionId, heldAt: new Date(now) }));
         signups += assignments.length;
         shifts += 1;
         await Shift.findOneAndUpdate(
@@ -85,7 +132,7 @@ export default {
           {
             $set: {
               shiftDate: day, name: t.name, startAt: start, plannedStartAt: start, plannedEndAt: end, untilClose: !t.endTime,
-              templateId: t._id, weekStart, slots, assignments, doubleRequests, staffIds: assignments.map((a) => a.userId),
+              templateId: t._id, weekStart, slots, assignments, doubleRequests, heldAssignments, staffIds: assignments.map((a) => a.userId),
               scheduledBy: idOf.quan ?? null, status: 'SCHEDULED',
             },
           },
@@ -93,15 +140,20 @@ export default {
         );
       }
     }
+    // Tuần này đang mở đăng ký, ca tự tạo từ ca mẫu khi mở màn (quán đã tự đặt thì giữ nguyên)
+    await Setting.updateOne({ _id: SIGNUP_KEY(thisWeek) }, { $setOnInsert: { value: { open: true, at: new Date(now), demo: true } } }, { upsert: true });
     return { 'vị trí': POSITIONS.length, 'ca mẫu': TEMPLATES.length, 'ca tuần sau': shifts, 'lượt đăng ký': signups };
   },
 
   async reset() {
+    const removed = await undoRealWeek();
     const [p, t, s] = await Promise.all([
       WorkPosition.deleteMany({ _id: { $in: POSITIONS.map((x) => x._id) } }),
       ShiftTemplate.deleteMany({ _id: { $in: TEMPLATES.map((x) => x._id) } }),
-      Shift.deleteMany({ _id: { $in: WEEK_SHIFT_IDS } }),
+      // Kể cả ca tuần này máy chủ tự tạo từ ca mẫu của seed
+      Shift.deleteMany({ $or: [{ _id: { $in: WEEK_SHIFT_IDS } }, { templateId: { $in: TEMPLATES.map((x) => x._id) } }] }),
+      Setting.deleteMany({ 'value.demo': true, _id: { $regex: 'rosterSignup:' } }),
     ]);
-    return { 'vị trí đã xoá': p.deletedCount, 'ca mẫu đã xoá': t.deletedCount, 'ca tuần sau đã xoá': s.deletedCount };
+    return { 'vị trí đã xoá': p.deletedCount, 'ca mẫu đã xoá': t.deletedCount, 'ca tuần sau đã xoá': s.deletedCount, ...(removed ? { 'lượt đăng ký đã gỡ': removed } : {}) };
   },
 };

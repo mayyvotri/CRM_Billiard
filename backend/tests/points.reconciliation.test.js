@@ -5,7 +5,9 @@ import request from 'supertest';
 import { Types } from 'mongoose';
 import { startTestDB, stopTestDB, clearDB, signToken } from './setup.js';
 import app from '../src/app.js';
+import { AuditLog } from '../src/models/AuditLog.js';
 import { Customer } from '../src/models/Customer.js';
+import { PointAdjustmentRequest } from '../src/models/PointAdjustmentRequest.js';
 import { PointTransaction } from '../src/models/PointTransaction.js';
 import { ReconciliationReport } from '../src/models/ReconciliationReport.js';
 import { User } from '../src/models/User.js';
@@ -106,6 +108,72 @@ describe('M22 – Đối soát sổ cái điểm', () => {
     assert.equal(again.mismatchCount, 0);
     const hist = await request(app).get(BASE).set('Authorization', BOSS);
     assert.deepEqual(hist.body.data.map((h) => h.badge), ['MATCHED', 'BALANCED_BY_BOSS']);
+  });
+
+  // ---- Không bù sổ 2 lần cho cùng một mức lệch ----
+  const propose = (reportId, ...customers) =>
+    request(app)
+      .post(`${BASE}/${reportId}/proposals`)
+      .set('Authorization', BOSS)
+      .set('Idempotency-Key', key())
+      .send({ items: customers.map((c) => ({ customerId: c._id.toString(), reason: 'Cân bằng sau đối soát' })) });
+  const approve = (id) => request(app).post(`/api/v1/points/adjustments/${id}/approve`).set('Authorization', BOSS).set('Idempotency-Key', key()).send({});
+  const ledger = async (c) => (await PointTransaction.find({ customerId: c._id })).reduce((s, t) => s + t.points, 0);
+  const pendingRow = (c, points) =>
+    PointAdjustmentRequest.create({ customerId: c._id, points, reasonType: 'RECONCILIATION', reason: 'Đề xuất cũ', requestedBy: boss._id, source: 'RECONCILIATION' });
+
+  it('còn đề xuất chờ duyệt từ lần quét trước → lần quét sau hiện "chờ duyệt" và không tạo thêm', async () => {
+    const c = await customerWithLedger(100, [80]);
+    const monday = (await run()).body.data;
+    const first = (await propose(monday.id, c)).body.data.created[0];
+    assert.equal(first.points, 20);
+    const tuesday = (await run()).body.data;
+    assert.equal(tuesday.mismatchCount, 1);
+    assert.deepEqual([tuesday.mismatches[0].proposal.id, tuesday.mismatches[0].proposal.status], [first.id, 'PENDING_APPROVAL']);
+    const again = await propose(tuesday.id, c);
+    assert.deepEqual([again.body.data.created.length, again.body.data.skipped[0].reason], [0, 'ALREADY_PROPOSED']);
+    assert.equal((await approve(first.id)).status, 200);
+    assert.equal(await ledger(c), 100);
+    // Đã khớp: tạo tiếp từ báo cáo cũ cũng bị bỏ qua
+    assert.equal((await propose(tuesday.id, c)).body.data.skipped[0].reason, 'ALREADY_BALANCED');
+  });
+
+  it('gửi trùng 1 khách trong cùng lượt → chỉ 1 đề xuất; mức lệch lấy lúc tạo, không lấy số cũ của báo cáo', async () => {
+    const c = await customerWithLedger(100, [80]);
+    const report = (await run()).body.data;
+    await Customer.updateOne({ _id: c._id }, { $set: { pointBalance: 110 } });
+    const res = (await propose(report.id, c, c)).body.data;
+    assert.deepEqual(res.created.map((x) => x.points), [30]);
+    assert.deepEqual(res.skipped.map((x) => x.reason), ['ALREADY_PROPOSED']);
+  });
+
+  it('2 đề xuất trùng có sẵn: duyệt lần lượt hay cùng lúc cũng chỉ ghi sổ 1 lần', async () => {
+    const c = await customerWithLedger(100, [80]);
+    const [a, b] = [await pendingRow(c, 20), await pendingRow(c, 20)];
+    const res = await Promise.all([approve(a._id), approve(b._id)]);
+    assert.deepEqual(res.map((r) => r.status).sort(), [200, 409]);
+    assert.equal(res.find((r) => r.status === 409).body.error.details[0].reason, 'ALREADY_BALANCED');
+    assert.equal(await ledger(c), 100);
+    assert.equal((await Customer.findById(c._id)).pointBalance, 100);
+    assert.equal(await PointAdjustmentRequest.countDocuments({ status: 'PENDING_APPROVAL' }), 1);
+  });
+
+  it('duyệt: mức lệch đổi → ghi theo mức hiện tại; vượt ngưỡng OTP → GAP_CHANGED; lô nhỏ cũng kiểm tra lại', async () => {
+    const c = await customerWithLedger(100, [70]);
+    const ok = await approve((await pendingRow(c, 20))._id);
+    assert.deepEqual([ok.status, ok.body.data.request.points], [200, 30]);
+    assert.equal(await ledger(c), 100);
+    const log = await AuditLog.findOne({ action: 'POINT_ADJUST_APPROVE' });
+    assert.deepEqual([log.before.points, log.after.points], [20, 30]);
+
+    const big = await customerWithLedger(900, [100]);
+    const p = await pendingRow(big, 20);
+    const res = await approve(p._id);
+    assert.deepEqual([res.status, res.body.error.details[0].reason], [409, 'GAP_CHANGED']);
+    const bulk = await request(app).post('/api/v1/points/adjustments/bulk-approve').set('Authorization', BOSS).set('Idempotency-Key', key());
+    assert.deepEqual([bulk.body.data.approvedCount, bulk.body.data.skipped[0].reason], [0, 'GAP_CHANGED']);
+    assert.equal(await ledger(big), 100);
+    assert.equal((await PointAdjustmentRequest.findById(p._id)).points, 20);
   });
 
   it('TC-M22-06: proposals validate (lý do < 5 ký tự, rỗng) → 400; báo cáo không tồn tại → 404', async () => {

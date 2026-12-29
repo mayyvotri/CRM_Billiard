@@ -64,6 +64,14 @@ describe('Lương của tôi', () => {
     expect(screen.getByRole('region', { name: 'Thưởng nhiệm vụ' })).toHaveTextContent('Lau kính · 21/12')
   })
 
+  it('tháng đã chốt: hiện các khoản cộng trừ và thực nhận; chưa chốt thì không có khối này', async () => {
+    current = month({ slip: { salary: 220000, bonus: 50000, penalty: 10000, shortage: 0, shirtHold: 0, shirtReturn: 0, advance: 100000, net: 160000, closedAt: '2027-01-02T03:00:00.000Z' } })
+    renderPage()
+    const slip = await screen.findByRole('region', { name: 'Lương đã chốt' })
+    expect(slip).toHaveTextContent('160.000đ')
+    expect(within(slip).getAllByRole('listitem').map((l) => l.textContent)).toEqual(['Lương220.000đ', 'Thưởng50.000đ', 'Phạt-10.000đ', 'Ứng-100.000đ'])
+  })
+
   it('chưa đặt lương → báo hỏi chủ quán; đổi tháng → hỏi đúng tháng', async () => {
     current = month({ wage: null, warnings: ['NO_WAGE'], pending: { open: 0, missingOut: 0, overtimePending: 0, overtimeMinutes: 0 }, items: [] })
     const user = renderPage()

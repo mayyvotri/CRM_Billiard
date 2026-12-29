@@ -6,7 +6,7 @@ const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
 const name = (what) => z.string({ error: `Vui lòng nhập tên ${what}` }).trim().min(1, `Vui lòng nhập tên ${what}`).max(40, `Tên ${what} tối đa 40 ký tự`);
 const time = (what) => z.string({ error: `Giờ ${what} có dạng HH:mm` }).regex(timeRe, `Giờ ${what} có dạng HH:mm, vd 08:00`);
 
-// Đợt 3: đăng ký 1 chỗ (ca + vị trí) của tuần sau
+// Đợt 3: đăng ký 1 chỗ (ca + vị trí) của tuần này
 export const signupSchema = z
   .object({
     shiftId: z.string({ error: 'Thiếu ca' }).regex(objectIdRe, 'Mã ca không hợp lệ'),
@@ -20,6 +20,7 @@ export const shiftIdParamsSchema = z.object({ shiftId: z.string().regex(objectId
 // Đợt 4: quản lý xếp lịch tuần
 const monday = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'weekStart có dạng YYYY-MM-DD (ngày thứ 2)');
 export const weekQuerySchema = z.object({ weekStart: monday.optional() });
+export const signupOpenSchema = z.object({ weekStart: monday, open: z.boolean({ error: 'Chọn mở hoặc khoá' }) }).strict(); // mở / khoá đăng ký
 export const publishSchema = z.object({ weekStart: monday }).strict();
 export const assignSchema = z
   .object({
@@ -37,7 +38,7 @@ export const shiftStaffParamsSchema = z.object({
 const id24 = (what) => z.string({ error: `Thiếu ${what}` }).regex(objectIdRe, `Mã ${what} không hợp lệ`);
 export const swapOptionsQuerySchema = z.object({ shiftId: id24('ca').optional() });
 export const createSwapSchema = z
-  .object({ shiftId: id24('ca của bạn'), targetUserId: id24('nhân viên'), targetShiftId: id24('ca muốn đổi'), reason: z.string().trim().max(300, 'Lý do tối đa 300 ký tự').optional() })
+  .object({ shiftId: id24('ca của bạn'), targetUserId: id24('nhân viên'), targetShiftId: id24('ca muốn đổi').optional() /* bỏ trống = nhường ca */, reason: z.string().trim().max(300, 'Lý do tối đa 300 ký tự').optional() })
   .strict();
 export const approveSwapSchema = z.object({ note: z.string().trim().max(300, 'Ghi chú tối đa 300 ký tự').optional() }).strict();
 export const rejectSwapSchema = z.object({ note: z.string({ error: 'Vui lòng nhập lý do' }).trim().min(3, 'Lý do tối thiểu 3 ký tự').max(300, 'Lý do tối đa 300 ký tự') }).strict();

@@ -4,6 +4,7 @@ import { notificationTemplates } from '../../src/services/notification.service.j
 import { pickupDeadlineOf } from '../../src/services/reward.service.js';
 import { DAY, DEMO_PREFIX, HOUR, UPSERT, demoCodeRegex } from './_helpers.js';
 import { demoId } from './pointAdjustments.seed.js';
+import { staffIdsOf } from './users.seed.js';
 
 // Dữ liệu mẫu cho Trung tâm thông báo & chuông (UC-52, UC-53, màn M14).
 // Thông báo gắn với TÀI KHOẢN đăng nhập: chỉ tạo cho khách trong --customer đã có tài khoản (userId);
@@ -111,11 +112,23 @@ export function demoBossNotifications() {
   ];
 }
 
+// Thông báo cho tài khoản nhân viên thật (--staff): [vai, giờ trước, tiêu đề, nội dung, đã đọc]
+const STAFF_NOTES = [
+  ['huy', 1, 'Lời mời đổi ca', '[Mẫu] Đồng nghiệp muốn đổi ca sớm với bạn. Vào Lịch làm việc để trả lời.'],
+  ['huy', 5, 'Nhiệm vụ cần làm lại', '[Mẫu] Lau đèn bàn: còn bụi ở 2 bàn cuối.'],
+  ['huy', 28, 'Đã duyệt tăng ca', '[Mẫu] Bạn được duyệt 30 phút tăng ca.', true],
+  ['quan', 1, 'Đơn sửa công chờ duyệt', '[Mẫu] Có nhân viên gửi đơn sửa công, vào bảng quản lý để duyệt.'],
+  ['quan', 3, 'Xin đến trễ', '[Mẫu] Có đơn xin đến trễ cần xếp người ở lại.'],
+  ['quan', 30, 'Nhiệm vụ chờ đánh giá', '[Mẫu] Vệ sinh máy lạnh đã được báo hoàn thành.', true],
+  ['mai', 2, 'Yêu cầu điều chỉnh điểm được duyệt', '[Mẫu] Yêu cầu cộng 50 điểm cho khách KH900002 đã được duyệt.'],
+  ['mai', 26, 'Ca làm mới', '[Mẫu] Bạn được xếp Ca tối ngày mai.', true],
+];
+
 export default {
   name: 'notifications',
   description: 'Thông báo trong ứng dụng – chuông & Trung tâm thông báo (--customer có tài khoản) + thông báo phê duyệt cho Boss',
 
-  async seed({ now, customers }) {
+  async seed({ now, customers, staff }) {
     let created = 0;
     let skipped = 0;
     for (const customer of customers) {
@@ -171,8 +184,21 @@ export default {
         bossCount += 1;
       }
     }
+    let staffCount = 0;
+    const idOf = staff ? await staffIdsOf(['huy', 'quan', 'mai'], staff) : {};
+    for (const [i, [key, hours, title, message, isRead = false]] of STAFF_NOTES.entries()) {
+      if (!idOf[key]) continue;
+      const at = new Date(now - hours * HOUR);
+      await Notification.findOneAndUpdate(
+        { userId: idOf[key], referenceCode: `${DEMO_PREFIX}NV-${i + 1}` },
+        { $set: { type: 'SYSTEM', title, message, isRead, readAt: isRead ? at : null, createdAt: at, updatedAt: at } },
+        { ...UPSERT, timestamps: false },
+      );
+      staffCount += 1;
+    }
     return {
       'thông báo': created,
+      ...(staffCount ? { 'thông báo nhân viên': staffCount } : {}),
       ...(bossCount ? { 'thông báo Boss': bossCount } : {}),
       ...(skipped ? { 'khách chưa có tài khoản (bỏ qua)': skipped } : {}),
     };

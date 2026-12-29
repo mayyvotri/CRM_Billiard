@@ -412,6 +412,8 @@ paths:
         - Khóa (`LOCKED`) bắt buộc `reason` (≥ 3 ký tự): thu hồi ngay mọi phiên (POS, app, web) –
           `meta.revokedSessions`; token đang dùng của nhân viên bị 401 ngay; ghi audit `USER_LOCK` kèm lý do.
         - Mở khóa (`ACTIVE`): `reason` tùy chọn; audit `USER_UNLOCK`.
+        - Khoá nhân viên (28/12/2026): gỡ khỏi mọi ca chưa bắt đầu và cất lại (`meta.heldShifts`), nhân viên khác nhận được chỗ trống.
+          Mở khoá: chỗ còn trống thì trả lại ca (`meta.restoredShifts`), đã có người nhận / không còn chỗ thì mất ca (`meta.lostShifts`).
         - Tài khoản đã ở trạng thái đích → `200`, `meta.changed = false` ("Không có thay đổi").
         - Không được tự khóa chính mình (`409 SELF_LOCK`) – giao diện vô hiệu nút ở dòng có `isSelf = true`.
       security: [{ BearerAuth: [] }]
@@ -434,7 +436,7 @@ paths:
               example:
                 success: true
                 data: { $ref: '#/components/examples/LockedUserValue' }
-                meta: { changed: true, revokedSessions: 2 }
+                meta: { changed: true, revokedSessions: 2, heldShifts: 3, restoredShifts: 0, lostShifts: 0 }
         '400':
           description: 'VALIDATION_ERROR – khóa mà thiếu lý do (field = body.reason)'
           content:

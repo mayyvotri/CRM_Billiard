@@ -1,4 +1,4 @@
-import { API_BASE, ApiError, apiRequest, getAccessToken } from './client'
+import { API_BASE, ApiError, apiRequest, freshAccessToken } from './client'
 import { toQuery } from './query'
 import type { PointTxType } from './customers'
 
@@ -182,7 +182,7 @@ export async function sendAdjustmentOtp(id: string) {
   const { body } = await apiRequest<{ sentTo: string; expiresInSeconds: number }>(`/points/adjustments/${id}/otp`, { method: 'POST' })
   return body.data
 }
-// POST /points/adjustments/{id}/approve: 400 body.otp, 409 SELF_APPROVAL / ALREADY_REVIEWED, 422 INSUFFICIENT_POINTS
+// POST /points/adjustments/{id}/approve: 400 body.otp, 409 SELF_APPROVAL / ALREADY_REVIEWED / ALREADY_BALANCED / GAP_CHANGED, 422 INSUFFICIENT_POINTS
 export async function approveAdjustment(id: string, otp: string | undefined, idempotencyKey: string) {
   const { body } = await apiRequest<{ request: AdjustmentRequest; pointBalance: number; transactionCode: string }>(`/points/adjustments/${id}/approve`, {
     method: 'POST',
@@ -279,7 +279,7 @@ export async function updateReconSchedule(input: ReconSchedule) {
 }
 // GET /points/reconciliations/{id}/export?format=csv|json → tải file (không phải JSON envelope)
 export async function downloadReconciliation(id: string, format: 'csv' | 'json') {
-  const token = getAccessToken()
+  const token = await freshAccessToken()
   let res: Response
   try {
     res = await fetch(`${API_BASE}/points/reconciliations/${id}/export?format=${format}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })

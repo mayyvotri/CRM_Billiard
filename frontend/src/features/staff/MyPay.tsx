@@ -24,7 +24,7 @@ const WARNING_TEXT: Record<PayWarning, string> = {
   NO_WAGE: 'Chưa có lương theo giờ cho các ngày này, chưa tính được tiền. Hãy báo chủ quán.',
   NO_STORE_RATE: 'Quán chưa đặt mức ca tối thường: giờ trước giờ khuya đang tạm tính theo lương của bạn.',
 }
-const rateText = (w: Wage) => `${fmtVnd(w.hourlyRate)}/giờ${w.nightShift ? ' · nhân viên khuya' : ''}`
+const rateText = (w: Wage) => `${fmtVnd(w.hourlyRate)}/giờ${w.overtimeRate ? ` · tăng ca ${fmtVnd(w.overtimeRate)}/giờ` : ''}${w.nightShift ? ' · nhân viên khuya' : ''}`
 
 export default function MyPay({ user, onLogout, onNavigate }: Props) {
   const [month, setMonth] = useState<string | undefined>(undefined)
@@ -35,7 +35,7 @@ export default function MyPay({ user, onLogout, onNavigate }: Props) {
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
         <div>
           <h1 className="text-headline-lg tracking-tight text-on-surface">Lương của tôi</h1>
-          <p className="mt-1 text-body-sm text-on-surface-variant">Tạm tính theo giờ chấm công và thưởng nhiệm vụ đã duyệt, chưa gồm phạt hay ứng lương.</p>
+          <p className="mt-1 text-body-sm text-on-surface-variant">Tạm tính theo giờ chấm công và thưởng nhiệm vụ đã duyệt. Khoản phạt, ứng… hiện khi chủ quán chốt lương tháng.</p>
         </div>
         {shown && <MonthStepper month={shown} onChange={setMonth} />}
         <Banner msg={error} />
@@ -44,9 +44,31 @@ export default function MyPay({ user, onLogout, onNavigate }: Props) {
             Đang tải…
           </p>
         )}
+        {data?.slip && <Slip slip={data.slip} />}
         {data && <PayMonthView data={data} />}
       </div>
     </StaffLayout>
+  )
+}
+
+/** Tháng chủ quán đã chốt: các khoản cộng trừ và số thực nhận. */
+function Slip({ slip: s }: { slip: NonNullable<PayMonth['slip']> }) {
+  const lines: [string, number][] = [['Lương', s.salary], ['Thưởng', s.bonus], ['Trả áo', s.shirtReturn], ['Phạt', -s.penalty], ['Âm quầy/kho', -s.shortage], ['Giữ áo', -s.shirtHold], ['Ứng', -s.advance]]
+  return (
+    <section aria-label="Lương đã chốt" className={`${card} space-y-space-sm`}>
+      <p className="text-caption font-semibold text-on-surface-variant">Đã chốt · Thực nhận</p>
+      <p className="text-headline-xl font-bold text-on-surface">{fmtVnd(s.net)}</p>
+      <ul className="divide-y divide-surface-container">
+        {lines
+          .filter(([, n]) => n !== 0)
+          .map(([name, n]) => (
+            <li key={name} className="flex justify-between gap-space-md py-space-xs text-body-sm text-on-surface">
+              <span>{name}</span>
+              <b>{fmtVnd(n)}</b>
+            </li>
+          ))}
+      </ul>
+    </section>
   )
 }
 
@@ -158,7 +180,8 @@ function PayRow({ item: i }: { item: PayItem }) {
         <p className="text-caption text-on-surface-variant">
           {fmtTime(i.checkInAt)} – {i.checkOutAt ? fmtTime(i.checkOutAt) : '?'} · {fmtDuration(i.minutes)} công
           {i.nightMinutes > 0 && ` (${fmtDuration(i.dayMinutes)} × ${fmtVnd(i.dayRate ?? 0)} + ${fmtDuration(i.nightMinutes)} khuya × ${fmtVnd(i.nightRate ?? 0)})`}
-          {i.nightMinutes === 0 && i.dayRate != null && i.minutes > 0 && ` × ${fmtVnd(i.dayRate)}/giờ`}
+          {i.nightMinutes === 0 && i.dayRate != null && i.minutes > 0 && (i.overtime ? ` (${fmtDuration(i.dayMinutes)} × ${fmtVnd(i.dayRate)})` : ` × ${fmtVnd(i.dayRate)}/giờ`)}
+          {i.overtime && ` + ${fmtDuration(i.overtime.minutes)} tăng ca × ${fmtVnd(i.overtime.rate)}`}
         </p>
         {i.note && <p className="text-caption text-on-surface-variant italic">{i.note}</p>}
       </div>

@@ -19,6 +19,7 @@ export const DEMO_VOUCHERS = [
     minInvoiceAmount: 200000,
     applicableCategories: ['TABLE_POCKET'],
     applicableAreas: ['POCKET'],
+    tableTypes: ['POCKET'], // bàn lỗ
     validDurationDays: 30,
     codePrefix: 'DPKT50',
   },
@@ -31,6 +32,7 @@ export const DEMO_VOUCHERS = [
     maxDiscountAmount: 100000,
     applicableCategories: ['TABLE_CARAM'],
     applicableAreas: ['CARAM'],
+    tableTypes: ['CAROM3'], // chỉ bàn 3C, không áp dụng bàn líp
     validDurationDays: 14,
     codePrefix: 'DCRM10',
     stackingPolicy: 'WITH_OTHERS',

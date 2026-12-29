@@ -6,7 +6,7 @@
 //   Dev: không đặt VITE_BACKEND_URL → cùng địa chỉ trang, Vite proxy /socket.io sang backend.
 // Chỉ NGHE sự kiện; ghi dữ liệu luôn qua REST API.
 import { io, type Socket } from 'socket.io-client'
-import { BACKEND_URL, getAccessToken } from '../api/client'
+import { BACKEND_URL, freshAccessToken, getAccessToken } from '../api/client'
 
 export interface RealtimeSocket {
   on(event: string, listener: (data: never) => void): unknown
@@ -30,7 +30,7 @@ export function getRealtime(): RealtimeSocket | null {
   if (socket) return socket as unknown as RealtimeSocket
   if (!getAccessToken()) return null
   const options = {
-    auth: (cb: (data: object) => void) => cb({ token: getAccessToken() ?? '' }),
+    auth: (cb: (data: object) => void) => void freshAccessToken().then((token) => cb({ token: token ?? '' })),
     transports: ['websocket', 'polling'],
     reconnectionDelayMax: 10_000,
   }

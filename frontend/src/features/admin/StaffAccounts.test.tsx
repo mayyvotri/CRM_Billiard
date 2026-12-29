@@ -443,6 +443,31 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     await waitFor(() => expect(patches).toEqual([{ staffType: 'COUNTER' }]))
   })
 
+  it('mức lương trong thông tin nhân viên: đặt lương cơ bản + tăng ca, Enter chỉ lưu lương, không gửi hồ sơ', async () => {
+    let body: unknown
+    const patched = vi.fn()
+    useApi({ list: () => ok([{ ...mai, staffType: 'EMPLOYEE' }], { page: 1, limit: 10, total: 1, summary: SUMMARY, securityPolicy: { bossTwoFactorRequired: true } }) })
+    server.use(
+      http.put('/api/v1/payroll/staff/:id/wage', async ({ request, params }) => {
+        body = await request.json()
+        return ok({ user: { id: params.id, fullName: null, employeeCode: null }, history: [], month: '2026-12', wage: { effectiveFrom: '2026-12-01', hourlyRate: 25000, overtimeRate: 50000, nightShift: false }, upcomingWage: null })
+      }),
+      http.patch(`${API}/:id`, () => (patched(), ok({}))),
+    )
+    const user = userEvent.setup()
+    render(<StaffAccounts user={{ fullName: 'Nguyễn Quân', role: 'STAFF', canManageStaff: true }} onLogout={vi.fn()} />)
+    await screen.findAllByText('Lê Thị Mai')
+    await user.click(screen.getByRole('button', { name: 'Chỉnh sửa Lê Thị Mai' }))
+    const box = await screen.findByRole('group', { name: 'Mức lương' })
+    await user.click(await within(box).findByRole('button', { name: 'Đổi lương' }))
+    await user.type(within(box).getByLabelText('Mức lương cơ bản (đ/giờ)'), '25000')
+    await user.type(within(box).getByLabelText('Lương tăng ca (đ/giờ)'), '50000{Enter}')
+    expect(await within(box).findByRole('status')).toHaveTextContent('Đã lưu mức lương')
+    expect(box).toHaveTextContent('25.000đ/giờ · tăng ca 50.000đ/giờ')
+    expect(body).toMatchObject({ hourlyRate: 25000, overtimeRate: 50000, nightShift: false })
+    expect(patched).not.toHaveBeenCalled()
+  })
+
   it('có 2 loại tài khoản (bỏ Máy chấm công); "Đổi máy chấm công" gọi DELETE và báo máy cũ đã bỏ', async () => {
     const withDevice = { ...mai, staffType: 'EMPLOYEE', attendanceDevice: { label: 'iPhone · Safari', boundAt: '2026-12-01T03:00:00.000Z' } }
     useApi({ list: () => ok([withDevice], { page: 1, limit: 10, total: 1, summary: SUMMARY, securityPolicy: { bossTwoFactorRequired: true } }) })

@@ -2,6 +2,7 @@ import { CountUp } from '../../components/CountUp'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
+import { tableNote } from '../../api/vouchers'
 import {
   closeCampaign,
   exportClaimLog,
@@ -530,6 +531,7 @@ function Rules({ c, onEditRules }: { c: CampaignOverview; onEditRules: () => voi
       </h2>
       <RuleItem icon="verified_user" title="Giới hạn mỗi hội viên" text={`Tối đa ${String(c.maxClaimsPerCustomer).padStart(2, '0')} voucher / hội viên trong chiến dịch.`} />
       <RuleItem icon="sports_score" title="Khu vực áp dụng" text={v ? (v.applicableAreas.length ? v.applicableAreas.map((a) => AREA_LABEL[a] ?? a).join(', ') : 'Tất cả khu vực') : '—'} />
+      <RuleItem icon="table_restaurant" title="Loại bàn áp dụng" text={v ? tableNote(v) : '—'} />
       <RuleItem
         icon="hourglass_bottom"
         title="Hiệu lực mã cá nhân"

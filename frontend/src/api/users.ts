@@ -1,4 +1,4 @@
-import { API_BASE, ApiError, apiRequest, getAccessToken } from './client'
+import { API_BASE, ApiError, apiRequest, freshAccessToken } from './client'
 
 // M32 – Tài khoản nhân viên (docs-api/users.yaml). Mọi API cần quyền user.manage (Boss).
 
@@ -140,11 +140,11 @@ export async function updateUserPermissions(id: string, input: { permissions: st
 // PATCH /users/:id/status (updateUserStatus, UC-09). Khóa bắt buộc reason.
 // 200 + changed=false: đã ở trạng thái đích. 409 SELF_LOCK | CONCURRENT_UPDATE
 export async function updateUserStatus(id: string, input: { status: 'ACTIVE' | 'LOCKED'; reason?: string }) {
-  const { body } = await apiRequest<StaffUser, { changed: boolean; revokedSessions: number }>(`/users/${id}/status`, {
+  const { body } = await apiRequest<StaffUser, { changed: boolean; revokedSessions: number; heldShifts?: number; restoredShifts?: number; lostShifts?: number }>(`/users/${id}/status`, {
     method: 'PATCH',
     body: input,
   })
-  return { user: body.data, changed: body.meta?.changed ?? true, revokedSessions: body.meta?.revokedSessions ?? 0 }
+  return { user: body.data, changed: body.meta?.changed ?? true, revokedSessions: body.meta?.revokedSessions ?? 0, heldShifts: body.meta?.heldShifts ?? 0, restoredShifts: body.meta?.restoredShifts ?? 0, lostShifts: body.meta?.lostShifts ?? 0 }
 }
 
 // POST /users/:id/reset-password (resetUserPassword): trả 1 lần. Nhân viên: mã OTP 6 số, 10 phút; chủ quán: mật khẩu tạm 24h.
@@ -180,7 +180,7 @@ export async function updateSecurityPolicy(input: SecurityPolicy) {
 
 // GET /users/export (exportUsers): file xlsx → trả Blob + tên file
 export async function exportUsers(query: Omit<ListUsersQuery, 'page' | 'limit'>) {
-  const token = getAccessToken()
+  const token = await freshAccessToken()
   let res: Response
   try {
     res = await fetch(`${API_BASE}/users/export${qs(query)}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })

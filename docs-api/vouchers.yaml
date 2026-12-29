@@ -601,6 +601,7 @@ components:
         minInvoiceAmount: { type: integer }
         applicableCategories: { type: array, items: { type: string, enum: [TABLE_POCKET, TABLE_CARAM, DRINK, FOOD, OTHER] } }
         applicableAreas: { type: array, items: { type: string, enum: [POCKET, CARAM, LOUNGE] }, description: Rỗng = mọi khu }
+        tableTypes: { type: array, items: { type: string, enum: [POCKET, LIBRE, CAROM3] }, description: 'Ghi chú loại bàn áp dụng: bàn lỗ / líp / 3C (28/12/2026). Rỗng = theo khu vực. Phải khớp khu có bàn trong applicableAreas' }
         validDurationDays: { type: integer, description: Số ngày dùng kể từ khi khách nhận }
         codePrefix: { type: [string, 'null'] }
         stackingPolicy: { type: string, enum: [NONE, WITH_OTHERS], description: 'WITH_OTHERS = cho phép dùng chung ưu đãi' }
@@ -624,6 +625,7 @@ components:
         minInvoiceAmount: { type: integer, minimum: 0 }
         applicableCategories: { type: array, uniqueItems: true, items: { type: string, enum: [TABLE_POCKET, TABLE_CARAM, DRINK, FOOD, OTHER] }, default: [] }
         applicableAreas: { type: array, uniqueItems: true, items: { type: string, enum: [POCKET, CARAM, LOUNGE] }, default: [] }
+        tableTypes: { type: array, items: { type: string, enum: [POCKET, LIBRE, CAROM3] }, description: 'Ghi chú loại bàn áp dụng: bàn lỗ / líp / 3C (28/12/2026). Rỗng = theo khu vực. Phải khớp khu có bàn trong applicableAreas' }
         validDurationDays: { type: integer, minimum: 1, maximum: 3650 }
         codePrefix: { type: [string, 'null'], pattern: '^[A-Za-z0-9]{2,12}$', default: null }
         stackingPolicy: { type: string, enum: [NONE, WITH_OTHERS], default: NONE }
@@ -641,6 +643,7 @@ components:
         minInvoiceAmount: { type: integer, description: Hóa đơn tối thiểu (VND) }
         applicableCategories: { type: array, items: { type: string } }
         applicableAreas: { type: array, items: { type: string }, description: "POCKET / CARAM; rỗng = mọi khu" }
+        tableTypes: { type: array, items: { type: string, enum: [POCKET, LIBRE, CAROM3] }, description: 'Ghi chú loại bàn áp dụng: bàn lỗ / líp / 3C (28/12/2026). Rỗng = theo khu vực. Phải khớp khu có bàn trong applicableAreas' }
         stackingPolicy: { type: string, enum: [NONE, WITH_OTHERS] }
 
     MyVoucher:

@@ -44,7 +44,7 @@ const missSchema = new mongoose.Schema(
 const taskSchema = new mongoose.Schema(
   {
     templateId: { type: mongoose.Schema.Types.ObjectId, ref: 'TaskTemplate', required: true },
-    periodKey: { type: String, required: true }, // ngày (DAILY, ONCE) hoặc thứ 2 của tuần (WEEKLY), YYYY-MM-DD giờ VN
+    periodKey: { type: String, required: true }, // ngày (DAILY, ONCE) hoặc thứ 2 của tuần (WEEKLY), YYYY-MM-DD giờ VN; plan:… xếp lịch, board:<ngày>:<n> đưa lên bảng, turned:<id> chờ phân
     repeat: { type: String, required: true },
     name: { type: String, required: true },
     description: { type: String, default: null },
@@ -55,7 +55,7 @@ const taskSchema = new mongoose.Schema(
     shiftTemplateId: { type: mongoose.Schema.Types.ObjectId, ref: 'ShiftTemplate', default: null }, // chỉ làm trong ca mẫu này; null = ca nào cũng được
     shiftTemplateName: { type: String, default: null },
     mandatory: { type: Boolean, default: false },
-    mandatoryAt: { type: Date, default: null }, // việc tự nguyện chuyển thành bắt buộc vì sau 3 ngày chưa đủ người
+    mandatoryAt: { type: Date, default: null }, // việc tự nguyện chuyển thành bắt buộc vì quá hạn trên bảng chưa đủ người
     fromDate: { type: String, required: true },
     toDate: { type: String, default: null }, // hạn làm (việc bắt buộc); null = mở tới khi có người làm
     status: { type: String, enum: TASK_STATUS, default: 'OPEN' },
@@ -66,6 +66,7 @@ const taskSchema = new mongoose.Schema(
     takers: { type: [takerSchema], default: [] },
     misses: { type: [missSchema], default: [] },
     noAuto: { type: [mongoose.Schema.Types.ObjectId], default: [] }, // quản lý đã bỏ khỏi việc này: không tự chia lại
+    plannedAt: { type: Date, default: null }, // quản lý kéo vào lịch tuần: chỉ làm trong ngày fromDate, periodKey = plan:<ngày>:<ca mẫu | any>[:<khu vực chọn lúc xếp>]
     closedAt: { type: Date, default: null },
     rev: { type: Number, default: 0 }, // tăng mỗi lần đổi: dọn định kỳ không ghi đè lên thao tác vừa xảy ra
   },

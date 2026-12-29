@@ -10,6 +10,11 @@ import { clockAttendance } from '../../api/attendance'
 
 // Chống chấm công gian lận (22/12/2026): sửa công, duyệt công, mã máy gửi kèm khi chấm công.
 const ok = (data: unknown, meta?: unknown) => HttpResponse.json({ success: true, data, meta })
+// Đơn cần duyệt là card: bấm vào mới có chi tiết + nút xử lý
+const openCard = async (user: { click: (el: Element) => Promise<void> }, title: string) => {
+  await user.click(await screen.findByRole('button', { name: `Xem chi tiết: ${title}` }))
+  return screen.getByRole('dialog', { name: title })
+}
 const USER = { id: 's1', fullName: 'Lê Thị Mai', role: 'STAFF' }
 const rec = (o: Record<string, unknown> = {}) => ({
   id: 'a1', workDate: '2026-12-20', shiftId: 'c1', shiftName: 'Ca tối', plannedStartAt: '2026-12-20T09:00:00.000Z', plannedEndAt: '2026-12-20T16:00:00.000Z',
@@ -86,10 +91,10 @@ describe('Chủ quán: Duyệt công', () => {
     const user = userEvent.setup()
     render(<AttendanceReview onLogout={vi.fn()} />)
     expect(await screen.findByLabelText('Số đơn chờ duyệt')).toHaveTextContent('2 chờ duyệt')
-    const fix = screen.getByRole('listitem', { name: 'Đơn của Lê Mai' })
+    expect(screen.getByRole('button', { name: 'Xem chi tiết: Đơn của Võ Phát' })).toHaveTextContent('Tăng ca 45 phút')
+    const fix = await openCard(user, 'Đơn của Lê Mai')
     expect(fix).toHaveTextContent('Sửa công (quên tan ca)')
     expect(fix).toHaveTextContent('Lý do: Điện thoại hết pin')
-    expect(screen.getByRole('listitem', { name: 'Đơn của Võ Phát' })).toHaveTextContent('Tăng ca 45 phút')
     await user.click(within(fix).getByRole('button', { name: /Duyệt/ }))
     expect(await screen.findByRole('status')).toHaveTextContent('Đã duyệt sửa công (quên tan ca) của Lê Mai.')
     expect(approved).toBe('r1')
@@ -101,7 +106,7 @@ describe('Chủ quán: Duyệt công', () => {
     server.use(http.post('/api/v1/attendance/requests/:id/reject', async ({ request }) => ((note = await request.json()), (list = [pending[0]]), ok({ ...pending[1], status: 'REJECTED' }))))
     const user = userEvent.setup()
     render(<AttendanceReview onLogout={vi.fn()} />)
-    const ot = await screen.findByRole('listitem', { name: 'Đơn của Võ Phát' })
+    const ot = await openCard(user, 'Đơn của Võ Phát')
     await user.click(within(ot).getByRole('button', { name: 'Từ chối' }))
     await user.click(within(ot).getByRole('button', { name: 'Xác nhận từ chối' }))
     expect(within(ot).getByRole('alert')).toHaveTextContent('Ghi lý do từ chối')
@@ -137,7 +142,7 @@ describe('Quản lý (nhân viên có quyền shift.manage)', () => {
       ),
     )
     render(<AttendanceReview meId="m1" onLogout={vi.fn()} />)
-    const mine = await screen.findByRole('listitem', { name: 'Đơn của Nguyễn Quân' })
+    const mine = await openCard(userEvent.setup(), 'Đơn của Nguyễn Quân')
     expect(mine).toHaveTextContent('cần chủ quán hoặc quản lý khác duyệt')
     expect(within(mine).queryByRole('button', { name: /Duyệt/ })).not.toBeInTheDocument()
   })

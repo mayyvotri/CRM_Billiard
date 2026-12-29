@@ -25,6 +25,11 @@ const BADGE: Record<ReconBadge, { label: string; cls: string; icon: string }> = 
   RUNNING: { label: 'ĐANG CHẠY', cls: 'bg-secondary-fixed text-on-secondary-fixed', icon: 'sync' },
   FAILED: { label: 'LỖI', cls: 'bg-error text-on-error', icon: 'error' },
 }
+const SKIP_LABEL: Record<string, string> = {
+  ALREADY_PROPOSED: 'đã có đề xuất, duyệt hoặc từ chối đề xuất đó trước',
+  ALREADY_BALANCED: 'sổ cái đã khớp ví',
+  NOT_IN_REPORT: 'không có trong lần quét này',
+}
 const PROPOSAL_LABEL: Record<string, string> = { PENDING_APPROVAL: 'Chờ duyệt', APPROVED: 'Đã duyệt', REJECTED: 'Bị từ chối' }
 
 const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${fmtPoints(Math.abs(n))}`
@@ -519,8 +524,11 @@ function ProposalModal({ reportId, runAt, items, onClose, onDone }: { reportId: 
     setBusy(true)
     try {
       const r = await createReconProposals(reportId, items.map((m) => ({ customerId: m.customerId, reason: text })), idemKey)
+      const why = [...new Set(r.skipped.map((s) => SKIP_LABEL[s.reason] ?? s.reason))].join('; ')
       onDone(
-        `Đã gửi ${r.created.length} đề xuất điều chỉnh sang hàng đợi duyệt${r.skipped.length ? `, bỏ qua ${r.skipped.length} (đã có đề xuất)` : ''}.`,
+        r.created.length === 0
+          ? `Không tạo đề xuất nào: ${why}.`
+          : `Đã gửi ${r.created.length} đề xuất điều chỉnh sang hàng đợi duyệt${r.skipped.length ? `, bỏ qua ${r.skipped.length} (${why})` : ''}.`,
       )
     } catch (err) {
       setBusy(false)

@@ -67,7 +67,7 @@ export async function listCampaignsForCustomer(actor, { page, limit, tab, claimM
   ]);
 
   const ids = campaigns.map((c) => c._id);
-  const [stock, claims] = await Promise.all([
+  const [stock, claims, links] = await Promise.all([
     CampaignVoucher.aggregate([
       { $match: { campaignId: { $in: ids } } },
       {
@@ -82,7 +82,10 @@ export async function listCampaignsForCustomer(actor, { page, limit, tab, claimM
       { $match: { customerId: customer._id, campaignId: { $in: ids } } },
       { $group: { _id: '$campaignId', n: { $sum: 1 } } },
     ]),
+    CampaignVoucher.find({ campaignId: { $in: ids } }, { campaignId: 1, voucherId: 1 }).populate('voucherId', 'applicableAreas tableTypes').lean(),
   ]);
+  // Ghi chú "chỉ áp dụng cho bàn nào": khách biết trước khi nhận / đổi điểm
+  const tablesOf = new Map(links.filter((l) => l.voucherId).map((l) => [l.campaignId.toString(), l.voucherId]));
   const stockOf = new Map(stock.map((s) => [s._id.toString(), s]));
   const claimedOf = new Map(claims.map((s) => [s._id.toString(), s.n]));
 
@@ -109,6 +112,7 @@ export async function listCampaignsForCustomer(actor, { page, limit, tab, claimM
       totalQuantity,
       remainingQuantity,
       myClaimedCount,
+      voucher: tablesOf.has(id) ? { applicableAreas: tablesOf.get(id).applicableAreas ?? [], tableTypes: tablesOf.get(id).tableTypes ?? [] } : null,
       canClaim: displayStatus === 'ACTIVE' && myClaimedCount < c.maxClaimsPerCustomer && enoughPoints,
     };
   });
@@ -186,6 +190,8 @@ function toClaimedVoucherDTO(cv, voucher) {
       discountValue: voucher.discountValue,
       maxDiscountAmount: voucher.maxDiscountAmount,
       minInvoiceAmount: voucher.minInvoiceAmount,
+      applicableAreas: voucher.applicableAreas ?? [],
+      tableTypes: voucher.tableTypes ?? [],
     },
   };
 }

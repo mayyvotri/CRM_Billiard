@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../../test/setup'
 import EmployeeDashboard from './EmployeeDashboard'
+import { staffCanOpen } from './workspace'
 
 // Dashboard quản lý (23/12/2026): quản lý (nhân viên có quyền shift.manage) thấy Ca hôm nay / Nhân viên hôm nay / Đơn chờ duyệt
 vi.mock('qr-scanner', () => ({
@@ -72,20 +73,49 @@ describe('Dashboard quản lý', () => {
     // chữ dưới tên quán + tên nhóm menu
     expect(within(menu).getAllByText('Quản lý').length).toBeGreaterThanOrEqual(2)
     expect(screen.getByRole('region', { name: 'Chấm công hôm nay' })).toHaveTextContent('Quản lý ca')
-    // Công của chính mình vẫn còn, ở dưới
-    expect(screen.getByRole('heading', { name: 'Công của tôi' })).toBeInTheDocument()
+    // Công của chính mình ở tab riêng
+    expect(screen.queryByRole('region', { name: 'Tổng hợp công trong tháng' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Công của tôi' }))
+    expect(screen.queryByRole('region', { name: 'Nhân viên hôm nay' })).not.toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Tổng hợp công trong tháng' })).toBeInTheDocument()
   })
 
-  it('Ca hôm nay: ô số theo bảng công + số đơn chờ; bấm ô → mở Quản lý chấm công', async () => {
+  it('quản lý chỉ vào ca / tan ca: không có Lịch làm việc, Đăng ký lịch, Nhiệm vụ của mình', async () => {
+    const { ue } = renderDashboard()
+    const menu = screen.getByRole('complementary', { name: 'Menu nhân viên' })
+    for (const name of ['Lịch làm việc', 'Đăng ký lịch', 'Nhiệm vụ']) expect(within(menu).queryByRole('button', { name })).not.toBeInTheDocument()
+    expect(within(menu).getByRole('button', { name: 'Chấm công' })).toBeInTheDocument()
+    expect(within(menu).getByRole('button', { name: 'Quản lý nhiệm vụ' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Lịch làm việc' })).not.toBeInTheDocument()
+    await ue.click(screen.getByRole('tab', { name: 'Công của tôi' }))
+    expect(within(screen.getByRole('region', { name: 'Tổng hợp công trong tháng' })).queryByLabelText('Đi trễ')).not.toBeInTheDocument()
+    for (const page of ['mySchedule', 'shiftSignup', 'myTasks'] as const) {
+      expect(staffCanOpen(MANAGER, page)).toBe(false)
+      expect(staffCanOpen({ ...MANAGER, canManageShifts: false }, page)).toBe(true)
+    }
+    const hero = screen.getByRole('region', { name: 'Chấm công hôm nay' })
+    await waitFor(() => expect(hero).toHaveTextContent('Giờ công tính theo giờ thật'))
+    await ue.click(within(hero).getByRole('button', { name: /Vào ca/ }))
+    expect(screen.getByRole('dialog', { name: 'Vào ca' })).toBeInTheDocument()
+  })
+
+  it('Hôm nay: ô số theo bảng công, bấm ô → lọc danh sách, bấm lại → bỏ lọc; số đơn chờ nằm trên tab', async () => {
     const { ue, onNavigate } = renderDashboard()
     const today = screen.getByRole('region', { name: 'Ca hôm nay' })
     await waitFor(() => expect(within(today).getByRole('button', { name: 'Đang làm' })).toHaveTextContent('1'))
     expect(within(today).getByRole('button', { name: 'Chưa vào ca / Vắng' })).toHaveTextContent('1')
     expect(within(today).getByRole('button', { name: 'Đi trễ' })).toHaveTextContent('1')
     expect(within(today).getByRole('button', { name: 'Quên tan ca' })).toHaveTextContent('0')
-    await waitFor(() => expect(within(today).getByRole('button', { name: 'Đơn chờ duyệt' })).toHaveTextContent('2'))
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Cần duyệt/ })).toHaveTextContent('2'))
+    const list = screen.getByRole('region', { name: 'Nhân viên hôm nay' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
     await ue.click(within(today).getByRole('button', { name: 'Đi trễ' }))
+    expect(within(list).getAllByRole('listitem').map((x) => x.getAttribute('aria-label'))).toEqual(['Lê Thị Mai'])
+    await ue.click(within(today).getByRole('button', { name: 'Quên tan ca' }))
+    expect(list).toHaveTextContent('Không có ai.')
+    await ue.click(within(today).getByRole('button', { name: 'Quên tan ca' }))
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+    await ue.click(within(list).getByRole('button', { name: /Mở Quản lý chấm công/ }))
     expect(onNavigate).toHaveBeenCalledWith('shiftBoard')
   })
 
@@ -110,16 +140,33 @@ describe('Dashboard quản lý', () => {
       }),
     )
     const { ue } = renderDashboard()
+    await ue.click(screen.getByRole('tab', { name: /Cần duyệt/ }))
     const review = screen.getByRole('region', { name: 'Duyệt công' })
-    const mine = await within(review).findByRole('listitem', { name: 'Đơn của Nguyễn Quân' })
+    await ue.click(await within(review).findByRole('button', { name: 'Xem chi tiết: Đơn của Nguyễn Quân' }))
+    const mine = screen.getByRole('dialog', { name: 'Đơn của Nguyễn Quân' })
     expect(within(mine).queryByRole('button', { name: /Duyệt/ })).not.toBeInTheDocument()
     await waitFor(() => expect(boardCalls).toBe(1))
-    const other = within(review).getByRole('listitem', { name: 'Đơn của Lê Thị Mai' })
+    await ue.click(within(mine).getByRole('button', { name: 'Đóng' }))
+    await ue.click(within(review).getByRole('button', { name: 'Xem chi tiết: Đơn của Lê Thị Mai' }))
+    const other = screen.getByRole('dialog', { name: 'Đơn của Lê Thị Mai' })
     await ue.click(within(other).getByRole('button', { name: /Duyệt/ }))
     await waitFor(() => expect(approved).toBe('r1'))
     expect(await within(review).findByRole('status')).toHaveTextContent('Đã duyệt tăng ca 45 phút của Lê Thị Mai.')
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Đơn chờ duyệt' })).toHaveTextContent('1'))
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Cần duyệt/ })).toHaveTextContent('1'))
     await waitFor(() => expect(boardCalls).toBe(2))
+  })
+
+  it('Cần duyệt: có từ 2 loại thì lọc được theo loại; loại nào hết việc thì không hiện', async () => {
+    const shift = { id: 'c2', name: 'Ca sáng', startAt: '2027-01-02T01:00:00.000Z', endAt: '2027-01-02T09:00:00.000Z', positionName: 'Quầy' }
+    server.use(http.get('/api/v1/roster/double-shifts', () => ok([{ user: { id: 's2', fullName: 'Võ Phát' }, shift, sameDay: [], left: 1, reason: null, createdAt: shift.startAt, mine: false }])))
+    const { ue } = renderDashboard()
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Cần duyệt/ })).toHaveTextContent('3'))
+    await ue.click(screen.getByRole('tab', { name: /Cần duyệt/ }))
+    const chips = screen.getByRole('group', { name: 'Loại đơn' })
+    expect(within(chips).getAllByRole('button').map((b) => b.textContent)).toEqual(['Tất cả · 3', 'Làm 2 ca · 1', 'Duyệt công · 2'])
+    await ue.click(within(chips).getByRole('button', { name: /Làm 2 ca/ }))
+    expect(screen.getByRole('region', { name: 'Duyệt làm 2 ca trong ngày' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Duyệt công' })).not.toBeInTheDocument()
   })
 
   it('nhân viên thường: không có các khối quản lý, không tải bảng công của quán', async () => {
@@ -127,7 +174,7 @@ describe('Dashboard quản lý', () => {
     await screen.findByRole('region', { name: 'Chấm công gần đây' })
     expect(screen.queryByRole('region', { name: 'Ca hôm nay' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Duyệt công' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Công của tôi' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Công của tôi' })).not.toBeInTheDocument()
     expect(within(screen.getByRole('complementary', { name: 'Menu nhân viên' })).getByRole('button', { name: 'Dashboard nhân viên' })).toBeInTheDocument()
     expect(boardCalls).toBe(0)
   })

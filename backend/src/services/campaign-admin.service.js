@@ -80,6 +80,7 @@ function templateSummary(v) {
     minInvoiceAmount: v.minInvoiceAmount ?? 0,
     validDurationDays: v.validDurationDays,
     applicableAreas: v.applicableAreas ?? [],
+    tableTypes: v.tableTypes ?? [],
     status: v.status,
   };
 }

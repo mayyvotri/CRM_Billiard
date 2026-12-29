@@ -13,18 +13,22 @@ info:
 
     Mọi thao tác ghi trả lại toàn bộ thiết lập (`RosterSetup`) để màn hình vẽ lại. Xoá = lưu trữ (không xoá hẳn);
     xoá vị trí thì bỏ vị trí đó khỏi định biên mọi ca. Mỗi thay đổi ghi audit `ROSTER_*`. Mỗi quán thiết lập riêng.
-    **Đợt 3: thứ 2 – thứ 7 nhân viên đăng ký lịch tuần sau** (`/roster/signup`, tài khoản loại Nhân viên, kể cả quản lý):
-    - Tuần = thứ 2 → chủ nhật giờ VN; lịch đăng ký luôn là tuần sau. Mở từ 00:00 thứ 2 tới hết thứ 7 của tuần trước đó (`OPEN`),
-      chủ nhật `CLOSED` (xem được, không đăng ký được; quản lý sắp xếp lại ở Đợt 4).
+    **Đợt 3: nhân viên đăng ký lịch tuần này khi quản lý mở** (`/roster/signup`, tài khoản loại Nhân viên, **không gồm quản lý**):
+    - **Quản lý không có lịch làm việc** (30/12/2026, tài khoản Nhân viên có `shift.manage`): đăng ký ca, đổi / nhường ca, xin đến trễ → 403; không xếp vào ca được
+      (409 `MANAGER_NO_SHIFT`, cả `POST /shifts`), không nhận thông báo mở đăng ký / ca trống. Người vừa thành quản lý được rút khỏi các ca chưa bắt đầu
+      (khi mở lịch tuần + kiểm tra mỗi 5 phút). Quản lý chỉ chấm công, xem `attendance.yaml`.
+    - Tuần = thứ 2 → chủ nhật giờ VN; đăng ký cho tuần đang diễn ra, chỉ ca chưa bắt đầu (29/12/2026, trước đây là tuần sau). Chủ quán / quản lý mở, khoá bằng
+      `PUT /roster/week/signup` (29/12/2026): chưa mở `NOT_OPEN` (tuần mới luôn bắt đầu ở đây), đang mở `OPEN`, đã khoá `CLOSED` (xem được, không đăng ký được).
+      Mở → báo mọi nhân viên (`OPEN_SHIFT`); audit `ROSTER_SIGNUP_OPEN` / `ROSTER_SIGNUP_LOCK`. Quản lý xếp người được ở mọi trạng thái.
     - Lúc mở, hệ thống tạo các ca của tuần (`shifts` có `templateId`, `weekStart`, `slots`, `assignments`) từ ca mẫu + số người
-      theo thứ; tới trước thứ 2, ca chưa ai đăng ký cập nhật theo thiết lập mới nhất, ca đã có người giữ nguyên.
+      theo thứ; ca chưa bắt đầu và chưa ai đăng ký cập nhật theo thiết lập mới nhất, ca đã có người giữ nguyên.
     - Đăng ký = lịch chính thức luôn (`staffIds` của ca → chấm công, Lịch làm việc, bảng công dùng ngay), ai trước được trước
       theo từng chỗ; không đăng ký 2 ca chồng giờ (ca tới hết khách coi như 8 tiếng). 
-      Tự huỷ được trong 10 phút kể từ lúc đăng ký (kể cả khi vừa qua 24:00 thứ 7); sau đó ca giữ nguyên, chỉ quản lý đổi được.
+      Tự huỷ được trong 10 phút kể từ lúc đăng ký (kể cả khi quản lý vừa khoá); sau đó ca giữ nguyên, chỉ quản lý đổi được.
     - Ca tới hết khách (`untilClose`): chấm công khớp ca, tính trễ theo giờ bắt đầu, công tính tới lúc tan ca, không có tăng ca.
     - Realtime: mỗi lần đăng ký / huỷ gửi `roster:changed` `{ weekStart }` cho nhân viên của quán.
     **Đợt 4: quản lý xếp lịch tuần** (`/roster/week`, shift.manage – chủ quán, quản lý):
-    - Xem lưới 1 tuần (mặc định tuần sau; chỉ tuần sau mới tự tạo ca), số chỗ / đã có người / còn trống.
+    - Xem lưới 1 tuần (mặc định tuần này; tuần này + tuần sau tự tạo ca), số chỗ / đã có người / còn trống.
     - Xếp nhân viên (tài khoản Nhân viên đang hoạt động) vào chỗ trống (`source: MANAGER`) hoặc bỏ người khỏi ca (kể cả người
       tự đăng ký); làm được tới trước giờ bắt đầu ca (giữa tuần thay người nghỉ). Cùng luật: đúng vị trí, còn chỗ, không trùng,
       không chồng giờ với bất kỳ ca nào của người đó. Mỗi lần đổi báo cho nhân viên đó (thông báo SYSTEM) + audit.
@@ -38,6 +42,8 @@ info:
     - Thông báo `referenceType = DOUBLE_SHIFT`; audit `ROSTER_ASSIGN` (after.doubleShift) / `ROSTER_DOUBLE_REJECT`.
     **Đổi ca giữa 2 nhân viên** (26/12/2026, `/roster/swaps`):
     - A chọn ca của mình + ca của B → B đồng ý (`WAITING_TARGET` → `WAITING_MANAGER`) → chủ quán / quản lý duyệt → lịch mới đổi (`APPROVED`).
+    - **Nhường ca** (29/12/2026): gửi không có `targetShiftId` → B xác nhận làm thay → chủ quán / quản lý duyệt → B thay A trong ca đó, A không nhận lại ca. `targetShift = null`, cùng hạn và cùng luật.
+    - Chỉ giữa nhân viên với nhân viên (30/12/2026): có quản lý → `MANAGER_NO_SHIFT`; đang chờ mà có người lên quản lý → tự huỷ.
     - Gửi chậm nhất là ngày hôm trước; duyệt trước giờ vào ca ít nhất 9 tiếng (`deadlineAt`), tính theo ca sớm hơn.
       Quá hạn → `EXPIRED`: lịch giữ nguyên, cả hai được báo đi làm bình thường (kiểm tra mỗi 5 phút + trước mỗi thao tác).
     - Không đổi nếu ai đó bị trùng giờ; lúc duyệt kiểm tra lại lịch (`SWAP_STALE` nếu đã đổi người). Người có tên trong lượt đổi không duyệt được.
@@ -45,11 +51,17 @@ info:
     **Xin đến trễ** (28/12/2026, `/roster/late`):
     - Gửi trước giờ vào ca; còn dưới 6 tiếng → vẫn nhận, `urgent = true` ("Báo gấp"). Trễ tối đa 2 tiếng → `APPROVED` ngay; hơn 2 tiếng → `PENDING`,
       chủ quán / quản lý duyệt. Tới giờ xin (hoặc đã vào ca) mà chưa duyệt → `EXPIRED`, tính trễ không phép. Mỗi ca 1 đơn đang mở.
-    - Báo quản lý đang làm ca trước; hôm đó không có → quản lý của ca này + chủ quán. Quản lý chọn người ca trước ở lại (`cover`): người đó
-      chỉ nhận thông báo, không phải xác nhận. Không có ai → `escalate` sang quản lý ca này + chủ quán → chọn người hoặc `settle` (tự sắp xếp).
+    - Báo mọi quản lý (quán chưa có quản lý → chủ quán). Quản lý chọn người ca trước ở lại (`cover`): người đó
+      chỉ nhận thông báo, không phải xác nhận. Không có ai → `escalate` báo các quản lý khác + chủ quán → chọn người hoặc `settle` (tự sắp xếp).
     - Người ở lại: khung ca tính công kéo dài tới lúc người xin trễ vào ca (chưa đến thì tới giờ xin) + 15 phút, không cần duyệt tăng ca, cờ `COVER`.
       Người xin trễ: trễ tới giờ xin là có phép (`excusedLateMinutes`), sau đó là trễ không phép (`lateMinutes`).
     - Quá giờ xin 5 phút chưa vào ca → báo quản lý (kiểm tra mỗi 5 phút). Đổi lịch → đơn tự huỷ / bỏ người ở lại.
+    **Ca trống do khoá tài khoản** (28/12/2026):
+    - Khoá nhân viên (`PATCH /users/{id}/status`) → gỡ khỏi mọi ca chưa bắt đầu, cất lại; mời nhân viên khác nhận (thông báo `OPEN_SHIFT`).
+    - `GET /roster/signup` kèm `areaTasks` (30/12/2026): việc bắt buộc quản lý gắn cho từng khu vực, còn thiếu người; đăng ký khu đó thì được gắn việc luôn.
+    - `GET /roster/signup` trả `vacancies`: các chỗ này nhận được tới giờ vào ca, kể cả tuần này hoặc khi đã khoá đăng ký (`POST /roster/signup` như thường).
+      Ca của tuần đang mở đăng ký nằm sẵn trong `days`, không lặp lại ở `vacancies`.
+    - Mở khoá → chỗ còn trống thì trả lại ca, đã có người nhận thì mất ca; báo nhân viên (`WORK_SHIFT`).
     - Thông báo `referenceType = LATE_REQUEST`; audit `LATE_REQUEST_APPROVE` / `LATE_REQUEST_REJECT` / `LATE_COVER_ASSIGN` / `LATE_ESCALATE` / `LATE_SETTLE`; realtime `roster:changed`.
 servers:
   - url: /api/v1
@@ -61,7 +73,7 @@ paths:
     get:
       tags: [Roster]
       operationId: getRosterSignup
-      summary: Lịch tuần sau để đăng ký (tài khoản Nhân viên)
+      summary: Lịch tuần này để đăng ký (tài khoản Nhân viên)
       responses:
         '200':
           description: OK
@@ -73,8 +85,6 @@ paths:
                 data:
                   weekStart: '2026-12-28'
                   weekEnd: '2027-01-03'
-                  opensAt: '2026-12-20T17:00:00.000Z'
-                  closesAt: '2026-12-26T17:00:00.000Z'
                   status: OPEN
                   days:
                     - date: '2026-12-28'
@@ -97,7 +107,7 @@ paths:
     post:
       tags: [Roster]
       operationId: signUpShift
-      summary: Đăng ký 1 chỗ (ca + vị trí) của tuần sau (thứ 2 – thứ 7)
+      summary: Đăng ký 1 chỗ (ca + vị trí) của tuần này (khi quản lý mở)
       requestBody:
         required: true
         content:
@@ -115,8 +125,8 @@ paths:
         '201': { description: Lưới sau khi đăng ký (cùng dạng GET), content: { application/json: { schema: { $ref: '#/components/schemas/SignupResponse' } } } }
         '400': { description: 'VALIDATION_ERROR (POSITION_NOT_IN_SHIFT: ca không cần vị trí này)', $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
-        '404': { description: Ca không thuộc lịch tuần sau, $ref: '#/components/responses/Error' }
-        '409': { description: 'INVALID_STATE: SIGNUP_NOT_OPEN | SIGNUP_CLOSED | ALREADY_SIGNED | SLOT_FULL | SHIFT_OVERLAP (details[0].shiftId = ca bị trùng) | DOUBLE_SHIFT | DOUBLE_PENDING', $ref: '#/components/responses/Error' }
+        '404': { description: Ca không thuộc lịch tuần này, $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: SIGNUP_NOT_OPEN | SIGNUP_CLOSED | SHIFT_STARTED | ALREADY_SIGNED | SLOT_FULL | SHIFT_OVERLAP (details[0].shiftId = ca bị trùng) | DOUBLE_SHIFT | DOUBLE_PENDING', $ref: '#/components/responses/Error' }
   /roster/signup/{shiftId}:
     delete:
       tags: [Roster]
@@ -132,7 +142,7 @@ paths:
       tags: [Roster]
       operationId: getRosterWeek
       summary: Lưới xếp lịch 1 tuần (shift.manage)
-      parameters: [{ name: weekStart, in: query, required: false, schema: { type: string, example: '2026-12-28' }, description: 'Ngày thứ 2; mặc định tuần sau' }]
+      parameters: [{ name: weekStart, in: query, required: false, schema: { type: string, example: '2026-12-28' }, description: 'Ngày thứ 2; mặc định tuần này' }]
       responses:
         '200':
           description: OK
@@ -167,6 +177,18 @@ paths:
         '200': { description: Lưới sau khi bỏ, content: { application/json: { schema: { $ref: '#/components/schemas/WeekBoardResponse' } } } }
         '404': { $ref: '#/components/responses/Error' }
         '409': { description: SHIFT_STARTED, $ref: '#/components/responses/Error' }
+  /roster/week/signup:
+    put:
+      tags: [Roster]
+      operationId: setSignupOpen
+      summary: Mở / khoá đăng ký lịch tuần này (shift.manage); mở thì báo mọi nhân viên
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [weekStart, open], additionalProperties: false, properties: { weekStart: { type: string, description: Phải là tuần này }, open: { type: boolean } } } } }
+      responses:
+        '200': { description: Lưới tuần này sau khi đổi, content: { application/json: { schema: { $ref: '#/components/schemas/WeekBoardResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: NOT_THIS_WEEK | EMPTY_WEEK (không còn ca nào chưa bắt đầu)', $ref: '#/components/responses/Error' }
   /roster/week/publish:
     post:
       tags: [Roster]
@@ -351,7 +373,7 @@ paths:
       tags: [Roster]
       operationId: createSwap
       summary: Gửi yêu cầu đổi ca cho đồng nghiệp
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [shiftId, targetUserId, targetShiftId], additionalProperties: false, properties: { shiftId: { type: string, description: Ca của tôi }, targetUserId: { type: string }, targetShiftId: { type: string }, reason: { type: string, maxLength: 300 } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [shiftId, targetUserId], additionalProperties: false, properties: { shiftId: { type: string, description: Ca của tôi }, targetUserId: { type: string }, targetShiftId: { type: string, description: Bỏ trống = nhường ca }, reason: { type: string, maxLength: 300 } } } } } }
       responses:
         '201': { description: Danh sách yêu cầu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/ShiftSwapList' } } } }
         '400': { description: 'VALIDATION_ERROR (SELF_SWAP)', $ref: '#/components/responses/Error' }
@@ -365,7 +387,7 @@ paths:
       responses:
         '200':
           description: OK
-          content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { type: object, properties: { mine: { type: array, description: 'SwapShift + waiting (đang có yêu cầu chờ)', items: { $ref: '#/components/schemas/SwapShift' } }, candidates: { type: array, items: { type: object, properties: { user: { $ref: '#/components/schemas/SwapPerson' }, shift: { $ref: '#/components/schemas/SwapShift' } } } } } } } } } }
+          content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { type: object, properties: { mine: { type: array, description: 'SwapShift + waiting (đang có yêu cầu chờ)', items: { $ref: '#/components/schemas/SwapShift' } }, candidates: { type: array, items: { type: object, properties: { user: { $ref: '#/components/schemas/SwapPerson' }, shift: { $ref: '#/components/schemas/SwapShift' } } } }, receivers: { type: array, description: 'Người nhường ca được; sameDay = đã có ca khác hôm đó', items: { type: object, properties: { user: { $ref: '#/components/schemas/SwapPerson' }, sameDay: { type: boolean } } } } } } } } } }
         '409': { description: 'INVALID_STATE: SWAP_TOO_LATE', $ref: '#/components/responses/Error' }
   /roster/swaps/{id}/accept:
     post:
@@ -498,7 +520,7 @@ paths:
     post:
       tags: [Roster]
       operationId: escalateLate
-      summary: Ca trước không có ai ở lại → chuyển quản lý ca này (shift.manage)
+      summary: Ca trước không có ai ở lại → báo quản lý khác + chủ quán (shift.manage)
       parameters: [{ $ref: '#/components/parameters/Id' }]
       requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, properties: { note: { type: string, maxLength: 300 } } } } } }
       responses:
@@ -589,7 +611,7 @@ components:
               requester: { $ref: '#/components/schemas/SwapPerson' }
               target: { $ref: '#/components/schemas/SwapPerson' }
               requesterShift: { $ref: '#/components/schemas/SwapShift' }
-              targetShift: { $ref: '#/components/schemas/SwapShift' }
+              targetShift: { description: null = nhường ca, oneOf: [{ $ref: '#/components/schemas/SwapShift' }, { type: 'null' }] }
               myRole: { type: [string, 'null'], enum: [REQUESTER, TARGET, null] }
               doubles: { type: array, description: 'Chỉ ở /roster/swaps/review: đổi xong ai làm 2 ca trong ngày nào', items: { type: object, properties: { user: { $ref: '#/components/schemas/SwapPerson' }, date: { type: string } } } }
     DoubleRequestList:
@@ -634,10 +656,8 @@ components:
         data:
           type: object
           properties:
-            weekStart: { type: string, description: Thứ 2 của tuần sau (YYYY-MM-DD) }
+            weekStart: { type: string, description: Thứ 2 của tuần này (YYYY-MM-DD) }
             weekEnd: { type: string }
-            opensAt: { type: string, format: date-time, description: '00:00 thứ 2 của tuần trước đó, giờ VN' }
-            closesAt: { type: string, format: date-time, description: '24:00 thứ 7 giờ VN' }
             templates: { type: array, description: 'Ca mẫu đang dùng, để vẽ khung bảng khi chưa có chỗ nào', items: { type: object, properties: { id: { type: string }, name: { type: string }, startTime: { type: string }, endTime: { type: [string, 'null'] } } } }
             status: { type: string, enum: [NOT_OPEN, OPEN, CLOSED] }
             days:
@@ -686,8 +706,9 @@ components:
             weekStart: { type: string }
             weekEnd: { type: string }
             templates: { type: array, description: 'Ca mẫu đang dùng, để vẽ khung bảng khi chưa có chỗ nào', items: { type: object, properties: { id: { type: string }, name: { type: string }, startTime: { type: string }, endTime: { type: [string, 'null'] } } } }
-            signupStatus: { type: string, enum: [NOT_OPEN, OPEN, CLOSED, STARTED] }
-            opensAt: { type: string, format: date-time }
+            signupStatus: { type: string, enum: [NOT_OPEN, OPEN, CLOSED, PAST, UPCOMING] }
+            planned: { type: boolean, description: Tuần này + tuần sau – ca tự tạo từ ca mẫu }
+            canSetSignup: { type: boolean, description: Tuần này – mở / khoá đăng ký được }
             published: { type: [object, 'null'], properties: { at: { type: string }, by: { type: [string, 'null'] }, count: { type: integer } } }
             summary: { type: object, properties: { slots: { type: integer }, filled: { type: integer }, missing: { type: integer } } }
             notified: { type: integer, description: Chỉ có khi chốt lịch }

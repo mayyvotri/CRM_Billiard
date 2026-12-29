@@ -5,7 +5,7 @@ info:
   description: |
     Quản lý / chủ quán đặt nhiệm vụ, nhân viên nhận bằng ca của mình, duyệt xong thì thưởng vào lương (28/12/2026).
 
-    - **Nhiệm vụ** (template) lặp `DAILY` / `WEEKLY` / `ONCE`; mỗi kỳ hệ thống sinh 1 **việc** (task). Thưởng là VND cho **mỗi người**.
+    - **Nhiệm vụ** (template) lặp `DAILY` / `WEEKLY` / `ONCE`; mỗi kỳ hệ thống sinh 1 **việc** (task). `MANUAL`: chỉ có việc khi quản lý kéo vào lịch tuần. Thưởng là VND cho **mỗi người**.
     - Nhận việc bằng 1 ca của mình (trong 7 ngày tới). Người nhận đầu tiên khoá ca, những người sau phải **cùng ca** (`NOT_SAME_SHIFT`).
     - Tự nguyện (`mandatory: false`): mở tới khi có người làm, chưa xong thì không sinh việc mới. Sau 3 ngày chưa đủ người → bắt buộc
       (`mandatory: true`, `overdueFrom`), vẫn giữ tiền thưởng, báo quản lý. Mỗi người nhận tối đa `maxPerDay` việc tự nguyện mỗi ngày (`TASK_LIMIT`).
@@ -13,6 +13,12 @@ info:
     - Việc bắt buộc được **tự chia** từ 5h sáng (`auto: true`): đúng khu vực, cùng ca, ưu tiên người đang ít việc nhất trong ngày rồi trong tháng;
       trừ `excludedIds`, người vừa bị gỡ khỏi việc, và người chưa vào ca dù ca đã bắt đầu. Không đủ người cùng ca thì để quản lý giao.
     - Bắt buộc ngay từ đầu: hạn trong ngày / trong tuần (`toDate`), 6h sáng hôm sau không ai làm → `MISSED`.
+    - **Lịch tuần** (30/12/2026, `/tasks/week`, `/tasks/plan`): kéo nhiệm vụ vào 1 ngày và 1 ca (hoặc cả ngày) → việc `planned: true` chỉ làm trong ngày đó, xếp trước tối đa 8 tuần.
+      Chỉ việc bắt buộc (`USE_BOARD`). Gửi `positionId` để gắn khu vực: ai đăng ký / được xếp đứng khu đó ngày đó thì được gắn việc ngay (tới 14 ngày tới), rời ca thì chuyển người khác.
+      Không khu vực (cả ca): 5h sáng đúng ngày mới tự chia nên quản lý giao tay trước được. `times`: số lần phải xếp mỗi tuần, chưa đủ thì tính là chưa phân.
+    - **Bảng nhiệm vụ** (`POST /tasks/board/{id}`): đưa việc tự nguyện lên để nhân viên tự nhận. Quá `boardDays` ngày (mặc định 3) chưa đủ người → bắt buộc, nằm ở `unassigned`
+      (báo quản lý, không tự chia) chờ xếp vào lịch bằng `PUT /tasks/{id}/plan`. Xếp rồi mà hết ngày không ai làm → quay lại `unassigned`.
+      Nhiệm vụ tự lặp: ngày đã xếp tay thì không sinh thêm.
     - Báo xong cần đủ người (`NOT_ENOUGH_PEOPLE`) và đã vào ca (`NOT_CHECKED_IN`). Mọi việc đều chờ quản lý đánh giá `percent` 0–100: tiền nhận = floor(thưởng × % / 100), 0% = huỷ thưởng. Không tự duyệt việc của mình.
     - Hết ca 2 tiếng chưa báo xong: việc bắt buộc ghi vào `misses` (`MISSED`, tính 0% vào chỉ tiêu tháng) nếu đủ người và người đó có đi làm ca đó;
       việc tự nguyện, vắng ca hoặc không còn trong ca → trả lại, không tính. Việc bắt buộc mở lại cho ca sau trong hạn.
@@ -21,7 +27,7 @@ info:
     - Thưởng đã duyệt tính vào lương theo tháng của ngày làm ca (`bonus` trong payroll.yaml).
     - Có thay đổi → Socket.IO `task:changed` tới mọi tài khoản của quán.
 
-    **Quyền:** `/tasks/me`, take, return, report: tài khoản loại Nhân viên. Còn lại: `shift.manage` (chủ quán, quản lý).
+    **Quyền:** `/tasks/me`, take, return, report: tài khoản loại Nhân viên, không gồm quản lý (403; quản lý không được giao, không được tự chia việc). Còn lại: `shift.manage` (chủ quán, quản lý).
 servers: [{ url: /api/v1 }]
 security: [{ bearerAuth: [] }]
 tags: [{ name: Tasks }]
@@ -94,6 +100,62 @@ paths:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/StatsResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+  /tasks/week:
+    get:
+      tags: [Tasks]
+      operationId: getTaskWeek
+      summary: Lịch tuần nhiệm vụ, mỗi việc kèm ô (ngày + ca mẫu)
+      parameters: [{ name: week, in: query, required: false, description: Ngày bất kỳ trong tuần; bỏ trống = tuần này, schema: { type: string, example: '2026-12-30' } }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/WeekResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /tasks/plan:
+    post:
+      tags: [Tasks]
+      operationId: planTask
+      summary: Kéo 1 nhiệm vụ vào 1 ngày (DATE_PAST, TOO_FAR, WRONG_SHIFT, SHIFT_GONE, SHIFT_OVER, ALREADY_PLANNED, USE_BOARD, WRONG_AREA, POSITION_GONE)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [templateId, date], properties: { templateId: { type: string }, date: { type: string, example: '2026-12-31' }, shiftTemplateId: { type: [string, 'null'], description: null = cả ngày }, positionId: { type: [string, 'null'], description: Khu vực; null = cả ca } } } } } }
+      responses:
+        '201': { description: Lịch của tuần chứa ngày đó, content: { application/json: { schema: { $ref: '#/components/schemas/WeekResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/{id}/plan:
+    put:
+      tags: [Tasks]
+      operationId: movePlannedTask
+      summary: Dời việc đã xếp khi chưa ai nhận, hoặc phân việc trong `unassigned`; bỏ trống positionId = giữ khu vực (NOT_PLANNED, HAS_PEOPLE và các lỗi của planTask)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [date], properties: { date: { type: string }, shiftTemplateId: { type: [string, 'null'] }, positionId: { type: [string, 'null'] } } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/WeekResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Tasks]
+      operationId: removeTaskFromWeek
+      summary: Bỏ việc khỏi lịch, báo cho người đang làm. Việc tự lặp chỉ bỏ kỳ này (ALREADY_REPORTED, TASK_CLOSED)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/WeekResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /tasks/board/{id}:
+    post:
+      tags: [Tasks]
+      operationId: postTaskToBoard
+      summary: Đưa nhiệm vụ tự nguyện (id của nhiệm vụ) lên bảng (USE_WEEK, ALREADY_ON_BOARD)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '201': { description: Lịch tuần này, content: { application/json: { schema: { $ref: '#/components/schemas/WeekResponse' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /tasks/settings:
     put:
       tags: [Tasks]
@@ -257,17 +319,18 @@ components:
         name: { type: string, maxLength: 80, example: Lau kính }
         description: { type: [string, 'null'], maxLength: 500 }
         mandatory: { type: boolean, example: false }
-        repeat: { type: string, enum: [DAILY, WEEKLY, ONCE] }
+        repeat: { type: string, enum: [MANUAL, DAILY, WEEKLY, ONCE] }
         date: { type: [string, 'null'], description: 'YYYY-MM-DD, bắt buộc khi ONCE' }
         reward: { type: integer, minimum: 0, example: 5000, description: VND cho mỗi người }
         needed: { type: integer, minimum: 1, maximum: 10, example: 2 }
         positionId: { type: [string, 'null'], description: Khu vực riêng; null = chung }
+        times: { type: integer, minimum: 1, maximum: 21, default: 1, description: Số lần phải xếp mỗi tuần (bắt buộc + MANUAL) }
         shiftTemplateId: { type: [string, 'null'], description: Chỉ ca này; null = ca nào cũng được }
     Settings:
       type: object
       additionalProperties: false
       required: [maxPerDay, excludedIds]
-      properties: { maxPerDay: { type: integer, minimum: 1, maximum: 20, default: 3 }, excludedIds: { type: array, items: { type: string } } }
+      properties: { maxPerDay: { type: integer, minimum: 1, maximum: 20, default: 3 }, excludedIds: { type: array, items: { type: string } }, boardDays: { type: integer, minimum: 1, maximum: 14, default: 3, description: Số ngày để trên bảng trước khi thành bắt buộc } }
     Named:
       type: object
       properties: { id: { type: string }, name: { type: string } }
@@ -275,7 +338,7 @@ components:
       type: object
       properties: { done: { type: integer }, missed: { type: integer }, excused: { type: integer }, rate: { type: [integer, 'null'] }, extra: { type: integer, description: Việc tự nguyện đã làm } }
     Template:
-      allOf: [{ $ref: '#/components/schemas/TemplateInput' }, { type: object, properties: { id: { type: string }, positionName: { type: [string, 'null'] }, shiftTemplateName: { type: [string, 'null'] } } }]
+      allOf: [{ $ref: '#/components/schemas/TemplateInput' }, { type: object, properties: { id: { type: string }, positionName: { type: [string, 'null'] }, shiftTemplateName: { type: [string, 'null'] }, plannedThisWeek: { type: integer } } }]
     Shift:
       type: object
       properties: { id: { type: string }, name: { type: string }, date: { type: string }, startAt: { type: string, format: date-time }, endAt: { type: [string, 'null'], format: date-time } }
@@ -299,10 +362,12 @@ components:
         id: { type: string }
         name: { type: string }
         description: { type: [string, 'null'] }
-        repeat: { type: string, enum: [DAILY, WEEKLY, ONCE] }
+        repeat: { type: string, enum: [MANUAL, DAILY, WEEKLY, ONCE] }
         reward: { type: integer }
         needed: { type: integer }
         left: { type: integer }
+        planned: { type: boolean, description: Quản lý xếp trên lịch tuần }
+        turned: { type: boolean, description: Vốn là việc thưởng quá hạn trên bảng }
         staffed: { type: boolean, description: Đủ người để báo xong }
         position: { oneOf: [{ $ref: '#/components/schemas/Named' }, { type: 'null' }] }
         onlyShift: { oneOf: [{ $ref: '#/components/schemas/Named' }, { type: 'null' }] }
@@ -348,7 +413,26 @@ components:
             staff: { type: array, items: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } } }
             positions: { type: array, items: { $ref: '#/components/schemas/Named' } }
             shiftTemplates: { type: array, items: { $ref: '#/components/schemas/Named' } }
+            unassigned: { type: integer, description: Số nhiệm vụ bắt buộc tuần này chưa phân }
             rules: { type: object, properties: { mandatoryAfterDays: { type: integer } } }
+    WeekResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            weekStart: { type: string, example: '2026-12-28' }
+            today: { type: string }
+            lastDate: { type: string, description: Ngày xa nhất xếp trước được }
+            unassigned: { type: array, description: Việc thưởng quá hạn chờ phân, items: { $ref: '#/components/schemas/Task' } }
+            board: { type: array, description: Việc thưởng đang trên bảng, items: { $ref: '#/components/schemas/Task' } }
+            planned: { type: object, description: Id nhiệm vụ → số lần đã xếp trong tuần, additionalProperties: { type: integer } }
+            shifts: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string }, startTime: { type: string }, endTime: { type: [string, 'null'] } } } }
+            tasks:
+              type: array
+              items:
+                allOf: [{ $ref: '#/components/schemas/Task' }, { type: object, properties: { templateId: { type: string }, place: { type: object, properties: { date: { type: string }, shiftTemplateId: { type: [string, 'null'], description: null = cả ngày } } } } }]
     StatsResponse:
       type: object
       properties:
@@ -363,6 +447,20 @@ components:
               items:
                 allOf: [{ $ref: '#/components/schemas/Stat' }, { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] }, bonus: { type: integer } } }]
             shifts: { type: array, items: { type: object, properties: { name: { type: string }, done: { type: integer }, missed: { type: integer }, excused: { type: integer } } } }
+            items:
+              type: array
+              description: Từng kết quả theo ngày của ca, để vẽ bảng như lịch tuần
+              items:
+                type: object
+                properties:
+                  taskId: { type: string }
+                  userId: { type: [string, 'null'], description: null = việc bắt buộc hết hạn mà chưa xong (date = hạn làm) }
+                  date: { type: string, example: '2026-12-28' }
+                  name: { type: string }
+                  shiftName: { type: [string, 'null'] }
+                  mandatory: { type: boolean }
+                  state: { type: string, enum: [DONE, MISSED, EXCUSED] }
+                  percent: { type: [integer, 'null'], description: Chỉ có khi DONE }
     CandidatesResponse:
       type: object
       properties:

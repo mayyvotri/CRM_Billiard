@@ -188,6 +188,9 @@ describe('VoucherTemplates (M25)', () => {
       await user.type(within(dlg).getByLabelText(/Hóa đơn tối thiểu/), '150000')
       await user.click(within(dlg).getByRole('button', { name: /Bàn Carom/ }))
       await user.click(within(dlg).getByRole('button', { name: 'Khu Carom' }))
+      // Chọn khu → chọn sẵn mọi loại bàn của khu; bỏ bàn líp → chỉ còn bàn 3C
+      await user.click(within(dlg).getByRole('button', { name: /Bàn líp/ }))
+      expect(within(dlg).getByRole('region', { name: 'Xem trước voucher' })).toHaveTextContent('Chỉ áp dụng cho: bàn 3C')
       await user.type(within(dlg).getByLabelText('Mã tiền tố (Prefix)'), 'CRM50')
     }
     await fill()
@@ -202,6 +205,7 @@ describe('VoucherTemplates (M25)', () => {
       minInvoiceAmount: 150000,
       applicableCategories: ['TABLE_CARAM'],
       applicableAreas: ['CARAM'],
+      tableTypes: ['CAROM3'],
       validDurationDays: 14,
       codePrefix: 'CRM50',
       stackingPolicy: 'NONE',

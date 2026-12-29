@@ -2,8 +2,8 @@ import mongoose from 'mongoose';
 import { tenantPlugin } from './plugins/tenant.plugin.js';
 
 // Collection taskTemplates: nhiệm vụ quản lý đặt ra (28/12/2026). Mỗi ngày / mỗi tuần hệ thống sinh 1 việc cụ thể (Task) từ đây.
-// DAILY mỗi ngày · WEEKLY mỗi tuần (làm ngày nào trong tuần cũng được) · ONCE 1 lần vào ngày `date`.
-export const TASK_REPEATS = ['DAILY', 'WEEKLY', 'ONCE'];
+// MANUAL: chỉ có việc khi quản lý kéo vào lịch tuần (30/12/2026) · DAILY mỗi ngày · WEEKLY mỗi tuần (làm ngày nào trong tuần cũng được) · ONCE 1 lần vào ngày `date`.
+export const TASK_REPEATS = ['MANUAL', 'DAILY', 'WEEKLY', 'ONCE'];
 
 const taskTemplateSchema = new mongoose.Schema(
   {
@@ -13,6 +13,7 @@ const taskTemplateSchema = new mongoose.Schema(
     repeat: { type: String, enum: TASK_REPEATS, required: true },
     date: { type: String, default: null }, // YYYY-MM-DD giờ VN, chỉ ONCE
     reward: { type: Number, default: 0, min: 0, validate: Number.isInteger }, // VND cho MỖI người làm
+    times: { type: Number, default: 1, min: 1, max: 21, validate: Number.isInteger }, // MANUAL + bắt buộc: số lần phải xếp mỗi tuần, chưa đủ thì nằm ở "Chưa phân"
     needed: { type: Number, default: 1, min: 1, max: 10, validate: Number.isInteger }, // số nhân viên cần (cùng 1 ca)
     positionId: { type: mongoose.Schema.Types.ObjectId, ref: 'WorkPosition', default: null }, // khu vực / vị trí riêng; null = nhiệm vụ chung
     positionName: { type: String, default: null },

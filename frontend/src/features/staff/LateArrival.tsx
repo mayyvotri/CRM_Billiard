@@ -5,14 +5,14 @@ import { Icon } from '../../components/Icon'
 import { useAction } from '../../hooks/useAction'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { Banner, CancelBtn, Modal } from '../admin/adminUi'
+import { Banner, CancelBtn, Modal, ReviewCard } from '../admin/adminUi'
 import { inputCls } from '../admin/adminUiUtils'
 import { fmtTime, vnDateKey } from '../customer/format'
 import { addDays, dayMonth, fmtRange, vnToIso, weekdayOf } from './workFormat'
 
 // Xin đến trễ (28/12/2026):
 // - LatePanel (nhân viên, ở Dashboard + Lịch làm việc): gửi đơn, xem / rút đơn, thẻ "Ở lại hỗ trợ" khi được quản lý nhờ.
-// - LateReview (quản lý, chủ quán): duyệt đơn hơn 2 tiếng, chọn người ca trước ở lại, chuyển quản lý ca sau, tự sắp xếp.
+// - LateReview (quản lý, chủ quán): mỗi đơn 1 card nhỏ, bấm vào mở chi tiết (30/12/2026): duyệt đơn hơn 2 tiếng, chọn người ca trước ở lại, báo quản lý khác + chủ quán, tự sắp xếp.
 
 const cardCls = 'space-y-space-sm rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm'
 const btn = 'inline-flex min-h-10 cursor-pointer items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-body-sm font-semibold disabled:cursor-wait disabled:opacity-60'
@@ -208,45 +208,84 @@ export function LateReview({ onLogout, onPending }: { onLogout: () => void; onPe
   const { data, error, reload } = useLoad('lateReviews', getLateReviews, onLogout)
   useSocketEvent('roster:changed', reload)
   const [notice, setNotice] = useState<string | null>(null)
+  const [openId, setOpenId] = useState<string | null>(null)
+  const opened = data?.find((r) => r.id === openId) // đơn vừa đóng / bị từ chối → chi tiết tự tắt
   const todo = data?.filter(needsAction).length ?? 0
   useEffect(() => {
     if (data) onPending?.(todo)
   }, [data, todo, onPending])
   if (!error && !notice && !data?.length) return null
   return (
-    <section aria-label="Nhân viên xin đến trễ" className={cardCls}>
-      <div className="flex items-center gap-space-sm">
-        <h2 className="text-headline-sm text-on-surface">Nhân viên xin đến trễ</h2>
-        {todo > 0 && <span className={`${pill} ${bad}`}>{todo} cần xử lý</span>}
-      </div>
-      <p className="text-caption text-on-surface-variant">Chọn người ca trước ở lại hỗ trợ: người đó nhận thông báo ngay, giờ ở lại tự tính công.</p>
-      <Banner msg={error} />
-      <Notice text={notice} />
-      <ul className="divide-y divide-surface-container">
-        {data?.map((r) => (
-          <LateReviewRow
-            key={r.id}
-            r={r}
-            onLogout={onLogout}
-            onDone={(text) => {
-              setNotice(text)
-              reload()
-            }}
-          />
-        ))}
-      </ul>
-    </section>
+    <>
+      <section aria-label="Nhân viên xin đến trễ" className={cardCls}>
+        <div className="flex items-center gap-space-sm">
+          <h2 className="text-headline-sm text-on-surface">Nhân viên xin đến trễ</h2>
+          {todo > 0 && <span className={`${pill} ${bad}`}>{todo} cần xử lý</span>}
+        </div>
+        <Banner msg={error} />
+        <Notice text={notice} />
+        <ul className="grid gap-space-sm sm:grid-cols-2 xl:grid-cols-3">
+          {data?.map((r) => (
+            <LateCard
+              key={r.id}
+              r={r}
+              onOpen={() => {
+                setNotice(null)
+                setOpenId(r.id)
+              }}
+            />
+          ))}
+        </ul>
+      </section>
+      {/* Ngoài thẻ: nền mờ của thẻ làm hộp thoại bị nhốt bên trong */}
+      {opened && (
+        <LateDetail
+          key={opened.id}
+          r={opened}
+          onLogout={onLogout}
+          onClose={() => setOpenId(null)}
+          onDone={(text, keepOpen) => {
+            setNotice(text)
+            if (!keepOpen) setOpenId(null)
+            reload()
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+function LateState({ r }: { r: LateReviewItem }) {
+  return (
+    <span className="flex flex-wrap gap-1">
+      {r.urgent && <Urgent />}
+      {r.status === 'PENDING' ? <span className={`${pill} ${warn}`}>Chờ duyệt</span> : r.cover || r.settled ? <span className={`${pill} ${good}`}>Đã sắp xếp</span> : <span className={`${pill} ${warn}`}>Cần xếp người</span>}
+    </span>
+  )
+}
+
+// Lý do và nút xử lý nằm trong chi tiết
+function LateCard({ r, onOpen }: { r: LateReviewItem; onOpen: () => void }) {
+  return (
+    <ReviewCard
+      name={nameOf(r.user)}
+      label={`Xem đơn của ${nameOf(r.user)}`}
+      lines={[`Đến lúc ${fmtTime(r.arriveAt)} · trễ ${fmtLate(r.lateMinutes)}`, `${r.shift.name} · ${dayOf(r.shift.startAt)}`]}
+      tags={<LateState r={r} />}
+      onOpen={onOpen}
+    />
   )
 }
 
 type Ask = 'reject' | 'escalate' | 'settle'
 const ASK: Record<Ask, { label: string; confirm: string }> = {
   reject: { label: 'Lý do từ chối', confirm: 'Xác nhận từ chối' },
-  escalate: { label: 'Ghi chú cho quản lý ca sau (không bắt buộc)', confirm: 'Chuyển quản lý ca sau' },
+  escalate: { label: 'Ghi chú cho quản lý khác, chủ quán (không bắt buộc)', confirm: 'Nhờ quản lý khác' },
   settle: { label: 'Sắp xếp thế nào (không bắt buộc)', confirm: 'Xác nhận tự sắp xếp' },
 }
 
-function LateReviewRow({ r, onDone, onLogout }: { r: LateReviewItem; onDone: (text: string) => void; onLogout: () => void }) {
+// Chi tiết 1 đơn. Xử lý xong thì đóng; riêng "Duyệt" giữ mở để chọn luôn người ở lại
+function LateDetail({ r, onClose, onDone, onLogout }: { r: LateReviewItem; onClose: () => void; onDone: (text: string, keepOpen?: boolean) => void; onLogout: () => void }) {
   const { busy, error, setError, run } = useAction(onLogout)
   const [picked, setPicked] = useState('')
   const [changing, setChanging] = useState(false)
@@ -257,12 +296,12 @@ function LateReviewRow({ r, onDone, onLogout }: { r: LateReviewItem; onDone: (te
   const pending = r.status === 'PENDING'
   const arranging = !pending && ((!r.cover && !r.settled) || changing)
   const candidates = r.candidates.filter((c) => c.user.id !== r.cover?.id)
-  const finish = (text: string) => () => {
+  const finish = (text: string, keepOpen = false) => () => {
     setAsk(null)
     setNote('')
     setChanging(false)
     setPicked('')
-    onDone(text)
+    onDone(text, keepOpen)
   }
   const openAsk = (a: Ask) => {
     setNote('')
@@ -275,7 +314,7 @@ function LateReviewRow({ r, onDone, onLogout }: { r: LateReviewItem; onDone: (te
       if (text.length < 3) return setError('Ghi lý do từ chối (tối thiểu 3 ký tự).')
       return void run(() => rejectLate(r.id, text), finish(`Đã từ chối đơn của ${who}.`))
     }
-    if (ask === 'escalate') return void run(() => escalateLate(r.id, text), finish('Đã chuyển cho quản lý ca sau sắp xếp.'))
+    if (ask === 'escalate') return void run(() => escalateLate(r.id, text), finish('Đã báo quản lý khác và chủ quán sắp xếp.'))
     void run(() => settleLate(r.id, text), finish(`Đã ghi nhận: không cần ai ở lại chờ ${who}.`))
   }
   const assign = () => {
@@ -284,19 +323,26 @@ function LateReviewRow({ r, onDone, onLogout }: { r: LateReviewItem; onDone: (te
     void run(() => assignLateCover(r.id, c), finish(`Đã báo ${nameOf(c.user)} ở lại tới ${time}.`))
   }
   return (
-    <li aria-label={`${who} xin đến trễ`} className="space-y-space-sm py-space-md">
+    <Modal
+      title={`${who} xin đến trễ`}
+      subtitle={shiftText(r.shift)}
+      icon="schedule"
+      iconCls="bg-primary-container text-on-primary"
+      onClose={onClose}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (ask && !busy) confirm()
+      }}
+      footer={<CancelBtn onClose={onClose} label="Đóng" />}
+    >
       <div className="flex flex-wrap items-center justify-between gap-space-sm">
         <p className="text-body-sm font-bold text-on-surface">
-          {who} · đến lúc {time} <span className="font-normal text-on-surface-variant">(trễ {fmtLate(r.lateMinutes)})</span>
+          Đến lúc {time} <span className="font-normal text-on-surface-variant">(trễ {fmtLate(r.lateMinutes)})</span>
         </p>
-        <span className="flex flex-wrap gap-1">
-          {r.urgent && <Urgent />}
-          {pending ? <span className={`${pill} ${warn}`}>Chờ duyệt</span> : r.cover || r.settled ? <span className={`${pill} ${good}`}>Đã sắp xếp</span> : <span className={`${pill} ${warn}`}>Cần xếp người</span>}
-        </span>
+        <LateState r={r} />
       </div>
-      <p className="text-caption text-on-surface-variant">{shiftText(r.shift)}</p>
-      <p className="text-caption text-on-surface">Lý do: {r.reason}</p>
-      {r.escalated && <p className="text-caption text-on-surface">Ca trước không có người ở lại{r.escalateNote && `: ${r.escalateNote}`}. Quản lý ca sau sắp xếp.</p>}
+      <p className="text-body-sm text-on-surface">Lý do: {r.reason}</p>
+      {r.escalated && <p className="text-caption text-on-surface">Ca trước không có người ở lại{r.escalateNote && `: ${r.escalateNote}`}. Cần quản lý khác hoặc chủ quán sắp xếp.</p>}
       {r.cover && <p className="text-body-sm text-on-surface">{nameOf(r.cover)} ở lại tới {time}</p>}
       {r.settled && <p className="text-body-sm text-on-surface">Tự sắp xếp trong ca{r.settleNote && `: ${r.settleNote}`}</p>}
       <Banner msg={error} />
@@ -314,7 +360,7 @@ function LateReviewRow({ r, onDone, onLogout }: { r: LateReviewItem; onDone: (te
       )}
       {!r.mine && !ask && pending && (
         <div className="flex gap-space-xs">
-          <button type="button" disabled={busy} onClick={() => void run(() => approveLate(r.id), finish(`Đã duyệt cho ${who} đến lúc ${time}. Hãy chọn người ở lại hỗ trợ.`))} className={primary}>
+          <button type="button" disabled={busy} onClick={() => void run(() => approveLate(r.id), finish(`Đã duyệt cho ${who} đến lúc ${time}. Hãy chọn người ở lại hỗ trợ.`, true))} className={primary}>
             <Icon name="check" size={16} /> Duyệt
           </button>
           <button type="button" disabled={busy} onClick={() => openAsk('reject')} className={plain}>
@@ -326,6 +372,7 @@ function LateReviewRow({ r, onDone, onLogout }: { r: LateReviewItem; onDone: (te
         <div className="flex flex-wrap items-center gap-space-xs">
           {candidates.length ? (
             <>
+              <p className="w-full text-caption text-on-surface-variant">Người ở lại nhận thông báo ngay, giờ ở lại tự tính công.</p>
               <select aria-label="Người ở lại hỗ trợ" value={picked} onChange={(e) => setPicked(e.target.value)} className={`${inputCls()} min-w-48 flex-1`}>
                 <option value="">Chọn người ca trước ở lại</option>
                 {candidates.map((c) => (
@@ -345,7 +392,7 @@ function LateReviewRow({ r, onDone, onLogout }: { r: LateReviewItem; onDone: (te
           )}
           {!r.escalated && (
             <button type="button" disabled={busy} onClick={() => openAsk('escalate')} className={plain}>
-              Chuyển quản lý ca sau
+              Nhờ quản lý khác
             </button>
           )}
           {!r.settled && (
@@ -360,6 +407,6 @@ function LateReviewRow({ r, onDone, onLogout }: { r: LateReviewItem; onDone: (te
           Đổi cách sắp xếp
         </button>
       )}
-    </li>
+    </Modal>
   )
 }

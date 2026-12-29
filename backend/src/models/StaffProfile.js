@@ -9,6 +9,7 @@ const wageSchema = new mongoose.Schema(
   {
     effectiveFrom: { type: String, required: true },
     hourlyRate: { type: Number, required: true, min: 0, validate: Number.isInteger }, // VND / giờ
+    overtimeRate: { type: Number, default: null, min: 0 }, // VND / giờ tăng ca đã duyệt; null = tính như giờ thường
     nightShift: { type: Boolean, default: false },
     setBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     setAt: { type: Date, default: Date.now },

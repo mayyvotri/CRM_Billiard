@@ -62,7 +62,7 @@ describe('Lương theo giờ', () => {
     const k = await getMyPay(me(khoa), {}, NOW);
     assert.deepEqual(k.summary, { minutes: 480, dayMinutes: 240, nightMinutes: 240, amount: 220000, days: 1 });
     assert.deepEqual([k.items[0].dayRate, k.items[0].nightRate], [25000, 30000]);
-    assert.deepEqual(k.wage, { effectiveFrom: '2026-12-01', hourlyRate: 30000, nightShift: true });
+    assert.deepEqual(k.wage, { effectiveFrom: '2026-12-01', hourlyRate: 30000, overtimeRate: null, nightShift: true });
     const h = await getMyPay(me(huy), { month: '2026-12' }, NOW);
     assert.deepEqual(h.summary, { minutes: 420, dayMinutes: 420, nightMinutes: 0, amount: 154000, days: 1 });
 
@@ -131,7 +131,7 @@ describe('Lương theo giờ', () => {
     assert.equal(row.upcomingWage.hourlyRate, 26000);
   });
 
-  it('API: chủ quán xem / đặt được; quản lý (shift.manage) và nhân viên 403; nhân viên chỉ xem /me; lương không lộ trong danh sách tài khoản', async () => {
+  it('API: chủ quán xem / đặt được; quản lý xem được, không đổi mức quán; nhân viên và tài khoản quầy 403; nhân viên chỉ xem /me; lương không lộ trong danh sách tài khoản', async () => {
     const tok = (u, permissions) => `Bearer ${signToken({ role: u.role, userId: u._id, ...(permissions ? { permissions } : {}) })}`;
     const B = tok(boss);
     const put = await request(app).put(`/api/v1/payroll/staff/${huy._id}/wage`).set('Authorization', B).send({ hourlyRate: 25000 });
@@ -143,7 +143,13 @@ describe('Lương theo giờ', () => {
     assert.equal(list.status, 200);
     assert.equal(list.headers['cache-control'], 'no-store');
     const manager = await staff('Quản lý', { permissions: ['shift.manage', 'payroll.manage'] });
-    assert.equal((await request(app).get('/api/v1/payroll').set('Authorization', tok(manager, ['shift.manage', 'payroll.manage']))).status, 403);
+    const M = tok(manager, ['shift.manage', 'payroll.manage']); // tài khoản Nhân viên luôn bị bỏ payroll.manage
+    assert.equal((await request(app).get('/api/v1/payroll').set('Authorization', M)).status, 200);
+    assert.equal((await request(app).put('/api/v1/payroll/store-rates').set('Authorization', M).send({ eveningRate: 25000 })).status, 403);
+    assert.equal((await request(app).put('/api/v1/payroll/close').set('Authorization', M).send({ month: '2026-11', closed: true })).status, 403);
+    assert.equal((await request(app).put('/api/v1/payroll/close-day').set('Authorization', M).send({ day: 5 })).status, 403);
+    const desk = await staff('Quầy', { staffType: 'COUNTER', permissions: ['shift.manage'] });
+    assert.equal((await request(app).get('/api/v1/payroll').set('Authorization', tok(desk, ['shift.manage']))).status, 403);
     assert.equal((await request(app).get('/api/v1/payroll').set('Authorization', tok(huy))).status, 403);
     const mine = await request(app).get('/api/v1/payroll/me').set('Authorization', tok(huy));
     assert.equal(mine.status, 200);

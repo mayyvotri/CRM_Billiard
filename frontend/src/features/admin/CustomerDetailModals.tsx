@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError } from '../../api/client'
+import { tableNote } from '../../api/vouchers'
 import {
   adjustPoints,
   assignVoucher,
@@ -706,6 +707,7 @@ export function AssignVoucherModal({ customer, onClose, onAssigned }: { customer
                 <span className="block text-caption text-on-surface-variant">
                   {discountText(t)} • Hạn dùng {t.validDurationDays} ngày kể từ khi tặng
                   {t.minInvoiceAmount > 0 && ` • Hóa đơn từ ${fmtPoints(t.minInvoiceAmount)}đ`}
+                  {t.applicableAreas && ` • ${tableNote({ applicableAreas: t.applicableAreas, tableTypes: t.tableTypes })}`}
                 </span>
               </span>
             </label>

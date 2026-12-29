@@ -49,6 +49,15 @@ describe('M25 – Mẫu voucher', () => {
     assert.deepEqual(act.body.data.map((t) => t.name), ['Voucher Giảm 50k Giờ Chơi Pocket']);
   });
 
+  it('loại bàn áp dụng: lưu và trả về; phải khớp khu vực; không gửi → rỗng', async () => {
+    const a = await post(body({ applicableAreas: ['CARAM'], applicableCategories: [], tableTypes: ['CAROM3'], codePrefix: 'BC3' }));
+    assert.equal(a.status, 201);
+    assert.deepEqual(a.body.data.tableTypes, ['CAROM3']);
+    assert.deepEqual((await post(body())).body.data.tableTypes, []);
+    assert.deepEqual(fields(await post(body({ tableTypes: ['LIBRE'], codePrefix: 'X1' }))), ['body.tableTypes']); // bàn líp thuộc Carom, khu đang chọn là Pocket
+    assert.deepEqual(fields(await post(body({ tableTypes: ['SNOOKER'], codePrefix: 'X2' }))), ['body.tableTypes.0']);
+  });
+
   it('TC-M25-03: PERCENT bắt buộc "Giảm tối đa"; FIXED không được có trần', async () => {
     const p1 = await post(body({ discountType: 'PERCENT', discountValue: 20, codePrefix: 'P20' }));
     assert.equal(p1.status, 400);

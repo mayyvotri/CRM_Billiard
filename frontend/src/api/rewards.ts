@@ -1,4 +1,4 @@
-import { API_BASE, ApiError, apiRequest, getAccessToken } from './client'
+import { API_BASE, ApiError, apiRequest, freshAccessToken } from './client'
 import { toQuery } from './query'
 
 // components.schemas.RedeemLimit: null = không giới hạn; mỗi khách tối đa count lần mỗi ngày / tuần / tháng (giờ VN)
@@ -233,7 +233,7 @@ export async function cancelRedemption(id: string, reason: string, idempotencyKe
 }
 // GET /rewards/redemptions/export → CSV
 export async function exportAdminRedemptions(query: Omit<AdminRedemptionQuery, 'page' | 'limit'>) {
-  const token = getAccessToken()
+  const token = await freshAccessToken()
   let res: Response
   try {
     res = await fetch(`${API_BASE}/rewards/redemptions/export${toQuery(query)}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })

@@ -203,8 +203,9 @@ function ShiftForm({ day, onClose, onDone, onLogout }: DialogProps & { day: stri
   const [f, setF] = useState({ name: 'Ca sáng', day, start: '08:00', end: '16:00' })
   const [picked, setPicked] = useState<string[]>([])
   const [invalid, setInvalid] = useState<{ name?: string; time?: string; staff?: string }>({})
-  // Chỉ tài khoản loại Nhân viên (tài khoản quầy không chấm công)
+  // Chỉ tài khoản loại Nhân viên (tài khoản quầy không chấm công, quản lý không có lịch)
   const staff = useLoad('staff', getClockStaff, onLogout)
+  const people = staff.data?.filter((u) => !u.isManager)
   const { busy, error, run } = useSubmit(onLogout)
   const overnight = f.end < f.start
   // Có người đã có ca trong ngày: máy chủ hỏi lại, bấm "Vẫn xếp ca thứ 2" mới lưu. Đổi ngày / người thì hỏi lại từ đầu
@@ -280,9 +281,9 @@ function ShiftForm({ day, onClose, onDone, onLogout }: DialogProps & { day: stri
         <legend className={label}>Nhân viên</legend>
         <Banner msg={staff.error} />
         {staff.loading && <p className="text-caption text-on-surface-variant">Đang tải danh sách…</p>}
-        {staff.data?.length === 0 && <p className="text-caption text-on-surface-variant">Quán chưa có nhân viên nào đang hoạt động.</p>}
+        {people?.length === 0 && <p className="text-caption text-on-surface-variant">Quán chưa có nhân viên nào đang hoạt động.</p>}
         <div className="mt-1 max-h-48 space-y-1 overflow-y-auto">
-          {staff.data?.map((u) => (
+          {people?.map((u) => (
             <label key={u.id} className="flex cursor-pointer items-center gap-space-sm rounded-lg bg-surface-container-low px-space-sm py-2 text-body-sm text-on-surface">
               <input type="checkbox" checked={picked.includes(u.id)} onChange={() => setPicked((p) => (p.includes(u.id) ? p.filter((x) => x !== u.id) : [...p, u.id]))} />
               {u.fullName}

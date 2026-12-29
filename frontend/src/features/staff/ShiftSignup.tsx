@@ -10,11 +10,11 @@ import { Banner, CancelBtn, Modal } from '../admin/adminUi'
 import { genericError } from '../admin/adminUiUtils'
 import StaffLayout from './StaffLayout'
 import WeekGrid, { ChangeCountdown } from './WeekGrid'
-import { addDays, dayMonth, fmtDuration, fmtRange, weekdayOf } from './workFormat'
+import { dayMonth, fmtDuration, fmtRange, fmtVnd, weekdayOf } from './workFormat'
 
-// Màn "Đăng ký lịch" (lịch tuần – Đợt 3, 23/12/2026): thứ 2 – thứ 7 nhân viên chọn chỗ (ca + vị trí) cho tuần sau.
+// Màn "Đăng ký lịch" (lịch tuần – Đợt 3, 23/12/2026): khi quản lý mở đăng ký, nhân viên chọn chỗ (ca + vị trí) cho tuần đang diễn ra, chỉ ca chưa bắt đầu.
 // Bảng tuần (WeekGrid): bấm ô + → xác nhận làm ca → có lịch luôn, ai trước được trước. Có 10 phút để huỷ, sau đó giữ nguyên.
-// Chủ nhật khoá, quản lý xếp chỗ còn trống.
+// Quản lý mở / khoá đăng ký ở Xếp lịch tuần (29/12/2026); chỗ còn trống quản lý xếp.
 // Mỗi ngày 1 ca (27/12/2026): chọn ca thứ 2 trong ngày → gửi quản lý duyệt, duyệt rồi mới có lịch.
 // Người khác đăng ký / huỷ → máy chủ gửi "roster:changed" → tải lại để thấy số chỗ còn lại mới nhất.
 
@@ -24,14 +24,12 @@ type Props = {
   onNavigate: (page: AdminPage) => void
 }
 
-const vnDay = (iso: string) => new Date(new Date(iso).getTime() + 7 * 3_600_000).toISOString().slice(0, 10)
-
 export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
   const { data: loaded, error, reload } = useLoad('shiftSignup', getSignup, onLogout)
   const [fresh, setFresh] = useState<SignupWeek | null>(null)
   const data = fresh ?? loaded
   const [busy, setBusy] = useState(false)
-  const [pick, setPick] = useState<{ shift: SignupShift; slot: SignupSlot; date: string } | null>(null) // ô + vừa bấm, chờ xác nhận
+  const [pick, setPick] = useState<{ shift: SignupShift; slot: SignupSlot; date: string; vacancy?: boolean } | null>(null) // ô + vừa bấm, chờ xác nhận
   const [forceDouble, setForceDouble] = useState(false) // máy chủ báo đã có ca khác trong ngày (ca xếp tay không có trên bảng này)
   const [reason, setReason] = useState('')
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null)
@@ -68,6 +66,7 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
   // Ca mình đã có trong ngày của ô vừa bấm → ca này là ca thứ 2
   const first = pick && data?.days.find((d) => d.date === pick.date)?.shifts.find((s) => s.myPositionId && s.id !== pick.shift.id)
   const isDouble = !!first || forceDouble
+  const tasks = pick ? (data?.areaTasks ?? []).filter((t) => t.date === pick.date && t.positionId === pick.slot.positionId && (!t.shiftTemplateId || t.shiftTemplateId === pick.shift.templateId)) : []
   const waiting = data?.days.flatMap((d) => d.shifts.filter((s) => s.myRequestPositionId).map((s) => ({ s, date: d.date }))) ?? []
   const openPick = (p: NonNullable<typeof pick>, double = false) => {
     setReason('')
@@ -78,7 +77,7 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
     <StaffLayout page="shiftSignup" user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
         <div>
-          <h1 className="text-headline-lg tracking-tight text-on-surface">Đăng ký lịch tuần sau</h1>
+          <h1 className="text-headline-lg tracking-tight text-on-surface">Đăng ký lịch tuần này</h1>
           {data && (
             <p className="mt-1 text-body-sm text-on-surface-variant">
               Tuần {dayMonth(data.weekStart)} – {dayMonth(data.weekEnd)}. Bấm ô có dấu + để nhận ca, ai đăng ký trước được trước.
@@ -95,6 +94,33 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
           <p role="status" className="text-body-sm text-on-surface-variant">
             Đang tải…
           </p>
+        )}
+        {data && !!data.vacancies?.length && (
+          <section aria-label="Ca trống cần người" className="space-y-space-xs rounded-xl bg-tertiary-fixed px-space-md py-2.5 text-body-sm text-on-tertiary-fixed-variant">
+            <p className="font-semibold">Ca trống cần người (ai nhận trước được trước)</p>
+            <ul className="space-y-space-xs">
+              {data.vacancies.map((v) => (
+                <li key={v.id} className="flex flex-wrap items-center justify-between gap-space-sm">
+                  <span>
+                    {label(v, v.date)} · {fmtRange(v.startAt, v.endAt)}
+                  </span>
+                  <span className="flex flex-wrap gap-space-xs">
+                    {v.myRequestPositionId ? (
+                      <button type="button" disabled={busy} aria-label={`Rút lại ${label(v, v.date)}`} onClick={() => void act(() => cancelShiftSignup(v.id), `Đã rút lại yêu cầu làm ${label(v, v.date)}.`)} className="min-h-10 cursor-pointer rounded-lg bg-surface-container-high px-3 py-1.5 font-semibold text-on-surface disabled:opacity-60">
+                        Chờ duyệt · Rút lại
+                      </button>
+                    ) : (
+                      v.slots.map((slot) => (
+                        <button key={slot.positionId} type="button" disabled={busy} aria-label={`Nhận ${slot.positionName} – ${label(v, v.date)}`} onClick={() => openPick({ shift: v, slot, date: v.date, vacancy: true })} className="min-h-10 cursor-pointer rounded-lg bg-primary-container px-3 py-1.5 font-semibold text-on-primary disabled:opacity-60">
+                          Nhận {slot.positionName}
+                        </button>
+                      ))
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
         {data && <StatusNote data={data} />}
         {data && data.status !== 'NOT_OPEN' && (
@@ -138,11 +164,11 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
               </div>
             )}
             <WeekGrid
-              label="Bảng đăng ký lịch tuần sau"
+              label="Bảng đăng ký lịch tuần này"
               days={data.days}
               baseRows={empty ? data.templates : undefined}
               pickLabel="Đăng ký"
-              canPick={(s) => data.status === 'OPEN' && !s.myPositionId && !s.myRequestPositionId && !busy}
+              canPick={(s) => data.status === 'OPEN' && !s.started && !s.myPositionId && !s.myRequestPositionId && !busy}
               onPick={(shift, slot, date) => openPick({ shift, slot, date })}
               personFooter={(t, s, sl, date) =>
                 t.mine && (
@@ -179,7 +205,7 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
               const why = reason.trim()
               void act(() => signUpShift(p.shift.id, p.slot.positionId, why ? { reason: why } : {}), `Đã gửi quản lý duyệt: ${p.slot.positionName} – ${label(p.shift, p.date)}. Được duyệt thì ca này mới vào lịch.`)
             } else {
-              void act(() => signUpShift(p.shift.id, p.slot.positionId), `Đã đăng ký ${p.slot.positionName} – ${label(p.shift, p.date)}. Bạn có 10 phút để đổi ý.`, () => openPick(p, true))
+              void act(() => signUpShift(p.shift.id, p.slot.positionId), `Đã đăng ký ${p.slot.positionName} – ${label(p.shift, p.date)}. ${p.vacancy ? 'Cần đổi hãy báo quản lý.' : 'Bạn có 10 phút để đổi ý.'}`, () => openPick(p, true))
             }
           }}
           footer={
@@ -194,6 +220,12 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
           <p className="text-body-sm text-on-surface">
             <b>{pick.slot.positionName}</b> – {label(pick.shift, pick.date)} ({fmtRange(pick.shift.startAt, pick.shift.endAt)}).
           </p>
+          {tasks.length > 0 && (
+            <div role="note" className="rounded-xl bg-tertiary-fixed px-space-md py-2 text-body-sm text-on-tertiary-fixed-variant">
+              <p className="font-semibold">Việc bắt buộc của khu này</p>
+              <p>{tasks.map((t) => (t.reward ? `${t.name} (+${fmtVnd(t.reward)})` : t.name)).join(', ')}</p>
+            </div>
+          )}
           {isDouble ? (
             <>
               <p className="text-body-sm text-on-surface-variant">
@@ -205,7 +237,7 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
               </label>
             </>
           ) : (
-            <p className="text-body-sm text-on-surface-variant">Bạn có 10 phút để huỷ. Sau đó ca được giữ nguyên, cần đổi phải báo quản lý.</p>
+            <p className="text-body-sm text-on-surface-variant">{pick.vacancy ? 'Nhận xong ca vào lịch của bạn ngay, cần đổi phải báo quản lý.' : 'Bạn có 10 phút để huỷ. Sau đó ca được giữ nguyên, cần đổi phải báo quản lý.'}</p>
           )}
         </Modal>
       )}
@@ -214,14 +246,13 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
 }
 
 function StatusNote({ data }: { data: SignupWeek }) {
-  const opens = vnDay(data.opensAt)
   const text =
     data.status === 'NOT_OPEN'
-      ? `Lịch tuần sau mở đăng ký vào ${weekdayOf(opens).toLowerCase()} ${dayMonth(opens)}. Tới hôm đó hãy vào đây chọn ca và vị trí.`
+      ? 'Quản lý chưa mở đăng ký lịch tuần này. Khi mở bạn sẽ nhận được thông báo.'
       : data.status === 'OPEN'
-        ? `Đang mở đăng ký tới hết thứ 7 (${dayMonth(addDays(data.weekStart, -2))}). Đăng ký xong có 10 phút để đổi ý, sau đó ca được giữ nguyên. Mỗi ngày 1 ca, làm ca thứ 2 phải được quản lý duyệt.`
+        ? `Đang mở đăng ký, quản lý có thể khoá bất cứ lúc nào nên hãy chọn sớm. Đăng ký xong có 10 phút để đổi ý, sau đó ca được giữ nguyên. Mỗi ngày 1 ca, làm ca thứ 2 phải được quản lý duyệt.`
         : data.published
-          ? 'Lịch tuần sau đã chốt. Lịch của bạn có trong mục Lịch làm việc; cần đổi hãy báo quản lý.'
+          ? 'Lịch tuần này đã chốt. Lịch của bạn có trong mục Lịch làm việc; cần đổi hãy báo quản lý.'
           : 'Đã khoá đăng ký. Quản lý sẽ xếp các chỗ còn trống, cần đổi lịch hãy báo quản lý.'
   return (
     <p role="note" className={`flex items-start gap-space-sm rounded-xl px-space-md py-2.5 text-body-sm ${data.status === 'OPEN' ? 'bg-emerald-500/15 text-on-surface' : 'bg-surface-container text-on-surface'}`}>
@@ -231,15 +262,20 @@ function StatusNote({ data }: { data: SignupWeek }) {
   )
 }
 
-/** Thẻ nhắc trên Dashboard nhân viên: chỉ hiện khi đang mở đăng ký (thứ 2 – thứ 7). */
+/** Thẻ nhắc trên Dashboard nhân viên: chỉ hiện khi quản lý đang mở đăng ký. */
 export function SignupReminder({ onLogout, onOpen }: { onLogout: () => void; onOpen: () => void }) {
-  const { data } = useLoad('signupReminder', getSignup, onLogout)
-  if (data?.status !== 'OPEN') return null
+  const { data, reload } = useLoad('signupReminder', getSignup, onLogout)
+  useSocketEvent('roster:changed', reload)
+  const open = data?.vacancies?.length ?? 0
+  if (!data || (data.status !== 'OPEN' && !open)) return null
   return (
-    <section aria-label="Đăng ký lịch tuần sau" className="flex flex-wrap items-center justify-between gap-space-sm rounded-2xl bg-emerald-500/15 p-space-md">
+    <section aria-label="Đăng ký lịch tuần này" className="flex flex-wrap items-center justify-between gap-space-sm rounded-2xl bg-emerald-500/15 p-space-md">
       <p className="flex items-center gap-space-sm text-body-sm text-on-surface">
         <Icon name="event_available" size={20} />
-        Đang mở đăng ký lịch tuần {dayMonth(data.weekStart)} – {dayMonth(data.weekEnd)} tới hết thứ 7. Bạn đã đăng ký {data.mine.count} ca.
+        <span>
+          {open > 0 && <b>Có {open} ca trống cần người. </b>}
+          {data.status === 'OPEN' && `Đang mở đăng ký lịch tuần ${dayMonth(data.weekStart)} – ${dayMonth(data.weekEnd)}. Bạn đã đăng ký ${data.mine.count} ca.`}
+        </span>
       </p>
       <button type="button" onClick={onOpen} className="cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary">
         Đăng ký ngay

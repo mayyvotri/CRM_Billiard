@@ -94,6 +94,7 @@ describe('GET /vouchers/my (UC-47)', () => {
       minInvoiceAmount: 200000,
       applicableCategories: [],
       applicableAreas: ['POCKET'],
+      tableTypes: [],
       stackingPolicy: 'NONE',
     });
     assert.equal(res.body.data[1].daysLeft, 10);

@@ -1,12 +1,11 @@
 import mongoose from 'mongoose';
 import { LateRequest } from '../../src/models/LateRequest.js';
 import { Shift } from '../../src/models/Shift.js';
-import { User } from '../../src/models/User.js';
 import { DAY, DEMO_PREFIX, HOUR, MINUTE, UPSERT } from './_helpers.js';
-import { DEMO_EMAIL_DOMAIN } from './users.seed.js';
+import { staffIdsOf } from './users.seed.js';
 
 // Dữ liệu mẫu cho Xin đến trễ (28/12/2026). Huy (ca tối) xin trễ, Quân (ca sáng, là quản lý) là người có thể ở lại.
-//   - Đang mở: cần xếp người · báo gấp + đã chuyển quản lý ca sau · chờ duyệt (hơn 2 tiếng) · đã xếp Quân ở lại · quản lý tự sắp xếp
+//   - Đang mở: cần xếp người · báo gấp + đã chuyển quản lý ca sau · chờ duyệt (hơn 2 tiếng) · đã xếp An ở lại · quản lý tự sắp xếp
 //   - Lịch sử: đã đến / từ chối / đã rút / hết hiệu lực.
 // Ngày +8 → +12 để ít trùng ca của module khác.
 const oid = (n) => new mongoose.Types.ObjectId(`d3a0c1a70000${String(n).padStart(12, '0')}`);
@@ -20,9 +19,8 @@ export default {
   description: 'Xin đến trễ: cần xếp người, báo gấp, chờ duyệt, đã có người ở lại, tự sắp xếp, đã đến, từ chối, đã rút, hết hiệu lực',
   dependsOn: ['users'],
 
-  async seed({ now }) {
-    const users = await User.find({ email: { $in: ['quan', 'huy', 'thinh'].map((k) => `${k}${DEMO_EMAIL_DOMAIN}`) } }, { email: 1 }).lean();
-    const id = Object.fromEntries(users.map((u) => [u.email.split('@')[0], u._id]));
+  async seed({ now, staff }) {
+    const id = await staffIdsOf(['an', 'huy', 'thinh'], staff);
     const midnight = Math.floor((now + VN) / DAY) * DAY - VN;
     const at = (day, hour) => new Date(midnight + day * DAY + hour * HOUR);
     const putShift = (n, name, day, from, to, staffId) =>
@@ -31,7 +29,7 @@ export default {
         {
           $set: {
             code: `${DEMO_PREFIX}CA-XT-${n}`, name, shiftDate: new Date(at(day, from).getTime() + VN).toISOString().slice(0, 10), startAt: at(day, from), plannedStartAt: at(day, from),
-            plannedEndAt: at(day, to), staffIds: [staffId], scheduledBy: id.thinh, status: 'SCHEDULED',
+            plannedEndAt: at(day, to), staffIds: staffId ? [staffId] : [], scheduledBy: id.thinh, status: 'SCHEDULED',
           },
         },
         UPSERT,
@@ -53,11 +51,11 @@ export default {
       [60, 'Đưa con đi khám', {}],
       [45, 'Xe hỏng giữa đường', { urgent: true, escalatedAt: new Date(now), escalateNote: 'Ca sáng chỉ có 3 người' }],
       [180, 'Có giờ học bù ở trường', { status: 'PENDING' }],
-      [90, 'Ra sân bay đón người nhà', { cover: { userId: id.quan, shiftId: oid(7), assignedBy: id.thinh, assignedAt: new Date(now) } }],
+      [90, 'Ra sân bay đón người nhà', !id.an ? {} : { cover: { userId: id.an, shiftId: oid(7), assignedBy: id.thinh, assignedAt: new Date(now) } }],
       [30, 'Đi làm giấy tờ', { settledAt: new Date(now), settleNote: 'Quản lý tối đứng quầy tạm' }],
     ];
     for (const [i, [minutes, reason, o]] of open.entries()) {
-      await putShift(i * 2 + 1, NAMES.early, 8 + i, 8, 16, id.quan);
+      await putShift(i * 2 + 1, NAMES.early, 8 + i, 8, 16, id.an);
       await putShift(i * 2 + 2, NAMES.late, 8 + i, 16, 23, id.huy);
       await putRequest(i, oid(i * 2 + 2), 8 + i, minutes, reason, o);
     }

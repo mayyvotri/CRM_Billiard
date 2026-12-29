@@ -11,7 +11,7 @@ import { StaffProfile } from '../models/StaffProfile.js';
 import { User } from '../models/User.js';
 import { emitToStoreStaff } from '../sockets/emitter.js';
 import { AppError } from '../utils/AppError.js';
-import { resolvePermissions, staffTypeOf } from '../utils/permissions.js';
+import { isShiftManager, resolvePermissions, staffTypeOf } from '../utils/permissions.js';
 import { maskNetwork, networkOf } from '../utils/clientIp.js';
 import { notifySafe } from './notification.service.js';
 import { currentStoreId, storeFilter, storeSettingKey } from '../utils/tenant.js';
@@ -26,6 +26,7 @@ import { currentStoreId, storeFilter, storeSettingKey } from '../utils/tenant.js
 // - Giờ công chỉ tính trong khung ca (bắt đầu → kết thúc + 15 phút); phần ngoài ≥ 15 phút thành yêu cầu tăng ca chờ duyệt.
 // - Chỉ người có ca trong lịch mới vào ca được, từ 30 phút trước giờ bắt đầu tới hết ca (26/12/2026). Đi làm đột xuất → gửi yêu cầu,
 //   quản lý duyệt mới có lượt chấm công (giờ vào = lúc gửi). Đã vào ca thì luôn tan ca được.
+// - Quản lý (shift.manage) không có lịch làm việc: vào ca / tan ca lúc nào cũng được, giờ công = giờ thật từ lúc vào tới lúc ra (30/12/2026).
 // - Quên tan ca → nhân viên gửi "Sửa công", chủ quán duyệt mới tính công.
 // - Chỉ tài khoản loại "Nhân viên" mới chấm công (tài khoản quầy là máy dùng chung).
 
@@ -343,11 +344,21 @@ async function rejectNoShift(userId, now) {
   throw new AppError('INVALID_STATE', 'Bạn không có ca làm trong giờ này nên không vào ca được. Nếu đi làm đột xuất, hãy gửi yêu cầu để quản lý duyệt.', [{ reason: 'NOT_SCHEDULED' }]);
 }
 
-async function checkIn(userId, now) {
+const MANAGER_SHIFT = 'Quản lý'; // tên hiện ở bảng công cho lượt của quản lý (không gắn ca)
+
+async function checkIn(userId, now, free) {
   const open = await Attendance.findOne({ userId, status: 'OPEN' });
   if (open && !isStale(open, now)) throw new AppError('INVALID_STATE', 'Bạn đã vào ca rồi', [{ reason: 'ALREADY_CHECKED_IN' }]);
   if (open) await markMissing(open._id);
 
+  if (free) {
+    try {
+      return await Attendance.create({ userId, workDate: vnDate(now), shiftId: null, shiftName: MANAGER_SHIFT, plannedStartAt: null, plannedEndAt: null, checkInAt: now });
+    } catch (err) {
+      if (err?.code === 11000) throw new AppError('INVALID_STATE', 'Bạn đã vào ca rồi', [{ reason: 'ALREADY_CHECKED_IN' }]);
+      throw err;
+    }
+  }
   const shift = await findPlannedShift(userId, now);
   if (!shift) await rejectNoShift(userId, now);
   // Vào lại cùng một ca (ra ngoài giữa ca): không tính trễ lần nữa, bỏ "về sớm" của lượt trước
@@ -414,14 +425,14 @@ async function checkOut(userId, now) {
   return closed;
 }
 
-/** POST /attendance/clock: vào ca (IN) / tan ca (OUT) trên Wi-Fi quán, bằng điện thoại đã gắn. */
+/** POST /attendance/clock (quản lý không cần có ca): vào ca (IN) / tan ca (OUT) trên Wi-Fi quán, bằng điện thoại đã gắn. */
 export async function clock(actor, { action }, now = new Date(), ctx = {}) {
   assertClocker(actor);
   // Thứ tự: mạng trước rồi mới tới máy (máy ở ngoài quán không bao giờ được gắn)
   await assertStoreNetwork(ctx.ip);
   const userId = new mongoose.Types.ObjectId(actor.id);
   await assertDevice(userId, action, ctx, now);
-  const a = action === 'IN' ? await checkIn(userId, now) : await checkOut(userId, now);
+  const a = action === 'IN' ? await checkIn(userId, now, isShiftManager(actor)) : await checkOut(userId, now);
   emitToStoreStaff(currentStoreId(), 'attendance:changed', { workDate: a.workDate });
   return toAttendanceDTO(a);
 }
@@ -432,6 +443,7 @@ export async function clock(actor, { action }, now = new Date(), ctx = {}) {
  */
 export async function requestUnscheduled(actor, { reason }, now = new Date(), ctx = {}) {
   assertClocker(actor);
+  if (isShiftManager(actor)) throw new AppError('INVALID_STATE', 'Quản lý vào ca không cần xin, hãy bấm "Vào ca"', [{ reason: 'FREE_CLOCK' }]);
   await assertStoreNetwork(ctx.ip);
   const userId = new mongoose.Types.ObjectId(actor.id);
   await assertDevice(userId, 'IN', ctx, now);
@@ -456,6 +468,7 @@ export async function getMyToday(actor, now = new Date()) {
   assertEmployee(actor);
   const userId = new mongoose.Types.ObjectId(actor.id);
   const today = vnDate(now);
+  const free = isShiftManager(actor);
   const [open, records, upcoming, planned, waiting] = await Promise.all([
     Attendance.findOne({ userId, status: 'OPEN' }).lean(),
     Attendance.find({ userId, workDate: today }).sort({ checkInAt: 1 }).lean(),
@@ -466,12 +479,13 @@ export async function getMyToday(actor, now = new Date()) {
   const current = open && !isStale(open, now) ? open : null;
   // Ca kế tiếp: bỏ ca đang làm / đã chấm xong
   const done = new Set([...records, ...(current ? [current] : [])].map((r) => String(r.shiftId)));
-  const next = upcoming.find((s) => !done.has(String(s._id))) ?? null;
+  const next = free ? null : (upcoming.find((s) => !done.has(String(s._id))) ?? null);
   return {
     serverTime: iso(now),
     current: current ? { ...toAttendanceDTO(current), workedMinutes: diffMinutes(now, current.checkInAt) } : null,
     records: records.map(toAttendanceDTO),
-    canCheckIn: !!planned, // có ca trong giờ này
+    freeClock: free, // quản lý: không cần có ca
+    canCheckIn: free || !!planned, // có ca trong giờ này
     // Đơn vào ca đột xuất đang chờ quản lý duyệt
     unscheduled: waiting ? { id: waiting._id.toString(), requestedAt: iso(waiting.requestedCheckInAt) } : null,
     nextShift: next ? { id: next._id.toString(), name: next.name, startAt: iso(plannedStart(next)), endAt: iso(next.plannedEndAt), checkInFrom: iso(plannedStart(next).getTime() - EARLY_CHECKIN_MINUTES * MINUTE) } : null,

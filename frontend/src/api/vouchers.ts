@@ -5,6 +5,25 @@ import { toQuery } from './query'
 export type CustomerVoucherStatus = 'AVAILABLE' | 'RESERVED' | 'REDEEMED' | 'EXPIRED' | 'CANCELLED' | 'LOCKED'
 
 // docs-api/vouchers.yaml → components.schemas.VoucherTemplate
+// ---- Loại bàn áp dụng (28/12/2026): ghi chú cho khách và thu ngân, quầy không bị chặn ----
+export type TableType = 'POCKET' | 'LIBRE' | 'CAROM3'
+export const TABLE_TYPES: { value: TableType; label: string; area: 'POCKET' | 'CARAM' }[] = [
+  { value: 'POCKET', label: 'Bàn lỗ', area: 'POCKET' },
+  { value: 'LIBRE', label: 'Bàn líp', area: 'CARAM' },
+  { value: 'CAROM3', label: 'Bàn 3C', area: 'CARAM' },
+]
+export type VoucherTables = { applicableAreas: string[]; tableTypes?: string[] }
+/** Các loại bàn dùng được. Mẫu cũ chưa chọn loại bàn → suy theo khu (Pocket = bàn lỗ; Carom = bàn líp, 3C). */
+export const tablesOf = (v: VoucherTables) =>
+  TABLE_TYPES.filter((t) => (v.tableTypes?.length ? v.tableTypes.includes(t.value) : v.applicableAreas.includes(t.area)))
+/** "Chỉ áp dụng cho: bàn líp, bàn 3C" */
+export function tableNote(v: VoucherTables) {
+  if (!v.applicableAreas.length && !v.tableTypes?.length) return 'Áp dụng cho mọi loại bàn (lỗ, líp, 3C)'
+  const names = tablesOf(v).map((t) => t.label.replace('Bàn', 'bàn'))
+  if (v.applicableAreas.includes('LOUNGE')) names.push('khu Lounge')
+  return `Chỉ áp dụng cho: ${names.join(', ')}`
+}
+
 export type VoucherTemplate = {
   id: string
   name: string
@@ -15,6 +34,7 @@ export type VoucherTemplate = {
   minInvoiceAmount: number // VND
   applicableCategories: string[]
   applicableAreas: string[]
+  tableTypes?: string[] // rỗng = theo khu
   stackingPolicy: 'NONE' | 'WITH_OTHERS'
 }
 
@@ -135,6 +155,7 @@ export type ManagedTemplate = {
   minInvoiceAmount: number
   applicableCategories: ServiceCategory[]
   applicableAreas: VoucherArea[] // rỗng = mọi khu
+  tableTypes?: TableType[] // rỗng = theo khu
   validDurationDays: number
   codePrefix: string | null
   stackingPolicy: 'NONE' | 'WITH_OTHERS'
@@ -155,6 +176,7 @@ export type TemplateInput = {
   minInvoiceAmount: number
   applicableCategories: ServiceCategory[]
   applicableAreas: VoucherArea[]
+  tableTypes: TableType[]
   validDurationDays: number
   codePrefix: string | null
   stackingPolicy: 'NONE' | 'WITH_OTHERS'

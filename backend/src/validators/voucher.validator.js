@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CUSTOMER_VOUCHER_STATUS } from '../models/CustomerVoucher.js';
 import { POINT_CATEGORIES } from '../models/PointConfig.js';
-import { DISCOUNT_TYPES, STACKING_POLICIES, VOUCHER_AREAS, VOUCHER_STATUS } from '../models/Voucher.js';
+import { DISCOUNT_TYPES, STACKING_POLICIES, TABLE_TYPE_AREA, VOUCHER_AREAS, VOUCHER_STATUS, VOUCHER_TABLE_TYPES } from '../models/Voucher.js';
 import { paginationQuery } from './common.validator.js';
 
 // UC-47: Khách xem kho voucher cá nhân. status bỏ trống = tất cả trạng thái.
@@ -67,6 +67,7 @@ export const templateSchema = z
     minInvoiceAmount: intField('hóa đơn tối thiểu').min(0, 'Hóa đơn tối thiểu không được âm'),
     applicableCategories: uniqueEnumArray(POINT_CATEGORIES, 'Nhóm dịch vụ'),
     applicableAreas: uniqueEnumArray(VOUCHER_AREAS, 'Khu vực'),
+    tableTypes: uniqueEnumArray(VOUCHER_TABLE_TYPES, 'Loại bàn'),
     validDurationDays: intField('thời hạn hiệu lực').min(1, 'Thời hạn hiệu lực phải lớn hơn 0 ngày').max(3650, 'Thời hạn tối đa 3650 ngày'),
     codePrefix: z
       .string()
@@ -81,6 +82,13 @@ export const templateSchema = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    // Loại bàn phải khớp khu vực có bàn (bàn lỗ = Pocket; bàn líp, 3C = Carom), tránh ghi chú trái với điều kiện
+    if (v.tableTypes.length) {
+      const need = [...new Set(v.tableTypes.map((t) => TABLE_TYPE_AREA[t]))].sort().join();
+      if (need !== v.applicableAreas.filter((a) => a !== 'LOUNGE').sort().join()) {
+        ctx.addIssue({ code: 'custom', path: ['tableTypes'], message: 'Loại bàn không khớp với khu vực áp dụng' });
+      }
+    }
     // TC-M25-03/05: PERCENT 1–100 và bắt buộc trần giảm; FIXED > 0, không có trần
     if (v.discountType === 'PERCENT') {
       if (v.discountValue <= 0 || v.discountValue > 100) ctx.addIssue({ code: 'custom', path: ['discountValue'], message: 'Giảm theo % phải từ 1 đến 100' });

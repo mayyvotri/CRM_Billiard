@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { getClockStaff } from '../../api/attendance'
 import type { ClockStaff } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
-import { assignRosterStaff, getWeekBoard, publishRosterWeek, unassignRosterStaff } from '../../api/roster'
+import { assignRosterStaff, getWeekBoard, publishRosterWeek, setSignupOpen, unassignRosterStaff } from '../../api/roster'
 import type { SignupSlot, WeekBoard, WeekShift } from '../../api/roster'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
@@ -13,12 +13,14 @@ import WeekGrid, { ChangeCountdown } from '../staff/WeekGrid'
 import { addDays, dayMonth, fmtDuration, weekdayOf } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Banner, CancelBtn, Modal } from './adminUi'
+import { Banner, CancelBtn, FilterChips, Modal, Tabs } from './adminUi'
 import { genericError } from './adminUiUtils'
 
 // Màn "Xếp lịch tuần" (lịch tuần – Đợt 4, 23/12/2026): chủ quán + quản lý (shift.manage).
-// - Mặc định tuần sau: thứ 2 – thứ 7 nhân viên tự đăng ký, chủ nhật quản lý xếp người vào chỗ còn trống, bỏ / đổi người, rồi "Chốt lịch tuần"
+// - Mở / khoá đăng ký (29/12/2026): nhân viên chỉ tự đăng ký được khi quản lý mở; xếp người thì lúc nào cũng được.
+// - Mặc định tuần này (nhân viên đăng ký), bấm mũi tên để xếp trước tuần sau: quản lý xếp người vào chỗ còn trống, bỏ / đổi người, rồi "Chốt lịch tuần"
 //   (báo cho mọi người có ca). Xem / sửa được cả tuần đang làm (thay người nghỉ) tới trước giờ bắt đầu ca.
+// - Chia tab (30/12/2026): Lịch tuần (chọn tuần, lọc theo ca, chốt lịch) · Duyệt đổi ca (cả nhường ca) · Duyệt làm 2 ca. Nút mở / khoá đăng ký luôn ở trên cùng.
 // - Máy chủ kiểm tra lại mọi luật (còn chỗ, trùng giờ…); màn này chỉ gợi ý trước (vd làm mờ người trùng giờ).
 
 type Props = {
@@ -29,6 +31,9 @@ type Props = {
 type Pick = { shift: WeekShift; slot: SignupSlot; date: string }
 type Remove = { shift: WeekShift; person: SignupSlot['taken'][number]; positionName: string; date: string }
 
+type Tab = 'week' | 'swap' | 'double'
+const shiftKey = (s: { templateId?: string; name: string }) => s.templateId ?? s.name
+
 const card = 'rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm'
 const primaryBtn = 'flex cursor-pointer items-center justify-center gap-space-xs rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary disabled:cursor-not-allowed disabled:opacity-60'
 const stepBtn = 'flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high'
@@ -36,15 +41,16 @@ const HOUR = 3_600_000
 const endMs = (s: WeekShift) => (s.endAt ? Date.parse(s.endAt) : Date.parse(s.startAt) + 8 * HOUR) // tới hết khách: coi như 8 tiếng
 const shiftTime = (s: WeekShift) => `${fmtTime(s.startAt)} – ${s.untilClose ? 'hết khách' : s.endAt ? fmtTime(s.endAt) : ''}`
 const STATUS_TEXT: Record<WeekBoard['signupStatus'], string> = {
-  NOT_OPEN: 'Chưa mở đăng ký (mở từ thứ 2 của tuần trước đó)',
-  OPEN: 'Nhân viên đang đăng ký (tới hết thứ 7)',
-  CLOSED: 'Đã khoá đăng ký: xếp người vào chỗ còn trống',
-  STARTED: 'Tuần đang làm: chỉ đổi được ca chưa bắt đầu',
+  NOT_OPEN: 'Chưa mở đăng ký',
+  OPEN: 'Đang mở đăng ký',
+  CLOSED: 'Đã khoá đăng ký',
+  PAST: 'Tuần đã qua',
+  UPCOMING: 'Chưa tới tuần này: quản lý xếp trước được',
 }
 
 export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
-  const [week, setWeek] = useState<string | undefined>(undefined) // undefined = tuần sau (máy chủ quyết định)
-  const board = useLoad(`rosterWeek-${week ?? 'next'}`, (s) => getWeekBoard(week, s), onLogout)
+  const [week, setWeek] = useState<string | undefined>(undefined) // undefined = tuần này (máy chủ quyết định)
+  const board = useLoad(`rosterWeek-${week ?? 'now'}`, (s) => getWeekBoard(week, s), onLogout)
   const staff = useLoad('clockStaff', getClockStaff, onLogout)
   const [fresh, setFresh] = useState<WeekBoard | null>(null)
   const data = fresh && fresh.weekStart === (week ?? board.data?.weekStart) ? fresh : board.data
@@ -53,6 +59,10 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
   const [remove, setRemove] = useState<Remove | null>(null)
   const [confirmPublish, setConfirmPublish] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [tab, setTab] = useState<Tab>('week')
+  const [only, setOnly] = useState<string | null>(null) // chỉ xem 1 ca, null = mọi ca
+  const [swaps, setSwaps] = useState<number | null>(null) // số đơn chờ duyệt, null = chưa tải xong
+  const [doubles, setDoubles] = useState<number | null>(null)
   useSocketEvent('roster:changed', () => {
     setFresh(null)
     board.reload()
@@ -88,118 +98,155 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
     setWeek(addDays(data.weekStart, n * 7))
   }
 
-  // Tuần sau: luôn vẽ khung bảng, kể cả khi chưa nhập số người
-  const nextWeek = data?.signupStatus === 'OPEN' || data?.signupStatus === 'CLOSED'
+  const canSetSignup = !!data?.canSetSignup
+  const signupOpen = data?.signupStatus === 'OPEN'
   const label = (s: WeekShift, date: string) => `${s.name} ${weekdayOf(date).toLowerCase()} ${dayMonth(date)}`
+  const refresh = () => {
+    setFresh(null)
+    board.reload()
+  }
+  // Các ca trong tuần để lọc, xếp theo giờ bắt đầu; ca đang lọc không có trong tuần này thì hiện hết
+  const kinds = [...new Map((data?.days ?? []).flatMap((d) => d.shifts).sort((a, b) => fmtTime(a.startAt).localeCompare(fmtTime(b.startAt))).map((s) => [shiftKey(s), s.name] as const))]
+  const shown = kinds.some(([k]) => k === only) ? only : null
+  const days = (data?.days ?? []).map((d) => ({ ...d, shifts: shown ? d.shifts.filter((s) => shiftKey(s) === shown) : d.shifts }))
+  const missingOf = (key: string) => (data?.days ?? []).flatMap((d) => d.shifts).filter((s) => shiftKey(s) === key && !s.started).reduce((n, s) => n + s.slots.reduce((m, sl) => m + sl.left, 0), 0)
   return (
     <AdminLayout page="rosterWeek" user={user} onNavigate={onNavigate} onLogout={onLogout}>
-      <div className="flex w-full flex-col gap-space-lg pb-space-xl">
-        <div className="flex flex-wrap items-end justify-between gap-space-md">
-          <div>
-            <h1 className="text-headline-lg tracking-tight text-on-surface">Xếp lịch tuần</h1>
-            <p className="mt-1 max-w-3xl text-body-sm text-on-surface-variant">
-              Thứ 2 – thứ 7 nhân viên tự đăng ký lịch tuần sau, chủ nhật sắp xếp lại, thêm người vào chỗ còn trống rồi bấm "Chốt lịch tuần" để báo cho mọi người. Mỗi lần xếp hoặc bỏ ai, người đó nhận thông báo.
-            </p>
-          </div>
-          <button type="button" onClick={() => onNavigate('rosterSetup')} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-4 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
-            <Icon name="tune" size={18} /> Thiết lập ca
-          </button>
-        </div>
-
-        {data && (
+      <div className="flex w-full flex-col gap-space-md pb-space-xl">
+        <div className="flex flex-wrap items-center justify-between gap-space-sm">
+          <h1 className="text-headline-lg tracking-tight text-on-surface">Xếp lịch tuần</h1>
           <div className="flex flex-wrap items-center gap-space-sm">
-            <button type="button" aria-label="Tuần trước" onClick={() => go(-1)} className={stepBtn}>
-              <Icon name="chevron_left" size={20} />
+            {data && canSetSignup && (
+              <div role="group" aria-label="Đăng ký lịch của nhân viên" className="flex flex-wrap items-center gap-space-sm">
+                <span className={`rounded-full px-3 py-1 text-caption font-semibold ${signupOpen ? 'bg-emerald-500/15 text-emerald-300' : 'bg-surface-container text-on-surface'}`}>{STATUS_TEXT[data.signupStatus]}</span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run(() => setSignupOpen(data.weekStart, !signupOpen), () => (signupOpen ? 'Đã khoá đăng ký. Ca đã đăng ký giữ nguyên.' : 'Đã mở đăng ký và báo cho nhân viên.'))}
+                  className={signupOpen ? 'flex cursor-pointer items-center justify-center gap-space-xs rounded-lg bg-surface-container-high px-4 py-2 text-body-sm font-semibold text-on-surface disabled:opacity-60' : primaryBtn}
+                >
+                  <Icon name={signupOpen ? 'lock' : 'lock_open'} size={18} /> {signupOpen ? 'Khoá đăng ký' : 'Mở đăng ký'}
+                </button>
+              </div>
+            )}
+            <button type="button" onClick={() => onNavigate('rosterSetup')} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-4 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
+              <Icon name="tune" size={18} /> Thiết lập ca
             </button>
-            <p className="min-w-40 text-center text-body-lg font-bold text-on-surface">
-              {dayMonth(data.weekStart)} – {dayMonth(data.weekEnd)}
-            </p>
-            <button type="button" aria-label="Tuần sau" onClick={() => go(1)} className={stepBtn}>
-              <Icon name="chevron_right" size={20} />
-            </button>
-            <span className="rounded-full bg-surface-container px-3 py-1 text-caption font-semibold text-on-surface">{STATUS_TEXT[data.signupStatus]}</span>
           </div>
-        )}
+        </div>
+        <Tabs
+          label="Xếp lịch tuần"
+          value={tab}
+          items={[
+            { key: 'week', text: 'Lịch tuần' },
+            { key: 'swap', text: 'Duyệt đổi ca', count: swaps ?? 0 },
+            { key: 'double', text: 'Duyệt làm 2 ca', count: doubles ?? 0 },
+          ]}
+          onChange={(key) => {
+            setTab(key)
+            setMsg(null)
+          }}
+        />
+
         <Banner msg={board.error} />
         {msg && (
           <p role={msg.bad ? 'alert' : 'status'} className={`rounded-xl px-space-md py-2 text-body-sm ${msg.bad ? 'bg-error-container/60 text-on-error-container' : 'bg-emerald-500/15 text-on-surface'}`}>
             {msg.text}
           </p>
         )}
-        {!data && !board.error && (
+        {!data && !board.error && tab === 'week' && (
           <p role="status" className="text-body-sm text-on-surface-variant">
             Đang tải…
           </p>
         )}
 
-        <DoubleReview
-          onLogout={onLogout}
-          onChanged={() => {
-            setFresh(null)
-            board.reload()
-          }}
-        />
-        <SwapReview
-          onLogout={onLogout}
-          onChanged={() => {
-            setFresh(null)
-            board.reload()
-          }}
-        />
-        {data && (
-          <section aria-label="Tổng hợp tuần" className={`${card} flex flex-wrap items-center justify-between gap-space-md`}>
-            <div className="space-y-1">
-              <p className={`text-body-lg font-bold ${data.summary.missing ? 'text-error' : 'text-on-surface'}`}>
-                {data.summary.slots === 0 ? 'Tuần này chưa có ca nào' : data.summary.missing ? `Còn ${data.summary.missing} chỗ trống` : 'Đã đủ người mọi ca'}
-              </p>
-              <p className="text-caption text-on-surface-variant">
-                {data.summary.filled}/{data.summary.slots} chỗ đã có người
-                {data.published && ` · Đã chốt lúc ${fmtTime(data.published.at)} ${dayMonth(data.published.at.slice(0, 10))}${data.published.by ? ` bởi ${data.published.by}` : ''}`}
-              </p>
-            </div>
-            {data.signupStatus !== 'STARTED' && data.summary.slots > 0 && (
-              <button type="button" disabled={busy} onClick={() => setConfirmPublish(true)} className={primaryBtn}>
-                <Icon name="send" size={18} /> {data.published ? 'Chốt lại và báo cập nhật' : 'Chốt lịch tuần'}
-              </button>
+        {/* Luôn giữ trong trang (chỉ ẩn) để đếm số đơn chờ trên tab */}
+        <div hidden={tab !== 'swap'} className="space-y-space-md">
+          <SwapReview onLogout={onLogout} onPending={setSwaps} onChanged={refresh} />
+          {swaps === 0 && <p className={`${card} text-center text-body-sm text-on-surface-variant`}>Không có đơn đổi ca hay nhường ca nào chờ duyệt.</p>}
+        </div>
+        <div hidden={tab !== 'double'} className="space-y-space-md">
+          <DoubleReview onLogout={onLogout} onPending={setDoubles} onChanged={refresh} />
+          {doubles === 0 && <p className={`${card} text-center text-body-sm text-on-surface-variant`}>Không có ai xin làm 2 ca trong ngày.</p>}
+        </div>
+
+        {tab === 'week' && data && (
+          <>
+            <section aria-label="Tổng hợp tuần" className="flex flex-wrap items-center justify-between gap-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
+              <div className="flex items-center gap-space-sm">
+                <button type="button" aria-label="Tuần trước" onClick={() => go(-1)} className={stepBtn}>
+                  <Icon name="chevron_left" size={20} />
+                </button>
+                <p className="min-w-32 text-center text-body-lg font-bold text-on-surface">
+                  {dayMonth(data.weekStart)} – {dayMonth(data.weekEnd)}
+                </p>
+                <button type="button" aria-label="Tuần sau" onClick={() => go(1)} className={stepBtn}>
+                  <Icon name="chevron_right" size={20} />
+                </button>
+              </div>
+              <div className="min-w-40 flex-1">
+                <p className={`text-body-sm font-bold ${data.summary.missing ? 'text-error' : 'text-on-surface'}`}>
+                  {data.summary.slots === 0 ? 'Tuần này chưa có ca nào' : data.summary.missing ? `Còn ${data.summary.missing} chỗ trống` : 'Đã đủ người mọi ca'}
+                </p>
+                <p className="text-caption text-on-surface-variant">
+                  {data.summary.filled}/{data.summary.slots} chỗ đã có người
+                  {data.published && ` · Đã chốt lúc ${fmtTime(data.published.at)} ${dayMonth(data.published.at.slice(0, 10))}${data.published.by ? ` bởi ${data.published.by}` : ''}`}
+                </p>
+              </div>
+              {data.signupStatus !== 'PAST' && data.summary.slots > 0 && (
+                <button type="button" disabled={busy} onClick={() => setConfirmPublish(true)} className={primaryBtn}>
+                  <Icon name="send" size={18} /> {data.published ? 'Chốt lại và báo cập nhật' : 'Chốt lịch tuần'}
+                </button>
+              )}
+            </section>
+
+            {kinds.length > 1 && (
+              <FilterChips<string | null>
+                label="Lọc theo ca"
+                value={shown}
+                onChange={setOnly}
+                items={[{ key: null, text: 'Tất cả' }, ...kinds.map(([key, text]) => ({ key, text, note: missingOf(key) ? `thiếu ${missingOf(key)}` : null }))]}
+              />
             )}
-          </section>
-        )}
 
-        {data && data.summary.slots === 0 && (
-          <p className={`${card} text-center text-body-sm text-on-surface-variant`}>
-            {data.signupStatus === 'NOT_OPEN' || data.signupStatus === 'STARTED'
-              ? 'Tuần này không có lịch tạo từ ca mẫu.'
-              : 'Chưa có ô nào để đăng ký: vào Thiết lập ca, thêm vị trí rồi nhập số người cần cho từng ca.'}
-          </p>
-        )}
+            {data.summary.slots === 0 && (
+              <p className={`${card} text-center text-body-sm text-on-surface-variant`}>
+                {!data.planned
+                  ? 'Tuần này không có lịch tạo từ ca mẫu.'
+                  : 'Chưa có ô nào để đăng ký: vào Thiết lập ca, thêm vị trí rồi nhập số người cần cho từng ca.'}
+              </p>
+            )}
 
-        {data && (data.summary.slots > 0 || nextWeek) && (
-          <WeekGrid
-            label="Bảng lịch tuần"
-            days={data.days}
-            baseRows={data.summary.slots === 0 ? data.templates : undefined}
-            pickLabel="Xếp người vào"
-            canPick={(s) => !s.started && !busy}
-            onPick={(shift, slot, date) => setPick({ shift, slot, date })}
-            personFooter={(t, s, sl, date) => (
-              <span className="mt-1 flex items-end justify-between gap-1 text-caption text-on-surface-variant">
-                <span>
-                  {t.source === 'MANAGER' ? 'Quản lý xếp' : 'Tự đăng ký'}
-                  <ChangeCountdown until={t.changeUntil}>{(left) => <span className="block font-semibold text-on-surface">Còn đổi được {left}</span>}</ChangeCountdown>
-                </span>
-                {!s.started && (
-                  <button
-                    type="button"
-                    aria-label={`Bỏ ${t.fullName ?? 'nhân viên'} khỏi ${label(s, date)}`}
-                    onClick={() => setRemove({ shift: s, person: t, positionName: sl.positionName, date })}
-                    className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-surface-container-high hover:text-error"
-                  >
-                    <Icon name="close" size={16} />
-                  </button>
+            {(data.summary.slots > 0 || data.planned) && (
+              <WeekGrid
+                compact
+                label="Bảng lịch tuần"
+                days={days}
+                baseRows={data.summary.slots === 0 ? data.templates : undefined}
+                pickLabel="Xếp người vào"
+                canPick={(s) => !s.started && !busy}
+                onPick={(shift, slot, date) => setPick({ shift, slot, date })}
+                personFooter={(t, s, sl, date) => (
+                  <span className="flex items-end justify-between gap-1 text-caption text-on-surface-variant">
+                    <span>
+                      {t.source === 'MANAGER' ? 'Quản lý xếp' : 'Tự đăng ký'}
+                      <ChangeCountdown until={t.changeUntil}>{(left) => <span className="block font-semibold text-on-surface">Còn đổi được {left}</span>}</ChangeCountdown>
+                    </span>
+                    {!s.started && (
+                      <button
+                        type="button"
+                        aria-label={`Bỏ ${t.fullName ?? 'nhân viên'} khỏi ${label(s, date)}`}
+                        onClick={() => setRemove({ shift: s, person: t, positionName: sl.positionName, date })}
+                        className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-surface-container-high hover:text-error"
+                      >
+                        <Icon name="close" size={16} />
+                      </button>
+                    )}
+                  </span>
                 )}
-              </span>
+              />
             )}
-          />
+          </>
         )}
       </div>
 
@@ -207,7 +254,7 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
         <PickStaff
           pick={pick}
           board={data}
-          staff={staff.data ?? []}
+          staff={(staff.data ?? []).filter((u) => !u.isManager)} // quản lý không có lịch
           loading={!staff.data && !staff.error}
           busy={busy}
           onClose={() => setPick(null)}

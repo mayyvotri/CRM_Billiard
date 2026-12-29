@@ -11,6 +11,7 @@ import { sendAdjustmentApprovalOtpMail } from '../utils/mailer.js';
 import { maskPhone } from '../utils/phone.js';
 import { nextPointTransactionCode } from './campaign.service.js';
 import { notifySafe } from './notification.service.js';
+import { currentGap } from './reconciliation.service.js';
 import { syncTier } from './tier.service.js';
 import { REASON_LABELS } from './point-adjustment.service.js';
 
@@ -20,7 +21,8 @@ import { REASON_LABELS } from './point-adjustment.service.js';
 // - Nguyên tắc 4 mắt: người gửi không tự duyệt / từ chối yêu cầu của mình.
 //   Ngoại lệ: đề xuất từ đối soát sổ cái (M22, source = RECONCILIATION) do Boss tạo từ sai lệch hệ thống phát hiện.
 // Duyệt: cập nhật có điều kiện PENDING → APPROVED trong transaction → hai người duyệt cùng lúc chỉ ghi sổ 1 lần.
-//   MANUAL: ghi ADJUSTMENT + đổi số dư ví. RECONCILIATION: ghi ADJUSTMENT bổ sung sổ cái cho khớp ví, KHÔNG đổi số dư ví.
+//   MANUAL: ghi ADJUSTMENT + đổi số dư ví. RECONCILIATION: ghi ADJUSTMENT bổ sung sổ cái cho khớp ví, KHÔNG đổi số dư ví;
+//   mức lệch tính lại lúc duyệt nên duyệt trễ hoặc trùng đề xuất cũng không làm sổ cái lệch.
 
 export const OTP_THRESHOLD = 500;
 export const SMALL_BATCH_MAX = 100;
@@ -204,19 +206,26 @@ async function verifyOtp(r, actor, otp, now) {
   return rec;
 }
 
-// Ghi sổ cho 1 yêu cầu trong transaction (đã qua kiểm tra quyền / OTP)
-async function applyInTransaction(id, actor, requestId, session, now) {
+// Ghi sổ cho 1 yêu cầu trong transaction (đã qua kiểm tra quyền / OTP).
+// maxPoints: mức |điểm| lớn nhất người duyệt được ghi (đề xuất đối soát tính lại có thể vượt ngưỡng OTP / lô nhỏ).
+async function applyInTransaction(id, actor, requestId, session, now, maxPoints = Infinity) {
   const r = await PointAdjustmentRequest.findOneAndUpdate(
     { _id: id, status: 'PENDING_APPROVAL' },
     { $set: { status: 'APPROVED', reviewedBy: actor.id, reviewedAt: now } },
     { returnDocument: 'after', session },
   );
   if (!r) throw new AppError('INVALID_STATE', 'Yêu cầu đã được xử lý', [{ field: 'id', reason: 'ALREADY_REVIEWED' }]);
+  const requestedPoints = r.points;
   let customer;
   if (r.source === 'RECONCILIATION') {
     // Bổ sung sổ cái cho khớp số dư ví; ví không đổi
-    customer = await Customer.findOne({ _id: r.customerId, status: { $in: LIVE } }).session(session);
+    // Chạm vào hồ sơ khách (updatedAt) để 2 lượt duyệt cùng lúc cho 1 khách phải chờ nhau, không cùng ghi 1 mức lệch
+    customer = await Customer.findOneAndUpdate({ _id: r.customerId, status: { $in: LIVE } }, { $set: { updatedAt: new Date() } }, { returnDocument: 'after', session });
     if (!customer) throw new AppError('INVALID_STATE', 'Hồ sơ khách không còn hoạt động', [{ field: 'customer', reason: 'CUSTOMER_NOT_ACTIVE' }]);
+    const gap = await currentGap(customer, session);
+    if (gap === 0) throw new AppError('INVALID_STATE', 'Sổ cái đã khớp số dư ví, không cần điều chỉnh nữa', [{ field: 'points', reason: 'ALREADY_BALANCED' }]);
+    if (Math.abs(gap) > maxPoints) throw new AppError('INVALID_STATE', 'Mức lệch đã thay đổi, hãy từ chối và tạo đề xuất mới', [{ field: 'points', reason: 'GAP_CHANGED', currentGap: gap }]);
+    r.points = gap;
   } else {
     customer = await Customer.findOneAndUpdate(
       { _id: r.customerId, status: { $in: LIVE }, ...(r.points < 0 ? { pointBalance: { $gte: -r.points } } : {}) },
@@ -260,7 +269,7 @@ async function applyInTransaction(id, actor, requestId, session, now) {
         action: 'POINT_ADJUST_APPROVE',
         entityType: 'PointAdjustmentRequest',
         entityId: r._id,
-        before: { status: 'PENDING_APPROVAL' },
+        before: { status: 'PENDING_APPROVAL', points: requestedPoints },
         after: { status: 'APPROVED', points: r.points, transactionCode: tx.transactionCode, customerCode: customer.customerCode, source: r.source },
         requestId,
       },
@@ -298,7 +307,7 @@ export async function approveRequest(id, { otp }, { actor, requestId }, now = ne
   const otpRec = requiresOtp(r0.points) ? await verifyOtp(r0, actor, otp, now) : null;
   let result;
   await mongoose.connection.transaction(async (session) => {
-    result = await applyInTransaction(id, actor, requestId, session, now);
+    result = await applyInTransaction(id, actor, requestId, session, now, otpRec ? Infinity : OTP_THRESHOLD - 1);
     if (otpRec) await VerificationCode.updateOne({ _id: otpRec._id }, { $set: { usedAt: now } }, { session });
   });
   await notifyApproved(result);
@@ -360,10 +369,10 @@ export async function bulkApproveSmall({ actor, requestId }, now = new Date()) {
     try {
       let result;
       await mongoose.connection.transaction(async (session) => {
-        result = await applyInTransaction(r._id, actor, requestId, session, now);
+        result = await applyInTransaction(r._id, actor, requestId, session, now, SMALL_BATCH_MAX);
       });
       await notifyApproved(result);
-      approved.push({ id: r._id.toString(), points: r.points, customerCode: result.customer.customerCode });
+      approved.push({ id: r._id.toString(), points: result.r.points, customerCode: result.customer.customerCode });
     } catch (err) {
       skipped.push({ id: r._id.toString(), reason: err instanceof AppError ? (err.details?.[0]?.reason ?? err.code) : 'ERROR' });
     }

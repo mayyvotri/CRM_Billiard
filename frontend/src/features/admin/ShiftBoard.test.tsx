@@ -72,13 +72,15 @@ describe('Lịch & Chấm công (chủ quán)', () => {
         return b.allowDouble ? ok(shift) : HttpResponse.json({ success: false, error: { code: 'INVALID_STATE', message: 'Lê Mai đã có ca trong ngày này', details: [{ reason: 'DOUBLE_SHIFT' }] } }, { status: 409 })
       }),
     )
+    server.use(http.get('/api/v1/attendance/staff', () => ok([...clockStaff, { id: 's3', fullName: 'Võ Phát', employeeCode: null, position: null, isManager: false, device: null }])))
     const { user } = renderPage()
     await user.click(await screen.findByRole('button', { name: 'Xếp ca' }))
     const dlg = screen.getByRole('dialog', { name: 'Xếp ca làm việc' })
     await user.click(await within(dlg).findByRole('checkbox', { name: /Lê Mai/ }))
     await user.click(within(dlg).getByRole('button', { name: 'Lưu ca' }))
     expect(await within(dlg).findByRole('alert')).toHaveTextContent('Lê Mai đã có ca trong ngày này')
-    const other = within(dlg).getByRole('checkbox', { name: /Nguyễn Quân/ })
+    expect(within(dlg).queryByRole('checkbox', { name: /Nguyễn Quân/ })).not.toBeInTheDocument() // quản lý không có lịch
+    const other = within(dlg).getByRole('checkbox', { name: /Võ Phát/ })
     await user.click(other)
     expect(within(dlg).getByRole('button', { name: 'Lưu ca' })).toBeInTheDocument()
     await user.click(other)

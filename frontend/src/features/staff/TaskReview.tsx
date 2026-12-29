@@ -5,14 +5,14 @@ import { Icon } from '../../components/Icon'
 import { useAction } from '../../hooks/useAction'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { Banner } from '../admin/adminUi'
+import { Banner, CancelBtn, Modal, ReviewCard } from '../admin/adminUi'
 import { inputCls } from '../admin/adminUiUtils'
 import { fmtTime } from '../customer/format'
 import { Notice, Pill } from './taskUi'
 import { dayMonth, fmtVnd } from './workFormat'
 
 // Nhiệm vụ chờ đánh giá (Dashboard quản lý + Quản lý nhiệm vụ): chọn % hoàn thành → thưởng × % vào lương, 0% = huỷ thưởng;
-// yêu cầu làm lại khi còn ca; đồng ý / không đồng ý khi nhân viên báo khách đông không làm kịp.
+// mỗi việc 1 card nhỏ, bấm vào mở chi tiết (30/12/2026); yêu cầu làm lại khi còn ca; đồng ý / không đồng ý khi nhân viên báo khách đông không làm kịp.
 const btn = 'inline-flex min-h-10 cursor-pointer items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-body-sm font-semibold disabled:cursor-wait disabled:opacity-60'
 const primary = `${btn} bg-primary text-on-primary`
 const plain = `${btn} bg-surface-container text-on-surface hover:bg-surface-container-high`
@@ -22,43 +22,69 @@ export default function TaskReview({ onLogout, onPending, onChanged }: { onLogou
   const { data, error, reload } = useLoad('taskReview', getTaskBoard, onLogout)
   useSocketEvent('task:changed', reload)
   const [notice, setNotice] = useState<string | null>(null)
+  const [openId, setOpenId] = useState<string | null>(null)
   const rows = data?.open.flatMap((t) => t.takers.filter((x) => x.status === 'REPORTED' || x.status === 'EXCUSE').map((x) => ({ t, x }))) ?? []
+  const opened = rows.find(({ t, x }) => `${t.id}-${x.id}` === openId) // đã xử lý ở nơi khác → chi tiết tự tắt
   const todo = rows.filter((r) => !r.x.mine).length
   useEffect(() => {
     if (data) onPending?.(todo)
   }, [data, todo, onPending])
   if (!error && !notice && !rows.length) return null
   return (
-    <section aria-label="Nhiệm vụ chờ đánh giá" className="space-y-space-sm rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
-      <div className="flex items-center gap-space-sm">
-        <h2 className="text-headline-sm text-on-surface">Nhiệm vụ chờ đánh giá</h2>
-        {todo > 0 && <Pill tone="bad">{todo} cần xem</Pill>}
-      </div>
-      <Banner msg={error} />
-      <Notice text={notice} />
-      <ul className="divide-y divide-surface-container">
-        {rows.map(({ t, x }) => (
-          <ReviewRow
-            key={`${t.id}-${x.id}`}
-            t={t}
-            x={x}
-            onLogout={onLogout}
-            onDone={(text) => {
-              setNotice(text)
-              reload()
-              onChanged?.()
-            }}
-          />
-        ))}
-      </ul>
-    </section>
+    <>
+      <section aria-label="Nhiệm vụ chờ đánh giá" className="space-y-space-sm rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
+        <div className="flex items-center gap-space-sm">
+          <h2 className="text-headline-sm text-on-surface">Nhiệm vụ chờ đánh giá</h2>
+          {todo > 0 && <Pill tone="bad">{todo} cần xem</Pill>}
+        </div>
+        <Banner msg={error} />
+        <Notice text={notice} />
+        <ul className="grid gap-space-sm sm:grid-cols-2 xl:grid-cols-3">
+          {rows.map(({ t, x }) => (
+            <ReviewCard
+              key={`${t.id}-${x.id}`}
+              name={x.fullName ?? 'Nhân viên'}
+              label={`Xem chi tiết: ${x.fullName ?? 'Nhân viên'}: ${t.name}`}
+              lines={[t.name, whenOf(t, x)]}
+              tags={
+                <>
+                  {x.status === 'EXCUSE' ? <Pill tone="warn">Không làm kịp</Pill> : t.reward > 0 && <Pill tone="good">Thưởng {fmtVnd(t.reward)}</Pill>}
+                  {x.mine && <Pill tone="mute">Của bạn</Pill>}
+                </>
+              }
+              onOpen={() => {
+                setNotice(null)
+                setOpenId(`${t.id}-${x.id}`)
+              }}
+            />
+          ))}
+        </ul>
+      </section>
+      {/* Ngoài thẻ: nền mờ của thẻ làm hộp thoại bị nhốt bên trong */}
+      {opened && (
+        <TaskDetail
+          key={openId}
+          {...opened}
+          onLogout={onLogout}
+          onClose={() => setOpenId(null)}
+          onDone={(text) => {
+            setNotice(text)
+            setOpenId(null)
+            reload()
+            onChanged?.()
+          }}
+        />
+      )}
+    </>
   )
 }
 
 const PERCENTS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 0]
 type Mode = 'redo' | 'refuse'
 
-function ReviewRow({ t, x, onDone, onLogout }: { t: TaskItem; x: Taker; onDone: (text: string) => void; onLogout: () => void }) {
+const whenOf = (t: TaskItem, x: Taker) => [t.shift && `${t.shift.name} ${dayMonth(t.shift.date)}`, x.reportedAt && `báo lúc ${fmtTime(x.reportedAt)}`].filter(Boolean).join(' · ')
+
+function TaskDetail({ t, x, onClose, onDone, onLogout }: { t: TaskItem; x: Taker; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
   const { busy, error, setError, run } = useAction(onLogout)
   const [mode, setMode] = useState<Mode | null>(null)
   const [percent, setPercent] = useState(100)
@@ -81,19 +107,19 @@ function ReviewRow({ t, x, onDone, onLogout }: { t: TaskItem; x: Taker; onDone: 
     setMode(m)
   }
   return (
-    <li aria-label={`${who}: ${t.name}`} className="space-y-space-sm py-space-md">
-      <div className="flex flex-wrap items-center justify-between gap-space-sm">
-        <div>
-          <p className="text-body-sm font-bold text-on-surface">
-            {who} · {t.name}
-          </p>
-          <p className="text-caption text-on-surface-variant">
-            {t.shift && `${t.shift.name} ${dayMonth(t.shift.date)}`}
-            {x.reportedAt && ` · báo lúc ${fmtTime(x.reportedAt)}`}
-          </p>
-        </div>
-        {excuse ? <Pill tone="warn">Không làm kịp</Pill> : t.reward > 0 && <Pill tone="good">Thưởng {fmtVnd(t.reward)}</Pill>}
-      </div>
+    <Modal
+      title={`${who}: ${t.name}`}
+      subtitle={whenOf(t, x)}
+      icon="task_alt"
+      iconCls="bg-primary-container text-on-primary"
+      onClose={onClose}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!x.mine && (mode || !excuse) && !busy) send()
+      }}
+      footer={<CancelBtn onClose={onClose} label="Đóng" />}
+    >
+      {(excuse || t.reward > 0) && <div>{excuse ? <Pill tone="warn">Không làm kịp</Pill> : <Pill tone="good">Thưởng {fmtVnd(t.reward)}</Pill>}</div>}
       {excuse && <p className="text-body-sm text-on-surface">Lý do: {x.excuseReason}</p>}
       <Banner msg={error} />
       {x.mine ? (
@@ -142,6 +168,6 @@ function ReviewRow({ t, x, onDone, onLogout }: { t: TaskItem; x: Taker; onDone: 
           )}
         </div>
       )}
-    </li>
+    </Modal>
   )
 }

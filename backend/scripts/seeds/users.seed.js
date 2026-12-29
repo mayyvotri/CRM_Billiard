@@ -7,7 +7,7 @@ import { DAY, DEMO_PREFIX, HOUR, MINUTE, UPSERT } from './_helpers.js';
 import { storeFilter } from '../../src/utils/tenant.js';
 
 // Dữ liệu mẫu cho module Users – M32 Tài khoản nhân viên (UC-08, UC-09).
-// 8 tài khoản nội bộ giả, đủ trạng thái hiển thị trên bảng:
+// 9 tài khoản nội bộ giả, đủ trạng thái hiển thị trên bảng:
 //   presence ON_SHIFT (trong ca mở) / ONLINE (có phiên mới) / OFFLINE / LOCKED (có lý do khóa),
 //   mẫu quyền BOSS / STAFF / MANAGER, tài khoản đang dùng mật khẩu tạm (phải đổi lần đầu),
 //   tài khoản có ma trận quyền tùy chỉnh (thu hồi + cấp thêm).
@@ -22,6 +22,16 @@ export const DEMO_EMAIL_DOMAIN = '@demo.diemhen.vn';
 export const DEMO_PASSWORD = 'Demo@12345';
 export const DEMO_TEMP_PASSWORD = 'Tam@12345';
 export const DEMO_LOGIN_OTP = '246810'; // mã OTP của nhân viên không có email, hiệu lực 10 phút sau khi chạy seed
+/**
+ * Id của các vai nhân viên mẫu (huy, quan, thinh, mai…). `staff` = bảng vai → email tài khoản THẬT (--staff);
+ * vai không có trong bảng dùng tài khoản mẫu @demo.diemhen.vn.
+ */
+export async function staffIdsOf(keys, staff) {
+  const emailOf = Object.fromEntries(keys.map((k) => [k, staff?.[k] ?? `${k}${DEMO_EMAIL_DOMAIN}`]));
+  const users = await User.find({ email: { $in: Object.values(emailOf) } }, { email: 1 }).lean();
+  const byEmail = new Map(users.map((u) => [u.email, u._id]));
+  return Object.fromEntries(keys.filter((k) => byEmail.has(emailOf[k])).map((k) => [k, byEmail.get(emailOf[k])]));
+}
 const DEMO_SHIFT_NAME = `${DEMO_PREFIX}Ca tối (nhân viên mẫu)`;
 const DEVICE = {
   posMac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36',
@@ -77,6 +87,11 @@ export function demoStaff(now) {
       code: 'NV-9008', template: 'STAFF', role: 'STAFF', fullName: 'Bùi Gia Bảo (mẫu)', email: null,
       phone: '0390090008', position: 'Phục vụ thử việc', state: 'OFFLINE', otp: true, createdDaysAgo: 0,
     },
+    {
+      // Đồng nghiệp của Huy: cùng ca, đổi / nhường ca, nhiệm vụ 2 người (quản lý Quân không có lịch làm việc, 30/12/2026)
+      code: 'NV-9009', template: 'STAFF', role: 'STAFF', fullName: 'Lý Hoài An (mẫu)', email: `an${DEMO_EMAIL_DOMAIN}`,
+      phone: '0390090009', position: 'Phục vụ & Sàn Pocket', state: 'OFFLINE', createdDaysAgo: 60,
+    },
   ].map((s) => ({ ...s, createdAt: new Date(now - s.createdDaysAgo * DAY) }));
 }
 
@@ -87,7 +102,7 @@ const NO_EMAIL_PHONES = ['0390090008'];
 
 export default {
   name: 'users',
-  description: 'M32: 8 tài khoản nhân viên mẫu (trong ca / online / offline / đã khóa / mật khẩu tạm / chờ quét mã OTP, không email / quyền tùy chỉnh / Boss phụ; 4 tài khoản quầy + 3 nhân viên, 1 là quản lý)',
+  description: 'M32: 9 tài khoản nhân viên mẫu (trong ca / online / offline / đã khóa / mật khẩu tạm / chờ quét mã OTP, không email / quyền tùy chỉnh / Boss phụ; 4 tài khoản quầy + 4 nhân viên, 1 là quản lý)',
   dependsOn: [],
 
   async seed({ now }) {

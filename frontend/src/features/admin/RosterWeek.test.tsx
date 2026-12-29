@@ -18,7 +18,8 @@ const board = (over: Partial<WeekBoard> = {}): WeekBoard => ({
   weekStart: '2026-12-28',
   weekEnd: '2027-01-03',
   signupStatus: 'CLOSED',
-  opensAt: '2026-12-20T17:00:00.000Z',
+  canSetSignup: true,
+  planned: true,
   published: null,
   summary: { slots: 5, filled: 2, missing: 3 },
   days: [
@@ -59,27 +60,33 @@ beforeEach(() => {
     http.get('/api/v1/roster/double-shifts', () => ok([])),
   )
 })
-const renderPage = (user: Record<string, unknown> = BOSS) => {
-  render(<RosterWeek user={user as never} onNavigate={vi.fn()} onLogout={vi.fn()} />)
+const renderPage = (user: Record<string, unknown> = BOSS, onNavigate = vi.fn()) => {
+  render(<RosterWeek user={user as never} onNavigate={onNavigate} onLogout={vi.fn()} />)
   return userEvent.setup()
 }
 
 describe('Xếp lịch tuần', () => {
-  it('hiện tuần sau, số chỗ trống, người tự đăng ký / quản lý xếp; mỗi chỗ thiếu là 1 ô +', async () => {
+  it('nút góc phải mở Thiết lập ca (không còn mục trong menu)', async () => {
+    const onNavigate = vi.fn()
+    const user = renderPage(BOSS, onNavigate)
+    await user.click(await screen.findByRole('button', { name: /Thiết lập ca/ }))
+    expect(onNavigate).toHaveBeenCalledWith('rosterSetup')
+  })
+
+  it('hiện tuần này, số chỗ trống, người tự đăng ký / quản lý xếp; chỗ thiếu gộp 1 nút', async () => {
     renderPage()
     expect(await screen.findByText('Còn 3 chỗ trống')).toBeInTheDocument()
     expect(screen.getByText('28/12 – 03/01')).toBeInTheDocument()
-    expect(screen.getByText('Đã khoá đăng ký: xếp người vào chỗ còn trống')).toBeInTheDocument()
     const table = screen.getByRole('table', { name: 'Bảng lịch tuần' })
     const toi = within(table).getByRole('list', { name: 'Ca tối thứ 2 28/12' })
     const mai = within(toi).getAllByRole('listitem')[0]
-    expect(mai).toHaveTextContent('Lê MaiQuầy16:00 – 23:00Tự đăng ký')
+    expect(mai).toHaveTextContent('Lê MaiQuầyTự đăng ký')
     expect(mai).toHaveTextContent('Còn đổi được') // mới đăng ký, còn trong 10 phút
     const khuya = within(table).getByRole('list', { name: 'Ca khuya thứ 2 28/12' })
-    expect(khuya).toHaveTextContent('Võ PhátQuầy22:00 – hết kháchQuản lý xếp')
+    expect(khuya).toHaveTextContent('Võ PhátQuầyQuản lý xếp')
     expect(khuya).not.toHaveTextContent('Còn đổi được')
-    expect(within(toi).getAllByRole('button', { name: /^Xếp người vào Chạy khu/ })).toHaveLength(3)
-    expect(weeks).toEqual([null]) // mặc định tuần sau do máy chủ chọn
+    expect(within(toi).getByRole('button', { name: /^Xếp người vào Chạy khu/ })).toHaveTextContent('thiếu 3')
+    expect(weeks).toEqual([null]) // mặc định tuần này do máy chủ chọn
   })
 
   it('xếp người: danh sách gợi ý làm mờ người trùng giờ, ẩn người đã trong ca; chọn → gửi đúng ca / người / vị trí', async () => {
@@ -91,7 +98,7 @@ describe('Xếp lịch tuần', () => {
       }),
     )
     const user = renderPage()
-    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Chạy khu – Ca tối thứ 2 28/12 (chỗ 1)' }))
+    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Chạy khu – Ca tối thứ 2 28/12 (thiếu 3)' }))
     const dlg = screen.getByRole('dialog', { name: 'Xếp người vào ca' })
     const list = await within(dlg).findByRole('list', { name: 'Chọn nhân viên' })
     expect(within(list).queryByText('Lê Mai')).not.toBeInTheDocument() // đã trong ca tối
@@ -111,7 +118,7 @@ describe('Xếp lịch tuần', () => {
     })
     server.use(http.post('/api/v1/roster/week/shifts/s0/staff', async ({ request }) => ((body = await request.json()), ok(board(), 201))))
     const user = renderPage()
-    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Quầy – Ca sáng thứ 2 28/12' }))
+    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Quầy – Ca sáng thứ 2 28/12 (thiếu 1)' }))
     await user.click(await screen.findByRole('button', { name: 'Chọn Lê Mai' }))
     expect(screen.getByText(/Đã có ca trong ngày này/)).toBeInTheDocument()
     expect(body).toBeUndefined()
@@ -156,22 +163,64 @@ describe('Xếp lịch tuần', () => {
       ),
     )
     const user = renderPage()
-    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Chạy khu – Ca tối thứ 2 28/12 (chỗ 1)' }))
+    await user.click(await screen.findByRole('button', { name: 'Xếp người vào Chạy khu – Ca tối thứ 2 28/12 (thiếu 3)' }))
     await user.click(await screen.findByRole('button', { name: 'Chọn Đặng Huy' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('đã có ca trùng giờ')
     await waitFor(() => expect(weeks.length).toBe(2))
   })
 
-  it('chuyển tuần → hỏi đúng tuần; tuần đang làm: ca đã bắt đầu không có nút đổi', async () => {
+  it('chuyển tuần → hỏi đúng tuần; tuần đã qua: ca đã bắt đầu không có nút đổi', async () => {
     const user = renderPage()
     await screen.findByText('Còn 3 chỗ trống')
-    current = board({ weekStart: '2026-12-21', weekEnd: '2026-12-27', signupStatus: 'STARTED' })
+    current = board({ weekStart: '2026-12-21', weekEnd: '2026-12-27', signupStatus: 'PAST', canSetSignup: false, planned: false })
     current.days[0].shifts[0] = { ...current.days[0].shifts[0], started: true }
     await user.click(screen.getByRole('button', { name: 'Tuần trước' }))
     await waitFor(() => expect(weeks).toEqual([null, '2026-12-21']))
-    expect(await screen.findByText('Tuần đang làm: chỉ đổi được ca chưa bắt đầu')).toBeInTheDocument()
+    expect(await screen.findByText('21/12 – 27/12')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Bỏ Lê Mai/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Chốt lịch/ })).not.toBeInTheDocument()
+  })
+
+  it('mở / khoá đăng ký: gửi đúng tuần; tuần khác không có nút', async () => {
+    current = board({ signupStatus: 'NOT_OPEN' })
+    const sent: unknown[] = []
+    server.use(
+      http.put('/api/v1/roster/week/signup', async ({ request }) => {
+        const body = (await request.json()) as { open: boolean }
+        sent.push(body)
+        current = board({ signupStatus: body.open ? 'OPEN' : 'CLOSED' })
+        return ok(current)
+      }),
+    )
+    const user = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Mở đăng ký' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Đã mở đăng ký và báo cho nhân viên')
+    await user.click(screen.getByRole('button', { name: 'Khoá đăng ký' }))
+    expect(await screen.findByRole('button', { name: 'Mở đăng ký' })).toBeInTheDocument()
+    expect(sent).toEqual([{ weekStart: '2026-12-28', open: true }, { weekStart: '2026-12-28', open: false }])
+    current = board({ weekStart: '2027-01-04', weekEnd: '2027-01-10', signupStatus: 'UPCOMING', canSetSignup: false })
+    await user.click(screen.getByRole('button', { name: 'Tuần sau' }))
+    await screen.findByText('04/01 – 10/01')
+    expect(screen.queryByRole('button', { name: /đăng ký$/ })).not.toBeInTheDocument()
+  })
+
+  it('lọc theo ca: chỉ hiện hàng của ca đó, nút ghi số chỗ thiếu; tab Duyệt làm 2 ca và Duyệt đổi ca tách riêng, ghi số đơn', async () => {
+    const shift = { id: 's9', name: 'Ca tối', startAt: '2027-01-02T09:00:00.000Z', endAt: '2027-01-02T16:00:00.000Z', untilClose: false }
+    server.use(http.get('/api/v1/roster/double-shifts', () => ok([{ user: { id: 'u3', fullName: 'Đặng Huy' }, shift, sameDay: [], requestedAt: '2026-12-29T00:00:00.000Z' }])))
+    const user = renderPage()
+    const table = await screen.findByRole('table', { name: 'Bảng lịch tuần' })
+    expect(within(table).getAllByRole('rowheader')).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: /^Ca tối.*thiếu 3$/ }))
+    expect(within(table).getAllByRole('rowheader').map((r) => r.textContent)).toEqual(['Ca tối16:00 – 23:00'])
+    await user.click(screen.getByRole('button', { name: 'Tất cả' }))
+    expect(within(table).getAllByRole('rowheader')).toHaveLength(2)
+    expect(screen.queryByRole('region', { name: 'Duyệt làm 2 ca trong ngày' })).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('tab', { name: /^Duyệt làm 2 ca.*1$/ }))
+    expect(screen.getByRole('region', { name: 'Duyệt làm 2 ca trong ngày' })).toHaveTextContent('Đặng Huy')
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Duyệt đổi ca' }))
+    expect(screen.getByText('Không có đơn đổi ca hay nhường ca nào chờ duyệt.')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Duyệt làm 2 ca trong ngày' })).not.toBeInTheDocument()
   })
 
   it('quản lý (tài khoản nhân viên có shift.manage) mở được, menu có "Xếp lịch tuần"', async () => {

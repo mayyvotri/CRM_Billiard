@@ -7,16 +7,17 @@ import { Shift } from '../models/Shift.js';
 import { User } from '../models/User.js';
 import { emitToStoreStaff } from '../sockets/emitter.js';
 import { AppError } from '../utils/AppError.js';
+import { isShiftManager } from '../utils/permissions.js';
 import { currentStoreId, storeFilter } from '../utils/tenant.js';
 import { LATE_GRACE_MINUTES, PAY_GRACE_MINUTES, reviewersOf } from './attendance.service.js';
 import { notifySafe } from './notification.service.js';
-import { endOf, slotLabel } from './roster.service.js';
+import { endOf, releaseManagers, slotLabel } from './roster.service.js';
 
 // Xin đến trễ (28/12/2026):
 // - Nhân viên chọn ca + giờ sẽ đến, gửi trước giờ vào ca. Còn dưới 6 tiếng → vẫn nhận nhưng gắn nhãn "Báo gấp".
 // - Trễ tối đa 2 tiếng: có phép ngay. Hơn 2 tiếng: phải có quản lý / chủ quán duyệt.
-// - Quản lý ca trước chọn người ở lại hỗ trợ (chỉ nhận thông báo, quản lý đã trao đổi riêng); không xếp được → chuyển quản lý
-//   của ca này: chọn người hoặc tự sắp xếp / chấp nhận thiếu người.
+// - Quản lý chọn người ca trước ở lại hỗ trợ (chỉ nhận thông báo, quản lý đã trao đổi riêng); không xếp được → nhờ quản lý khác
+//   + chủ quán: chọn người hoặc tự sắp xếp / chấp nhận thiếu người. Quản lý không có lịch nên báo mọi quản lý (30/12/2026).
 // - Vào ca, giờ công và báo "đã đến" cho người ở lại nằm ở attendance.service.js.
 
 const MINUTE = 60 * 1000;
@@ -55,25 +56,17 @@ const invalid = (message, reason) => new AppError('INVALID_STATE', message, [{ r
 
 function assertEmployee(actor) {
   if (actor.role !== 'STAFF' || (actor.staffType ?? 'EMPLOYEE') !== 'EMPLOYEE') throw new AppError('FORBIDDEN', 'Chỉ tài khoản nhân viên mới xin đến trễ');
+  if (isShiftManager(actor)) throw new AppError('FORBIDDEN', 'Quản lý không có lịch làm việc nên không cần xin đến trễ');
 }
 
 /**
- * Người cần được báo. outgoing = quản lý đang làm ca trước; incoming = quản lý của chính ca này + chủ quán.
- * Hôm đó không có quản lý ca trước → báo thẳng nhóm incoming.
+ * Người cần được báo. Quản lý không có lịch làm việc (30/12/2026) nên không chọn theo ca:
+ * outgoing = mọi quản lý (quán chưa có quản lý → chủ quán); incoming (chuyển tiếp, quá giờ chưa đến) = quản lý + chủ quán.
  */
 async function managersOf(r, side) {
   const all = await reviewersOf(r.userId);
-  const start = new Date(r.startAt);
-  const shifts = await Shift.find({ staffIds: { $in: all.map((u) => u._id) }, scheduledBy: { $ne: null }, startAt: { $gt: new Date(start - DAY), $lt: new Date(start.getTime() + DAY) } }).lean();
-  const on = (test) => all.filter((u) => shifts.some((s) => has(s, u._id) && test(s)));
-  if (side === 'outgoing') {
-    const before = on((s) => !same(s._id, r.shiftId) && startOf(s) < start && endOf(s) >= start - NEAR_END_MS);
-    if (before.length) return before;
-  }
-  const team = on((s) => same(s._id, r.shiftId) || (startOf(s) >= start - NEAR_END_MS && startOf(s) <= new Date(r.arriveAt)));
-  const bosses = all.filter((u) => u.role === 'BOSS');
-  const list = [...new Map([...team, ...bosses].map((u) => [String(u._id), u])).values()];
-  return list.length ? list : all;
+  const managers = all.filter((u) => u.role !== 'BOSS');
+  return side === 'outgoing' && managers.length ? managers : all;
 }
 async function tellManagers(r, side, title, message, except = null) {
   for (const m of await managersOf(r, side)) if (!same(m._id, except)) await tell(m._id, r, title, message, 'APPROVAL');
@@ -307,14 +300,14 @@ export async function assignCover(id, { userId, shiftId }, ctx, now = new Date()
   return listLateReviews(ctx.actor, now);
 }
 
-/** POST /roster/late/:id/escalate: ca trước không có ai ở lại được → chuyển quản lý của ca này sắp xếp. */
+/** POST /roster/late/:id/escalate: ca trước không có ai ở lại được → nhờ quản lý khác / chủ quán sắp xếp. */
 export async function escalateLate(id, { note }, ctx, now = new Date()) {
   const r = await findOpen(id, 'APPROVED', ctx.actor, now);
-  if (r.escalatedAt) throw invalid('Đơn này đã chuyển cho quản lý ca sau rồi', 'ALREADY_ESCALATED');
+  if (r.escalatedAt) throw invalid('Đơn này đã báo quản lý khác và chủ quán rồi', 'ALREADY_ESCALATED');
   await move(r, { escalatedAt: now, escalateNote: note || null }, ctx, 'LATE_ESCALATE', { escalated: true });
   await tellManagers(
     r, 'incoming', `${r.urgent ? 'Báo gấp: ' : ''}Cần bạn sắp xếp người thay`,
-    `${await nameOfUser(r.userId)} đến lúc ${hhmm(r.arriveAt)} (${label(r)}), ca trước không có ai ở lại được.${note ? ` Ghi chú: ${note}.` : ''} Hãy sắp xếp trong ca của bạn.`, ctx.actor.id,
+    `${await nameOfUser(r.userId)} đến lúc ${hhmm(r.arriveAt)} (${label(r)}), ca trước không có ai ở lại được.${note ? ` Ghi chú: ${note}.` : ''} Hãy sắp xếp trong ca đó.`, ctx.actor.id,
   );
   changed();
   return listLateReviews(ctx.actor, now);
@@ -331,7 +324,10 @@ export async function settleLate(id, { note }, ctx, now = new Date()) {
 
 /** Mỗi 5 phút, từng quán: báo quản lý khi quá giờ xin mà chưa đến, đóng đơn quá hạn. Không chạy khi test. */
 export function startLateRequestJob() {
-  const tick = () => forEachStore(() => refreshLate()).catch((err) => console.error('[xin đến trễ] Lỗi:', err?.message ?? err));
+  const tick = () => forEachStore(async () => {
+    await releaseManagers(); // người vừa thành quản lý: rút khỏi các ca chưa bắt đầu
+    await refreshLate();
+  }).catch((err) => console.error('[xin đến trễ] Lỗi:', err?.message ?? err));
   const timer = setInterval(tick, JOB_MS);
   timer.unref();
   setTimeout(tick, 40 * 1000).unref();

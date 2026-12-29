@@ -38,6 +38,8 @@ const SKIP_LABEL: Record<string, string> = {
   INSUFFICIENT_POINTS: 'không đủ số dư',
   CUSTOMER_NOT_ACTIVE: 'khách không còn hoạt động',
   ALREADY_REVIEWED: 'đã được xử lý',
+  ALREADY_BALANCED: 'sổ cái đã khớp ví',
+  GAP_CHANGED: 'mức lệch đã thay đổi',
 }
 
 const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${fmtPoints(Math.abs(n))}`
@@ -438,6 +440,8 @@ function approveError(err: unknown) {
     }
     const reason = (err.details[0] as { reason?: string } | undefined)?.reason
     if (reason === 'ALREADY_REVIEWED') return 'Yêu cầu đã được người khác xử lý.'
+    if (reason === 'ALREADY_BALANCED') return 'Sổ cái đã khớp số dư ví, không cần điều chỉnh nữa. Hãy từ chối yêu cầu này.'
+    if (reason === 'GAP_CHANGED') return 'Mức lệch đã thay đổi và vượt ngưỡng duyệt. Hãy từ chối rồi tạo đề xuất mới từ màn Đối soát.'
     if (reason === 'SELF_APPROVAL') return 'Bạn không thể tự duyệt yêu cầu do chính mình gửi.'
   }
   return genericError(err)
@@ -463,7 +467,7 @@ function RequestCard({ r, now, onOpenCustomer, onReject, onApproved, onError }: 
     setErr(null)
     try {
       const res = await approveAdjustment(r.id, undefined, newKey())
-      onApproved(`Đã duyệt ${signed(r.points)} điểm cho ${r.customer?.customerCode ?? 'khách'} (${res.transactionCode}). Số dư mới: ${fmtPoints(res.pointBalance)}.`)
+      onApproved(`Đã duyệt ${signed(res.request.points)} điểm cho ${r.customer?.customerCode ?? 'khách'} (${res.transactionCode}). Số dư mới: ${fmtPoints(res.pointBalance)}.`)
     } catch (e) {
       setBusy(false)
       const msg = approveError(e)
@@ -539,7 +543,7 @@ function OtpCard({ r, now, threshold, onOpenCustomer, onReject, onApproved, onEr
     setErr(null)
     try {
       const res = await approveAdjustment(r.id, otp, newKey())
-      onApproved(`Đã ký duyệt ${signed(r.points)} điểm cho ${r.customer?.customerCode ?? 'khách'} (${res.transactionCode}). Số dư mới: ${fmtPoints(res.pointBalance)}.`)
+      onApproved(`Đã ký duyệt ${signed(res.request.points)} điểm cho ${r.customer?.customerCode ?? 'khách'} (${res.transactionCode}). Số dư mới: ${fmtPoints(res.pointBalance)}.`)
     } catch (e2) {
       setBusy(false)
       if (e2 instanceof ApiError && e2.code === 'VALIDATION_ERROR' && e2.details[0]?.field === 'body.otp') setOtpErr(String(e2.details[0].message))

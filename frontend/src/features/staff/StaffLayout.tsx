@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { clearTokens } from '../../api/client'
 import { Icon } from '../../components/Icon'
 import { COMING_SOON } from '../customer/format'
 import { ComingSoonModal } from '../customer/CustomerLayout'
@@ -8,8 +10,9 @@ import type { RailItem } from '../customer/CustomerRail'
 import LiquidBackground from '../customer/LiquidBackground'
 import NotificationBell from '../customer/NotificationBell'
 import type { AdminPage } from '../admin/AdminLayout'
+import ChangePasswordDialog from '../admin/ChangePasswordDialog'
 import { adminNotificationTarget } from '../admin/adminUiUtils'
-import { isShiftManager, isStaffManager, workspaceOfUser } from './workspace'
+import { isShiftManager, isStaffManager, NOT_FOR_MANAGER, workspaceOfUser } from './workspace'
 import type { Workspace } from './workspace'
 
 // Khung màn nhân viên quầy. 21/12/2026: MỌI màn của nhân viên (hội viên, quà, giao dịch điểm, thông báo, hồ sơ…)
@@ -61,7 +64,6 @@ const EMPLOYEE_GROUPS: NavGroup[] = [
       { label: 'Chấm công', icon: 'fingerprint', page: 'myAttendance' },
       { label: 'Lịch làm việc', icon: 'calendar_month', page: 'mySchedule' },
       { label: 'Đăng ký lịch', icon: 'event_available', page: 'shiftSignup' },
-      { label: 'Đổi ca', icon: 'swap_horiz', page: 'shiftSwap' },
       { label: 'Nhiệm vụ', icon: 'task_alt', page: 'myTasks' },
     ],
   },
@@ -89,7 +91,7 @@ const railOf = (groups: NavGroup[]): RailItem<AdminPage>[] =>
       .map((it, i) => ({ label: it.label, icon: it.icon, page: it.page, popup: !!it.soon, group: i === 0 ? g.title : undefined })),
   )
 
-// Quản lý (nhân viên có quyền shift.manage): menu nhân viên + nhóm "Quản lý" (xếp ca, bảng công, duyệt công, đổi máy chấm công,
+// Quản lý (nhân viên có quyền shift.manage): menu nhân viên (bỏ Lịch làm việc, Đăng ký lịch, Nhiệm vụ) + nhóm "Quản lý" (xếp ca, bảng công, duyệt công, đổi máy chấm công,
 // Wi-Fi của quán; có staff.manage thì thêm Tài khoản nhân viên),
 // mục đầu thành "Dashboard quản lý", chữ dưới tên quán thành "Quản lý"
 function managerNav(staffAccounts: boolean) {
@@ -99,13 +101,13 @@ function managerNav(staffAccounts: boolean) {
     items: [
       { label: 'Quản lý chấm công', icon: 'manage_history', page: 'shiftBoard' },
       { label: 'Xếp lịch tuần', icon: 'event_note', page: 'rosterWeek' },
-      { label: 'Thiết lập ca', icon: 'tune', page: 'rosterSetup' },
       { label: 'Quản lý nhiệm vụ', icon: 'assignment', page: 'taskBoard' },
+      { label: 'Lương nhân viên', icon: 'request_quote', page: 'payroll' },
       ...(staffAccounts ? [{ label: 'Tài khoản nhân viên', icon: 'manage_accounts', page: 'staff' as const }] : []),
     ],
   }
   const groups = [
-    { ...first, items: first.items.map((i) => (i.page === 'employeeDashboard' ? { ...i, label: 'Dashboard quản lý' } : i)) },
+    { ...first, items: first.items.filter((i) => !i.page || !NOT_FOR_MANAGER.includes(i.page)).map((i) => (i.page === 'employeeDashboard' ? { ...i, label: 'Dashboard quản lý' } : i)) },
     manage,
     ...rest,
   ]
@@ -285,6 +287,13 @@ function Header({
   searchMessage?: string | null
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [pwOpen, setPwOpen] = useState(false) // hộp thoại đổi mật khẩu
+  const [pwDone, setPwDone] = useState<string | null>(null)
+  useEffect(() => {
+    if (!pwDone) return
+    const timer = window.setTimeout(() => setPwDone(null), 5000)
+    return () => window.clearTimeout(timer)
+  }, [pwDone])
   const [q, setQ] = useState('')
   const menuRef = useRef<HTMLDivElement>(null)
 
@@ -355,7 +364,7 @@ function Header({
             onNavigate={(target) => {
               if (target === 'rewards') onNavigate('rewards')
             }}
-            // Quản lý: đơn chờ duyệt / cảnh báo điện thoại chấm công → Quản lý chấm công; đổi ca → Đổi ca / Xếp lịch tuần
+            // Quản lý: đơn chờ duyệt / cảnh báo điện thoại chấm công → Quản lý chấm công; đổi ca → Lịch làm việc / Xếp lịch tuần
             onOpenItem={
               workspaceOfUser(user) === 'employee'
                 ? (n) => {
@@ -403,6 +412,18 @@ function Header({
                 <button
                   type="button"
                   role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    setPwOpen(true)
+                  }}
+                  className="flex cursor-pointer items-center gap-space-sm rounded-lg px-space-sm py-space-xs text-body-sm text-on-surface hover:bg-surface-container-high"
+                >
+                  <Icon name="key" size={18} />
+                  Đổi mật khẩu
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   onClick={onLogout}
                   className="flex cursor-pointer items-center gap-space-sm rounded-lg px-space-sm py-space-xs text-body-sm text-error hover:bg-error-container hover:text-on-error-container"
                 >
@@ -414,6 +435,29 @@ function Header({
           </div>
         </div>
       </div>
+      {/* Portal: header có backdrop-blur nên position: fixed bên trong sẽ bị giới hạn trong header */}
+      {pwOpen &&
+        createPortal(
+          <ChangePasswordDialog
+            onClose={() => setPwOpen(false)}
+            onAuthError={() => {
+              clearTokens()
+              onLogout()
+            }}
+            onDone={(msg) => {
+              setPwOpen(false)
+              setPwDone(msg)
+            }}
+          />,
+          document.body,
+        )}
+      {pwDone &&
+        createPortal(
+          <div role="status" className="animate-slide-down fixed right-4 bottom-4 z-50 rounded-lg bg-inverse-surface px-4 py-3 text-body-sm text-inverse-on-surface shadow-lg">
+            {pwDone}
+          </div>,
+          document.body,
+        )}
     </header>
   )
 }

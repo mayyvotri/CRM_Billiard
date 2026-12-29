@@ -2,9 +2,12 @@ import { CountUp } from '../../components/CountUp'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
+import { getDayBoard } from '../../api/attendance'
 import { getDashboard } from '../../api/reports'
 import type { Dashboard, DashboardActivity, DashboardCampaign, DashboardQuery, DashboardRange, DashboardTopCustomer } from '../../api/reports'
 import { Icon } from '../../components/Icon'
+import { useLoad } from '../../hooks/useLoad'
+import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, fmtDate, fmtPoints, fmtTime, tierLabel, txMeta, vnDateKey } from '../customer/format'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
@@ -12,7 +15,7 @@ import type { AdminPage } from './AdminLayout'
 // Màn M30 Dashboard quản trị (UC-54), Boss. Theo quyết định của người dùng:
 // - Kỳ có dữ liệu → bố cục Stitch "Tổng Quan Dashboard Quản Trị Boss" (52c0937fb1b0456396ff875b468fe0af)
 // - Kỳ rỗng (isEmpty) → bố cục Stitch "Admin Dashboard (Refined Gradient UI)" (d5a2b3b9a0b34ec0a759df8ea2fcf2db)
-// - Doanh thu / hoá đơn / biểu đồ doanh thu / khu vực / ca: chưa có module hoá đơn → hiện 0 / trạng thái trống, KHÔNG số liệu giả
+// - Doanh thu / hoá đơn KHÔNG hiện ở đây (28/12/2026): KiotViet đã tính. Dashboard chỉ nói về khách hàng và nhân viên.
 // - Tìm nhanh ⌘K, Xuất báo cáo, thao tác nhanh: "Sắp ra mắt"
 
 export const AUTO_REFRESH_MS = 30_000
@@ -148,8 +151,8 @@ export default function BossDashboard({ user, onLogout, onNavigate = () => {} }:
           </div>
         )}
 
-        {data && data.isEmpty && <EmptyDashboard data={data} />}
-        {data && !data.isEmpty && <FullDashboard data={data} />}
+        {data && data.isEmpty && <EmptyDashboard data={data} onLogout={logout} onOpenShifts={() => onNavigate('shiftBoard')} />}
+        {data && !data.isEmpty && <FullDashboard data={data} onLogout={logout} onOpenShifts={() => onNavigate('shiftBoard')} />}
       </div>
     </AdminLayout>
   )
@@ -201,10 +204,6 @@ function FilterBar({
               )
             })}
           </div>
-          <div className="hidden h-6 w-px bg-surface-container-highest sm:block" />
-          {/* Khu vực / ca: cần module hoá đơn (UC-17) và ca làm (UC-70) */}
-          <LockedSelect label="Lọc theo khu vực" text="Tất cả khu vực (Pocket & Carom)" />
-          <LockedSelect label="Lọc theo ca" text="Toàn ngày (tất cả ca)" />
         </div>
         <div className="flex items-center gap-2 self-end lg:self-auto">
           <button
@@ -273,21 +272,6 @@ function FilterBar({
   )
 }
 
-function LockedSelect({ label, text }: { label: string; text: string }) {
-  return (
-    <div className="relative" title="Sắp ra mắt: cần dữ liệu hóa đơn và ca làm việc">
-      <select
-        aria-label={label}
-        disabled
-        className="h-10 cursor-not-allowed appearance-none rounded-xl bg-surface-container-low pr-8 pl-3.5 text-body-sm font-medium text-on-surface-variant"
-      >
-        <option>{text}</option>
-      </select>
-      <Icon name="expand_more" size={18} className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-outline" />
-    </div>
-  )
-}
-
 // ---------------- Trạng thái có dữ liệu ----------------
 
 function Hero({ name, data }: { name: string; data: Dashboard }) {
@@ -345,8 +329,53 @@ function Hero({ name, data }: { name: string; data: Dashboard }) {
   )
 }
 
-function FullDashboard({ data }: { data: Dashboard }) {
-  const { customers, points, revenue } = data
+// Nhân viên hôm nay: số liệu từ bảng chấm công trong ngày (cùng nguồn với "Lịch & Chấm công")
+function StaffToday({ onLogout, onOpen, className = 'xl:col-span-7' }: { onLogout: () => void; onOpen: () => void; className?: string }) {
+  const [today] = useState(() => vnDateKey(new Date()))
+  const board = useLoad(`boss-board-${today}`, (s) => getDayBoard(today, s), onLogout)
+  useSocketEvent('attendance:changed', board.reload)
+  useSocketEvent('roster:changed', board.reload)
+  const s = board.data?.summary
+  const working = board.data?.rows.filter((r) => r.status === 'WORKING') ?? []
+  const tiles = [
+    { label: 'Đang làm', value: s?.working, alert: false },
+    { label: 'Chưa vào ca / Vắng', value: s?.notIn, alert: !!s?.notIn },
+    { label: 'Đi trễ', value: s?.late, alert: !!s?.late },
+    { label: 'Quên tan ca', value: s?.missingOut, alert: !!s?.missingOut },
+  ]
+  return (
+    <section aria-label="Nhân viên hôm nay" className={`flex flex-col rounded-2xl bg-surface-container-lowest p-6 shadow-sm ${className}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-headline-sm font-bold text-on-surface">Nhân Viên Hôm Nay</h2>
+        <button type="button" onClick={onOpen} className="flex cursor-pointer items-center gap-1 text-body-sm font-semibold text-primary hover:underline">
+          Lịch &amp; Chấm công
+          <Icon name="arrow_forward" size={16} />
+        </button>
+      </div>
+      {board.error && (
+        <p role="alert" className="mt-3 text-body-sm text-error">
+          {board.error}
+        </p>
+      )}
+      <dl className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+        {tiles.map((x) => (
+          <div key={x.label} className="rounded-xl bg-surface-container-low p-3">
+            <dt className="text-caption text-on-surface-variant">{x.label}</dt>
+            <dd className={`mt-1 text-headline-sm font-bold ${x.alert ? 'text-error' : 'text-on-surface'}`}>{x.value ?? '–'}</dd>
+          </div>
+        ))}
+      </dl>
+      {board.data && (
+        <p className="mt-4 text-body-sm text-on-surface-variant">
+          {working.length > 0 ? `Đang trong ca: ${working.map((r) => r.staff.fullName ?? 'Tài khoản đã xoá').join(', ')}.` : 'Hiện chưa có ai chấm công vào ca.'}
+        </p>
+      )}
+    </section>
+  )
+}
+
+function FullDashboard({ data, onLogout, onOpenShifts }: { data: Dashboard; onLogout: () => void; onOpenShifts: () => void }) {
+  const { customers, points } = data
   const compare = data.period.range === 'today' ? 'so với hôm qua' : 'so với kỳ trước'
   // Tăng trưởng hội viên = khách mới / số khách đầu kỳ
   const base = customers.total - customers.new
@@ -375,20 +404,7 @@ function FullDashboard({ data }: { data: Dashboard }) {
         </StatCard>
       </section>
 
-      <section aria-label="Chỉ số tài chính và điểm" className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <MiniCard label="Doanh thu thực nhận" icon="payments" tone="bg-emerald-50 text-emerald-700">
-          <div className="mt-2 text-kpi-number font-bold text-on-surface">
-            <CountUp value={revenue.total} format={fmtPoints} />
-            <span className="text-headline-sm font-semibold">đ</span>
-          </div>
-          <NoInvoiceNote available={revenue.available} />
-        </MiniCard>
-        <MiniCard label="Số lượng hóa đơn" icon="receipt_long" tone="bg-sky-50 text-sky-700">
-          <div className="mt-2 text-kpi-number font-bold text-on-surface">
-            <CountUp value={revenue.invoiceCount} format={fmtPoints} /> <span className="text-headline-sm font-medium text-on-surface-variant">hóa đơn</span>
-          </div>
-          <NoInvoiceNote available={revenue.available} />
-        </MiniCard>
+      <section aria-label="Chỉ số điểm" className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2">
         <MiniCard label="Điểm phát hành" icon="loyalty" tone="bg-amber-50 text-amber-700">
           <div className="mt-2 text-kpi-number font-bold text-amber-600" data-testid="points-issued">
             +<CountUp value={points.issued} format={fmtPoints} /> <span className="text-headline-sm font-medium">điểm</span>
@@ -411,31 +427,7 @@ function FullDashboard({ data }: { data: Dashboard }) {
       </section>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <Panel
-          className="xl:col-span-8"
-          title="Biến động Doanh thu & Khách hàng theo giờ"
-          subtitle="Khung giờ hoạt động từ 08:00 đến 23:00"
-        >
-          <EmptyChart height="h-[260px]" icon="show_chart" />
-        </Panel>
-        <Panel className="xl:col-span-4" title="Cơ cấu Doanh Thu & Hóa Đơn" subtitle="Tỷ trọng đóng góp theo từng mảng kinh doanh" small>
-          <div className="relative my-4 flex items-center justify-center">
-            <svg viewBox="0 0 120 120" className="h-40 w-40" aria-hidden="true">
-              <circle cx="60" cy="60" r="46" fill="none" stroke="var(--color-surface-container)" strokeWidth="16" />
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-              <span className="text-[11px] font-medium text-on-surface-variant uppercase">Tổng thực thu</span>
-              <span className="text-body-semibold font-bold text-on-surface">{fmtVnd(revenue.total)}</span>
-            </div>
-          </div>
-          <p className="border-t border-surface-container pt-2 text-center text-caption text-on-surface-variant">Chưa có dữ liệu hóa đơn để chia cơ cấu.</p>
-        </Panel>
-      </div>
-
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <Panel className="xl:col-span-7" title="Hiệu Suất: Pocket vs Carom" subtitle="So sánh doanh số giờ chơi theo khu vực">
-          <EmptyChart height="h-[200px]" icon="bar_chart" />
-        </Panel>
+        <StaffToday onLogout={onLogout} onOpen={onOpenShifts} />
         <CampaignCard campaigns={data.campaigns} />
       </div>
 
@@ -497,16 +489,6 @@ function MiniCard({ label, icon, tone, children }: { label: string; icon: string
   )
 }
 
-function NoInvoiceNote({ available }: { available: boolean }) {
-  if (available) return null
-  return (
-    <div className="mt-2 flex items-center gap-1 text-caption text-on-surface-variant">
-      <Icon name="schedule" size={14} className="text-outline" />
-      Chưa có hóa đơn
-    </div>
-  )
-}
-
 // % thay đổi so với kỳ trước; null → không có kỳ trước để so sánh
 function Trend({ value, label }: { value: number | null; label?: string }) {
   if (value === null) return <span className="text-on-surface-variant">Chưa có kỳ trước để so sánh</span>
@@ -520,38 +502,6 @@ function Trend({ value, label }: { value: number | null; label?: string }) {
       </span>
       {label && <span className="font-normal text-on-surface-variant">{label}</span>}
     </span>
-  )
-}
-
-function Panel({
-  title,
-  subtitle,
-  className = '',
-  small = false,
-  children,
-}: {
-  title: string
-  subtitle: string
-  className?: string
-  small?: boolean
-  children: ReactNode
-}) {
-  return (
-    <section aria-label={title} className={`flex flex-col rounded-2xl bg-surface-container-lowest p-6 shadow-sm ${className}`}>
-      <h2 className={small ? 'text-body-semibold font-bold text-on-surface' : 'text-headline-sm font-bold text-on-surface'}>{title}</h2>
-      <p className="mb-4 text-caption text-on-surface-variant">{subtitle}</p>
-      {children}
-    </section>
-  )
-}
-
-function EmptyChart({ height, icon }: { height: string; icon: string }) {
-  return (
-    <div className={`flex ${height} flex-col items-center justify-center gap-1 rounded-xl bg-surface-container-low/60 text-center`}>
-      <Icon name={icon} size={32} className="text-outline" />
-      <span className="text-body-sm font-medium text-on-surface">Chưa có dữ liệu hóa đơn</span>
-      <span className="max-w-xs text-caption text-on-surface-variant">Biểu đồ sẽ hiển thị khi hệ thống ghi nhận hóa đơn từ quầy POS.</span>
-    </div>
   )
 }
 
@@ -780,7 +730,7 @@ function RecentActivities({ items, generatedAt }: { items: DashboardActivity[]; 
 
 // ---------------- Trạng thái rỗng (Stitch "Admin Dashboard - Refined Gradient UI") ----------------
 
-function EmptyDashboard({ data }: { data: Dashboard }) {
+function EmptyDashboard({ data, onLogout, onOpenShifts }: { data: Dashboard; onLogout: () => void; onOpenShifts: () => void }) {
   const { setup } = data
   const steps = [
     {
@@ -795,7 +745,7 @@ function EmptyDashboard({ data }: { data: Dashboard }) {
     {
       done: setup.pos,
       title: 'Đồng bộ POS bàn Pocket / Carom',
-      text: 'Ghép nối phần mềm tính tiền của câu lạc bộ để tự động cập nhật doanh thu và thời lượng chơi.',
+      text: 'Ghép nối phần mềm tính tiền của câu lạc bộ để tự động tích điểm cho hội viên.',
       cta: 'Kết nối POS',
       icon: 'point_of_sale',
       badge: 'from-[#0F5132] via-[#0284C7] to-[#3B82F6]',
@@ -813,12 +763,12 @@ function EmptyDashboard({ data }: { data: Dashboard }) {
   ]
   return (
     <>
-      <section aria-label="Chỉ số tổng quan" className="stagger grid grid-cols-1 gap-space-lg sm:grid-cols-2 lg:grid-cols-4">
-        <EmptyKpi label="Doanh thu chu kỳ" value={<CountUp value={data.revenue.total} format={fmtPoints} />} unit="₫" icon="payments" note="Đang đợi giao dịch đầu tiên" tone="emerald" />
-        <EmptyKpi label="Hóa đơn trong kỳ" value={<CountUp value={data.revenue.invoiceCount} format={fmtPoints} />} unit="hóa đơn" icon="receipt_long" note="Chưa có hóa đơn từ quầy POS" tone="blue" />
+      <section aria-label="Chỉ số tổng quan" className="stagger grid grid-cols-1 gap-space-lg sm:grid-cols-2">
         <EmptyKpi label="Hội viên mới gia nhập" value={<CountUp value={data.customers.new} format={fmtPoints} />} unit="thành viên" icon="person_add" note="Chờ hội viên đầu tiên trong kỳ" tone="indigo" />
         <EmptyKpi label="Điểm thưởng đã cấp" value={<CountUp value={data.points.issued} format={fmtPoints} />} unit="điểm" icon="stars" note="Chưa có lịch sử tích điểm" tone="amber" />
       </section>
+
+      <StaffToday onLogout={onLogout} onOpen={onOpenShifts} className="" />
 
       <section
         aria-labelledby="empty-title"

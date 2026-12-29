@@ -5,10 +5,9 @@ import { PointAdjustmentRequest } from '../../src/models/PointAdjustmentRequest.
 import { Refund } from '../../src/models/Refund.js';
 import { RewardRedemption } from '../../src/models/RewardRedemption.js';
 import { Shift } from '../../src/models/Shift.js';
-import { User } from '../../src/models/User.js';
 import { DAY, DEMO_PREFIX, HOUR, MINUTE, UPSERT, demoCodeRegex } from './_helpers.js';
 import { demoId } from './pointAdjustments.seed.js';
-import { DEMO_EMAIL_DOMAIN } from './users.seed.js';
+import { staffIdsOf } from './users.seed.js';
 
 // Dữ liệu mẫu cho màn M36 "Dashboard nhân viên" (UC-B09), GET /staff/dashboard.
 // Nhân viên mẫu: NV-9002 "Lê Thị Mai (mẫu)" (module users) – đăng nhập mai@demo.diemhen.vn / Demo@12345.
@@ -23,7 +22,6 @@ import { DEMO_EMAIL_DOMAIN } from './users.seed.js';
 // (lượt đổi quà và yêu cầu "đã duyệt" chỉ để hiển thị, giống module redemptions / pointAdjustments).
 // Khoá: mã DEMO-SD-* (hóa đơn, hoàn tiền, voucher, lượt đổi quà), _id cố định de36… (ca, yêu cầu điểm).
 
-const STAFF_EMAIL = `mai${DEMO_EMAIL_DOMAIN}`;
 const CODE = (s) => `${DEMO_PREFIX}SD-${s}`;
 const SHIFT_ID = demoId('de36', 1);
 // Lịch tuần (TC-M36-20): ca đã kết hôm qua + 2 ca Boss đã xếp
@@ -105,10 +103,9 @@ export default {
   description: 'M36: ca đang mở, hóa đơn, việc cần làm và hoạt động của nhân viên mẫu NV-9002 (Lê Thị Mai)',
   dependsOn: ['users', 'customers', 'rewards', 'vouchers'],
 
-  async seed({ now, refs }) {
-    const staff = await User.findOne({ email: STAFF_EMAIL }, { _id: 1 });
-    if (!staff) throw new Error(`Không tìm thấy nhân viên mẫu ${STAFF_EMAIL} (module users)`);
-    const staffId = staff._id;
+  async seed({ now, refs, staff }) {
+    const { mai: staffId } = await staffIdsOf(['mai'], staff);
+    if (!staffId) throw new Error('Không tìm thấy tài khoản quầy (vai mai, module users)');
 
     // Ca đang mở 3h25m
     const shiftStart = new Date(now - (3 * HOUR + 25 * MINUTE));
@@ -286,8 +283,8 @@ export default {
     };
   },
 
-  async reset() {
-    const staff = await User.findOne({ email: STAFF_EMAIL }, { _id: 1 });
+  async reset({ staff } = {}) {
+    const { mai: staffId } = await staffIdsOf(['mai'], staff);
     const [rf, iv, cv, rd, rq, sh] = await Promise.all([
       Refund.deleteMany({ refundCode: demoCodeRegex('SD-') }),
       Invoice.deleteMany({ invoiceCode: demoCodeRegex('SD-') }),
@@ -296,8 +293,8 @@ export default {
       PointAdjustmentRequest.deleteMany({ _id: { $in: REQUEST_IDS } }),
       Shift.deleteMany({ _id: { $in: [SHIFT_ID, ...EXTRA_SHIFT_IDS] } }),
     ]);
-    const cu = staff
-      ? await Customer.updateMany({ customerCode: { $in: CREATED_BY_STAFF }, createdBy: staff._id }, { $set: { createdBy: null } })
+    const cu = staffId
+      ? await Customer.updateMany({ customerCode: { $in: CREATED_BY_STAFF }, createdBy: staffId }, { $set: { createdBy: null } })
       : { modifiedCount: 0 };
     return {
       'hóa đơn': iv.deletedCount,

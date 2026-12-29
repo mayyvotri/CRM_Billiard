@@ -2,8 +2,8 @@ import { CountUp } from '../../components/CountUp'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
-import { createChurnCampaign, getCustomerReport, getPointsReport, getReportSchedule, getRevenueReport } from '../../api/reports'
-import type { CustomerReport, Granularity, PointsReport, ReportFilters, ReportSchedule, RevenueBucket, RevenueReport, ServiceGroup } from '../../api/reports'
+import { createChurnCampaign, getCustomerReport, getPointsReport, getReportSchedule } from '../../api/reports'
+import type { CustomerReport, Granularity, PointsReport, ReportFilters, ReportSchedule } from '../../api/reports'
 import { Icon } from '../../components/Icon'
 import { fmtDate, fmtPoints, tierLabel, vnDateKey } from '../customer/format'
 import AdminLayout from './AdminLayout'
@@ -11,21 +11,16 @@ import type { AdminPage } from './AdminLayout'
 import { genericError } from './adminUiUtils'
 import { ExportDialog, ScheduleDialog } from './ReportCenterDialogs'
 
-// Màn M31 "Báo Cáo & Thống Kê Chuyên Sâu" (UC-55 → UC-59), chỉ Boss (report.full / report.export).
+// Màn M31 "Báo Cáo & Thống Kê Chuyên Sâu" (UC-56 → UC-59), chỉ Boss (report.full / report.export).
 // Thiết kế: Stitch d9d0cf22ee1a4e6cbdf072293e500812. Số liệu lấy hoàn toàn từ API (docs-api/reports.yaml);
-// phần không có nguồn dữ liệu (công suất lấp đầy bàn, IoT đèn bàn, cohort chi tiết) được bỏ, không bịa số.
+// doanh thu do KiotViet tính nên không hiện ở đây (bỏ 29/12/2026); phần không có nguồn dữ liệu (công suất lấp đầy bàn, IoT đèn bàn, cohort chi tiết) được bỏ, không bịa số.
 
-type Tab = 'revenue' | 'customers' | 'points'
+type Tab = 'customers' | 'points'
 type Period = 'thisMonth' | 'lastMonth' | 'last7' | 'last30' | 'custom'
-type Filters = { period: Period; from: string; to: string; granularity: Granularity; area: '' | 'POCKET' | 'CARAM' | 'LOUNGE'; shift: string; services: ServiceGroup[] }
-type Data = { tab: 'revenue'; d: RevenueReport } | { tab: 'customers'; d: CustomerReport } | { tab: 'points'; d: PointsReport }
+type Filters = { period: Period; from: string; to: string; granularity: Granularity; area: '' | 'POCKET' | 'CARAM' | 'LOUNGE' }
+type Data = { tab: 'customers'; d: CustomerReport } | { tab: 'points'; d: PointsReport }
 type Result = { key: string; data: Data | null; error: string | null }
 
-const ALL_SERVICES: ServiceGroup[] = ['TABLE', 'FNB', 'OTHER']
-const SERVICE_LABEL: Record<ServiceGroup, string> = { TABLE: 'Giờ chơi bàn', FNB: 'F&B Menu Lounge', OTHER: 'Bán lẻ phụ kiện' }
-const SERVICE_COLOR: Record<ServiceGroup, string> = { TABLE: 'bg-primary-container', FNB: 'bg-secondary-container', OTHER: 'bg-tertiary' }
-const AREA_LABEL: Record<string, string> = { POCKET: 'Khu Pocket', CARAM: 'Khu Carom', LOUNGE: 'Lounge & Bar' }
-const AREA_COLOR: Record<string, string> = { POCKET: '#0f5132', CARAM: '#febf14', LOUNGE: '#002e69' }
 const PERIODS: { value: Period; label: string }[] = [
   { value: 'thisMonth', label: 'Tháng này' },
   { value: 'lastMonth', label: 'Tháng trước' },
@@ -39,7 +34,6 @@ const GRANULARITIES: { value: Granularity; label: string }[] = [
   { value: 'month', label: 'Tháng' },
 ]
 const TABS: { value: Tab; label: string; icon: string }[] = [
-  { value: 'revenue', label: 'Doanh thu & Tài chính', icon: 'payments' },
   { value: 'customers', label: 'Khách hàng & Giữ chân (Retention)', icon: 'group_work' },
   { value: 'points', label: 'Điểm thưởng & Voucher', icon: 'stars' },
 ]
@@ -63,14 +57,12 @@ function periodRange(period: Exclude<Period, 'custom'>, now = new Date()) {
   }
   return { from: first, to: today }
 }
-const defaultFilters = (): Filters => ({ period: 'thisMonth', ...periodRange('thisMonth'), granularity: 'day', area: '', shift: '', services: [...ALL_SERVICES] })
+const defaultFilters = (): Filters => ({ period: 'thisMonth', ...periodRange('thisMonth'), granularity: 'day', area: '' })
 const toApiFilters = (f: Filters): ReportFilters => ({
   from: f.from,
   to: f.to,
   granularity: f.granularity,
   area: f.area || undefined,
-  shift: f.shift || undefined,
-  services: f.services.length === ALL_SERVICES.length ? undefined : f.services,
 })
 
 type Props = {
@@ -83,12 +75,11 @@ type Props = {
 }
 
 export default function ReportCenter({ user, onLogout, onNavigate, onOpenWizard, pollMs }: Props) {
-  const [tab, setTab] = useState<Tab>('revenue')
+  const [tab, setTab] = useState<Tab>('customers')
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [custom, setCustom] = useState({ from: filters.from, to: filters.to })
   const [reload, setReload] = useState(0)
   const [result, setResult] = useState<Result | null>(null)
-  const [shiftOptions, setShiftOptions] = useState<string[]>([])
   const [schedule, setSchedule] = useState<ReportSchedule | null>(null)
   const [dialog, setDialog] = useState<'export' | 'schedule' | null>(null)
   const [notice, setNotice] = useState<{ msg: string; error?: boolean } | null>(null)
@@ -114,15 +105,11 @@ export default function ReportCenter({ user, onLogout, onNavigate, onOpenWizard,
     const ctrl = new AbortController()
     const f = JSON.parse(key)[1] as ReportFilters
     const load = async (): Promise<Data> => {
-      if (tab === 'revenue') return { tab, d: await getRevenueReport(f, ctrl.signal) }
       if (tab === 'customers') return { tab, d: await getCustomerReport(f, ctrl.signal) }
       return { tab, d: await getPointsReport(f, ctrl.signal) }
     }
     load().then(
-      (d) => {
-        setResult({ key, data: d, error: null })
-        if (d.tab === 'revenue') setShiftOptions(d.d.shiftOptions)
-      },
+      (d) => setResult({ key, data: d, error: null }),
       (err) => {
         if (ctrl.signal.aborted || handleAuth.current(err)) return
         setResult({ key, data: null, error: genericError(err, 'Bạn không có quyền xem báo cáo chuyên sâu.') })
@@ -144,13 +131,7 @@ export default function ReportCenter({ user, onLogout, onNavigate, onOpenWizard,
       patch({ period })
     } else patch({ period, ...periodRange(period) })
   }
-  const toggleService = (g: ServiceGroup) => {
-    const on = filters.services.includes(g)
-    // Luôn giữ ít nhất 1 nhóm dịch vụ
-    if (on && filters.services.length === 1) return
-    patch({ services: on ? filters.services.filter((x) => x !== g) : ALL_SERVICES.filter((x) => x === g || filters.services.includes(x)) })
-  }
-  // TC-M31-04: "Đặt lại" → bộ lọc mặc định (tháng này, theo ngày, tất cả khu / ca / dịch vụ)
+  // TC-M31-04: "Đặt lại" → bộ lọc mặc định (tháng này, theo ngày, tất cả khu)
   const resetFilters = () => {
     const d = defaultFilters()
     setFilters(d)
@@ -181,12 +162,12 @@ export default function ReportCenter({ user, onLogout, onNavigate, onOpenWizard,
             <div>
               <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-1.5 text-caption text-on-surface-variant">
                 <Icon name="analytics" size={16} /> Báo cáo &amp; Phân tích <Icon name="chevron_right" size={14} />
-                <span className="font-medium text-primary-container">Trung tâm Báo cáo Doanh thu, Khách hàng &amp; Điểm thưởng</span>
-                <span className="rounded-full bg-surface-container-high px-2 py-0.5 text-label-badge text-tertiary">UC-55 → UC-59</span>
+                <span className="font-medium text-primary-container">Trung tâm Báo cáo Khách hàng &amp; Điểm thưởng</span>
+                <span className="rounded-full bg-surface-container-high px-2 py-0.5 text-label-badge text-tertiary">UC-56 → UC-59</span>
               </nav>
               <h1 className="mt-2 text-headline-lg font-bold tracking-tight text-primary">Báo Cáo &amp; Thống Kê Chuyên Sâu</h1>
               <p className="mt-1 max-w-2xl text-body-sm text-on-surface-variant">
-                Dữ liệu đối soát tài chính, tăng trưởng hội viên, vòng quay điểm tích lũy và hiệu quả chiến dịch voucher.
+                Tăng trưởng hội viên, vòng quay điểm tích lũy và hiệu quả chiến dịch voucher.
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap gap-2">
@@ -254,43 +235,35 @@ export default function ReportCenter({ user, onLogout, onNavigate, onOpenWizard,
                 {ddmmyyyy(filters.from)} - {ddmmyyyy(filters.to)}
               </span>
             </label>
-            <div role="group" aria-label="Độ chi tiết" className="inline-flex rounded-xl bg-surface-container-low p-1 text-body-sm font-medium">
-              {GRANULARITIES.map((g) => (
-                <button
-                  key={g.value}
-                  type="button"
-                  aria-pressed={filters.granularity === g.value}
-                  onClick={() => patch({ granularity: g.value })}
-                  className={`cursor-pointer rounded-lg px-3 py-1 ${filters.granularity === g.value ? 'bg-surface-container-lowest font-semibold text-primary shadow-sm' : 'text-on-surface-variant'}`}
+            {/* Báo cáo điểm & voucher chỉ lọc theo kỳ */}
+            {tab === 'customers' && (
+              <>
+                <div role="group" aria-label="Độ chi tiết" className="inline-flex rounded-xl bg-surface-container-low p-1 text-body-sm font-medium">
+                  {GRANULARITIES.map((g) => (
+                    <button
+                      key={g.value}
+                      type="button"
+                      aria-pressed={filters.granularity === g.value}
+                      onClick={() => patch({ granularity: g.value })}
+                      className={`cursor-pointer rounded-lg px-3 py-1 ${filters.granularity === g.value ? 'bg-surface-container-lowest font-semibold text-primary shadow-sm' : 'text-on-surface-variant'}`}
+                    >
+                      {g.label}
+                    </button>
+                  ))}
+                </div>
+                <select
+                  aria-label="Khu vực"
+                  value={filters.area}
+                  onChange={(e) => patch({ area: e.target.value as Filters['area'] })}
+                  className="h-10 min-w-56 cursor-pointer rounded-xl bg-surface-container-low px-3 text-body-sm text-on-surface"
                 >
-                  {g.label}
-                </button>
-              ))}
-            </div>
-            <select
-              aria-label="Khu vực"
-              value={filters.area}
-              onChange={(e) => patch({ area: e.target.value as Filters['area'] })}
-              className="h-10 min-w-56 cursor-pointer rounded-xl bg-surface-container-low px-3 text-body-sm text-on-surface"
-            >
-              <option value="">Tất cả khu vực (Pocket, Carom &amp; Lounge)</option>
-              <option value="POCKET">Khu Pocket</option>
-              <option value="CARAM">Khu Carom</option>
-              <option value="LOUNGE">Khu Lounge &amp; Bar</option>
-            </select>
-            <select
-              aria-label="Ca trực"
-              value={filters.shift}
-              onChange={(e) => patch({ shift: e.target.value })}
-              className="h-10 min-w-56 cursor-pointer rounded-xl bg-surface-container-low px-3 text-body-sm text-on-surface"
-            >
-              <option value="">Tất cả ca trực</option>
-              {shiftOptions.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+                  <option value="">Tất cả khu vực (Pocket, Carom &amp; Lounge)</option>
+                  <option value="POCKET">Khu Pocket</option>
+                  <option value="CARAM">Khu Carom</option>
+                  <option value="LOUNGE">Khu Lounge &amp; Bar</option>
+                </select>
+              </>
+            )}
           </div>
           {filters.period === 'custom' && (
             <form
@@ -318,24 +291,7 @@ export default function ReportCenter({ user, onLogout, onNavigate, onOpenWizard,
               </button>
             </form>
           )}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div role="group" aria-label="Nhóm dịch vụ" className="flex flex-wrap gap-2">
-              {ALL_SERVICES.map((g) => {
-                const on = filters.services.includes(g)
-                return (
-                  <button
-                    key={g}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => toggleService(g)}
-                    className={`flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-caption font-semibold ${on ? 'bg-primary-container text-on-primary' : 'bg-surface-container-low text-on-surface-variant'}`}
-                  >
-                    {SERVICE_LABEL[g]}
-                    {on && <Icon name="check" size={14} />}
-                  </button>
-                )
-              })}
-            </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <div className="flex items-center gap-3 text-caption">
               <button type="button" onClick={() => setReload((n) => n + 1)} className="flex cursor-pointer items-center gap-1 text-on-surface-variant hover:text-on-surface">
                 <Icon name="sync" size={16} /> Làm mới
@@ -361,7 +317,6 @@ export default function ReportCenter({ user, onLogout, onNavigate, onOpenWizard,
             </button>
           </div>
         )}
-        {data?.tab === 'revenue' && <RevenueTab d={data.d} />}
         {data?.tab === 'customers' && <CustomersTab d={data.d} creating={creating} onCreateCampaign={createCampaign} />}
         {data?.tab === 'points' && <PointsTab d={data.d} />}
       </div>
@@ -414,18 +369,6 @@ function Panel({ title, subtitle, icon, aside, className = '', children }: { tit
   )
 }
 
-function Trend({ value, suffix }: { value: number | null; suffix: string }) {
-  if (value === null) return <span className="text-on-surface-variant">Chưa có kỳ trước để so sánh</span>
-  const up = value >= 0
-  return (
-    <span className={`flex items-center gap-1 font-semibold ${up ? 'text-emerald-600' : 'text-error'}`}>
-      <Icon name={up ? 'trending_up' : 'trending_down'} size={16} />
-      {up ? '+' : '−'}
-      {fmtPct(Math.abs(value))} <span className="font-normal text-on-surface-variant">{suffix}</span>
-    </span>
-  )
-}
-
 function Kpi({ label, value, unit, icon, iconCls, children }: { label: string; value: ReactNode; unit?: string; icon: string; iconCls: string; children: ReactNode }) {
   return (
     <div className="card-hover rounded-2xl bg-surface-container-lowest p-5 shadow-sm">
@@ -441,229 +384,6 @@ function Kpi({ label, value, unit, icon, iconCls, children }: { label: string; v
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-on-surface-variant">{children}</div>
     </div>
-  )
-}
-
-// TC-M31-13: kỳ không phát sinh giao dịch
-function EmptyPeriod() {
-  return (
-    <section aria-label="Không có giao dịch" className="flex flex-col items-center justify-between gap-3 rounded-2xl bg-surface-container-lowest p-6 shadow-sm sm:flex-row">
-      <div className="flex items-center gap-3">
-        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-container-low">
-          <Icon name="bedtime" size={22} className="text-tertiary" />
-        </span>
-        <div>
-          <p className="text-body-sm-medium text-on-surface">Không có phát sinh giao dịch trong kỳ đã chọn</p>
-          <p className="text-caption text-on-surface-variant">Thử đổi kỳ báo cáo, khu vực, ca hoặc nhóm dịch vụ.</p>
-        </div>
-      </div>
-      <span className="text-body-semibold text-on-surface-variant">0 Bill / 0 Điểm</span>
-    </section>
-  )
-}
-
-// ---------------- Tab Doanh thu (UC-55) ----------------
-
-function RevenueTab({ d }: { d: RevenueReport }) {
-  const k = d.kpis
-  return (
-    <div className="space-y-6">
-      <div className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi label="Tổng doanh thu thực nhận" value={<CountUp value={k.netRevenue} format={fmtPoints} />} unit="đ" icon="account_balance_wallet" iconCls="bg-primary-container text-secondary-container">
-          <Trend value={k.netChangePercent} suffix="so với kỳ trước" />
-        </Kpi>
-        <Kpi label="Doanh thu giờ chơi bida" value={<CountUp value={k.byGroup.TABLE} format={fmtPoints} />} unit="đ" icon="sports_score" iconCls="bg-primary-container/10 text-primary-container">
-          <span className="rounded bg-primary-container/10 px-1.5 py-0.5 font-semibold text-primary-container">{fmtPct(k.tableShare)} tổng thu</span>
-          <span>{String(k.tableHours).replace('.', ',')} giờ bàn</span>
-        </Kpi>
-        <Kpi label="Menu Lounge & F&B" value={<CountUp value={k.byGroup.FNB} format={fmtPoints} />} unit="đ" icon="local_bar" iconCls="bg-secondary-fixed text-on-secondary-fixed">
-          <span className="rounded bg-secondary-fixed px-1.5 py-0.5 font-semibold text-on-secondary-fixed">{fmtPct(k.fnbShare)} tổng thu</span>
-          <span>{fmtPoints(k.fnbQuantity)} món</span>
-        </Kpi>
-        <Kpi label="Giá trị đơn trung bình (AOV)" value={<CountUp value={k.averageOrderValue} format={fmtPoints} />} unit="đ/bill" icon="receipt_long" iconCls="bg-tertiary-fixed text-on-tertiary-fixed-variant">
-          <Trend value={k.aovChangePercent} suffix="so với kỳ trước" />
-          <span>{fmtPoints(k.invoiceCount)} lượt hóa đơn</span>
-        </Kpi>
-      </div>
-      {d.isEmpty ? (
-        <EmptyPeriod />
-      ) : (
-        <>
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-            <Panel
-              className="xl:col-span-2"
-              title="Cơ cấu doanh thu theo thời gian"
-              subtitle="Đã đối soát trừ chiết khấu & hoàn tiền"
-              aside={
-                k.refundTotal > 0 ? (
-                  <span className="flex items-center gap-1 rounded-full bg-surface-container-low px-2.5 py-1 text-caption text-on-surface-variant">
-                    <Icon name="verified" size={14} className="text-primary-container" /> Đã khấu trừ {fmtVnd(k.refundTotal)} hoàn tiền
-                  </span>
-                ) : null
-              }
-            >
-              <RevenueChart buckets={d.chart.buckets} peak={d.chart.peak} />
-            </Panel>
-            <AreaShare areas={d.areas} total={k.netRevenue} />
-          </div>
-          <ShiftTable shifts={d.shifts} />
-        </>
-      )}
-    </div>
-  )
-}
-
-function RevenueChart({ buckets, peak }: { buckets: RevenueBucket[]; peak: RevenueBucket | null }) {
-  const max = Math.max(1, ...buckets.map((b) => b.net))
-  const every = Math.max(1, Math.ceil(buckets.length / 10))
-  return (
-    <div>
-      <div className="mb-3 flex flex-wrap gap-4 text-caption text-on-surface-variant">
-        {ALL_SERVICES.map((g) => (
-          <span key={g} className="flex items-center gap-1.5">
-            <span className={`h-2.5 w-2.5 rounded-full ${SERVICE_COLOR[g]}`} /> {SERVICE_LABEL[g]}
-          </span>
-        ))}
-      </div>
-      <div role="img" aria-label="Biểu đồ cơ cấu doanh thu" className="flex h-64 items-end gap-1 border-b border-surface-container">
-        {buckets.map((b) => (
-          <div key={b.start} title={`${ddmm(b.start)}: ${fmtVnd(b.net)}`} className="flex h-full min-w-0 flex-1 flex-col justify-end">
-            {(['OTHER', 'FNB', 'TABLE'] as ServiceGroup[]).map((g) =>
-              b[g] > 0 ? <div key={g} className={`${SERVICE_COLOR[g]} first:rounded-t`} style={{ height: `${(b[g] / max) * 100}%` }} /> : null,
-            )}
-          </div>
-        ))}
-      </div>
-      <div className="mt-1 flex gap-1 text-caption text-on-surface-variant">
-        {buckets.map((b, i) => (
-          <span key={b.start} className="flex min-w-0 flex-1 justify-center whitespace-nowrap">
-            {i % every === 0 ? ddmm(b.start) : ''}
-          </span>
-        ))}
-      </div>
-      {peak && (
-        <p className="mt-3 flex flex-wrap items-center gap-1 text-caption text-on-surface-variant">
-          <Icon name="local_fire_department" size={16} className="text-secondary-fixed-dim" />
-          <span className="font-semibold text-on-surface">
-            Cao điểm {ddmm(peak.start)}: {fmtMillion(peak.net)}
-          </span>
-          (Tiền bàn: {fmtMillion(peak.TABLE)} • F&amp;B: {fmtMillion(peak.FNB)} • Phụ kiện: {fmtMillion(peak.OTHER)})
-        </p>
-      )}
-    </div>
-  )
-}
-
-function AreaShare({ areas, total }: { areas: RevenueReport['areas']; total: number }) {
-  // Mốc phần trăm cộng dồn cho vòng donut
-  const shown = areas.filter((a) => a.revenue > 0)
-  const ends = shown.map((_, i) => shown.slice(0, i + 1).reduce((s, a) => s + (total ? (a.revenue / total) * 100 : 0), 0))
-  const stops = shown.map((a, i) => `${AREA_COLOR[a.area ?? ''] ?? '#94a3b8'} ${i ? ends[i - 1] : 0}% ${ends[i]}%`)
-  return (
-    <Panel title="Tỷ trọng khu vực" subtitle="Doanh thu thực nhận theo phân khu" icon="donut_large">
-      <div className="mx-auto flex h-40 w-40 items-center justify-center rounded-full" style={{ background: stops.length ? `conic-gradient(${stops.join(',')})` : '#eff4ff' }}>
-        <div className="flex h-28 w-28 flex-col items-center justify-center rounded-full bg-surface-container-lowest text-center">
-          <span className="text-body-semibold font-bold text-on-surface">{fmtMillion(total)}</span>
-          <span className="text-caption text-on-surface-variant">Thực nhận</span>
-        </div>
-      </div>
-      <ul className="mt-4 space-y-2">
-        {areas.map((a) => (
-          <li key={a.area ?? 'none'} className="flex items-center justify-between rounded-xl bg-surface-container-low px-3 py-2 text-body-sm">
-            <span className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ background: AREA_COLOR[a.area ?? ''] ?? '#94a3b8' }} />
-              {a.area ? AREA_LABEL[a.area] : 'Chưa gán khu'}
-            </span>
-            <span className="text-right">
-              <span className="block font-semibold text-on-surface">{fmtPct(a.share)}</span>
-              <span className="text-caption text-on-surface-variant">{fmtVnd(a.revenue)}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </Panel>
-  )
-}
-
-const shiftTime = (iso: string | null) => (iso ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso)) : '')
-const neg = (n: number) => (n ? `-${fmtVnd(n)}` : '0 đ')
-
-function ShiftTable({ shifts }: { shifts: RevenueReport['shifts'] }) {
-  const [all, setAll] = useState(false)
-  const rows = all ? shifts.rows : shifts.rows.slice(0, 5)
-  return (
-    <Panel
-      title="Đối soát doanh thu chi tiết theo ca & nhóm dịch vụ"
-      subtitle="Thực thu = Tiền bàn + F&B − Chiết khấu voucher − Hoàn tiền"
-      aside={
-        shifts.rows.length > 5 ? (
-          <button type="button" onClick={() => setAll((v) => !v)} className="cursor-pointer rounded-lg bg-surface-container-low px-3 py-1.5 text-caption font-medium text-on-surface-variant hover:text-on-surface">
-            {all ? 'Thu gọn' : `Xem tất cả ${shifts.rows.length} ca`}
-          </button>
-        ) : (
-          <span className="rounded-lg bg-surface-container-low px-3 py-1.5 text-caption text-on-surface-variant">{shifts.rows.length} ca</span>
-        )
-      }
-    >
-      <div className="-mx-5 overflow-x-auto md:-mx-6">
-        <table className="w-full min-w-220 text-left text-body-sm whitespace-nowrap">
-          <thead className="bg-surface-container-low whitespace-normal text-caption font-semibold tracking-wider text-on-surface-variant uppercase">
-            <tr>
-              <th className="px-5 py-3">Ngày &amp; ca trực</th>
-              <th className="px-3 py-3 text-right">Số lượt bàn</th>
-              <th className="px-3 py-3 text-right">Doanh thu tiền bàn</th>
-              <th className="px-3 py-3 text-right">Doanh thu F&amp;B</th>
-              <th className="px-3 py-3 text-right">Chiết khấu voucher (-)</th>
-              <th className="px-3 py-3 text-right">Hoàn tiền</th>
-              <th className="px-3 py-3 text-right">Thực thu thực tế</th>
-              <th className="px-5 py-3 text-center">Trạng thái</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-surface-container">
-            {rows.map((r) => (
-              <tr key={r.shiftId ?? 'none'}>
-                <td className="min-w-56 px-5 py-3 whitespace-normal">
-                  <div className="font-semibold text-on-surface">{r.shiftDate ? ddmmyyyy(r.shiftDate) : 'Ngoài ca'}</div>
-                  <div className="text-caption text-on-surface-variant">
-                    {r.shiftId ? `${r.name} (${shiftTime(r.startAt)} - ${r.endAt ? shiftTime(r.endAt) : 'đang mở'})` : 'Giao dịch không thuộc ca nào'}
-                    {r.staffNames.length > 0 && ` • Thu ngân: ${r.staffNames.join(', ')}`}
-                  </div>
-                </td>
-                <td className="px-3 py-3 text-right">{fmtPoints(r.invoiceCount)} lượt</td>
-                <td className="px-3 py-3 text-right">{fmtVnd(r.tableRevenue)}</td>
-                <td className="px-3 py-3 text-right">{fmtVnd(r.fnbRevenue)}</td>
-                <td className="px-3 py-3 text-right text-error">{neg(r.discount)}</td>
-                <td className={`px-3 py-3 text-right ${r.refund ? 'text-error' : ''}`}>{neg(r.refund)}</td>
-                <td className="px-3 py-3 text-right font-bold text-primary">{fmtVnd(r.netRevenue)}</td>
-                <td className="px-5 py-3 text-center">
-                  {r.status === 'OPEN' ? (
-                    <span className="rounded-full bg-secondary-fixed px-2 py-0.5 text-label-badge text-on-secondary-fixed">ĐANG MỞ</span>
-                  ) : r.status === 'CLOSED' ? (
-                    <span className="rounded-full bg-primary-container/10 px-2 py-0.5 text-label-badge text-primary-container">ĐÃ KẾT CA</span>
-                  ) : (
-                    <span className="text-caption text-on-surface-variant">—</span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr className="bg-tertiary-fixed/40 font-bold text-on-surface">
-              <td className="px-5 py-3 whitespace-normal">TỔNG CỘNG ĐỐI SOÁT (KỲ BÁO CÁO)</td>
-              <td className="px-3 py-3 text-right">{fmtPoints(shifts.total.invoiceCount)} lượt</td>
-              <td className="px-3 py-3 text-right">{fmtVnd(shifts.total.tableRevenue)}</td>
-              <td className="px-3 py-3 text-right">{fmtVnd(shifts.total.fnbRevenue)}</td>
-              <td className="px-3 py-3 text-right text-error">{neg(shifts.total.discount)}</td>
-              <td className="px-3 py-3 text-right text-error">{neg(shifts.total.refund)}</td>
-              <td className="px-3 py-3 text-right text-primary">{fmtVnd(shifts.total.netRevenue)}</td>
-              <td className="px-5 py-3 text-center">
-                <Icon name="check_circle" size={18} className="text-primary-container" />
-              </td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-    </Panel>
   )
 }
 
@@ -725,11 +445,6 @@ function CustomersTab({ d, creating, onCreateCampaign }: { d: CustomerReport; cr
                 ))}
               </div>
             </>
-          )}
-          {k.returningRevenueShare !== null && (
-            <p className="mt-4 rounded-xl bg-surface-container-low p-3 text-caption text-on-surface-variant">
-              <strong>Gợi ý:</strong> Khách quay lại đem đến <strong>{fmtPct(k.returningRevenueShare)}</strong> doanh thu của khách hội viên trong kỳ.
-            </p>
           )}
         </Panel>
         <Panel
@@ -845,8 +560,8 @@ function PointsTab({ d }: { d: PointsReport }) {
         <p className="mt-4 border-t border-surface-container pt-3 text-caption text-on-surface-variant">Tổng cộng: {fmtPoints(d.redemptionTotal)} lượt quy đổi</p>
       </Panel>
 
-      <Panel title="Hiệu quả voucher" subtitle="Chi phí trợ giá marketing và doanh số kéo theo" icon="confirmation_number">
-        <div className="grid grid-cols-2 gap-3">
+      <Panel title="Hiệu quả voucher" subtitle="Tỷ lệ dùng và chi phí trợ giá" icon="confirmation_number">
+        <div>
           <div className="rounded-xl bg-surface-container-low p-3">
             <p className="text-caption font-semibold text-on-surface-variant uppercase">Tỷ lệ dùng (Burn rate)</p>
             <p className="mt-1 text-headline-sm font-bold text-primary">{fmtPct(v.burnRate)}</p>
@@ -854,20 +569,11 @@ function PointsTab({ d }: { d: PointsReport }) {
               {fmtPoints(v.redeemed)}/{fmtPoints(v.issued)} mã
             </p>
           </div>
-          <div className="rounded-xl bg-surface-container-low p-3">
-            <p className="text-caption font-semibold text-on-surface-variant uppercase">ROI chiến dịch</p>
-            <p className="mt-1 text-headline-sm font-bold text-tertiary">{v.roi === null ? '—' : `x${String(v.roi).replace('.', ',')} lần`}</p>
-            <p className="text-caption text-on-surface-variant">Doanh thu / chiết khấu</p>
-          </div>
         </div>
         <dl className="mt-3 space-y-2 text-body-sm">
           <div className="flex justify-between rounded-lg bg-surface-container-low px-3 py-2">
             <dt className="text-on-surface-variant">Ngân sách đã trợ giá giảm:</dt>
             <dd className="font-semibold text-error">{fmtVnd(v.discountTotal)}</dd>
-          </div>
-          <div className="flex justify-between rounded-lg bg-surface-container-low px-3 py-2">
-            <dt className="text-on-surface-variant">Doanh thu kéo theo thực tế:</dt>
-            <dd className="font-semibold text-primary">{fmtVnd(v.revenueWithVoucher)}</dd>
           </div>
         </dl>
         {bestCampaign && (

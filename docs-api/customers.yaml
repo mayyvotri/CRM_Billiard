@@ -532,7 +532,7 @@ paths:
               example:
                 success: true
                 data:
-                  - { id: 6740a1f2c3b4d5e6f7a8b9d0, name: Giảm 50.000đ giờ chơi Pocket, description: '', discountType: FIXED, discountValue: 50000, maxDiscountAmount: null, minInvoiceAmount: 0, validDurationDays: 30 }
+                  - { id: 6740a1f2c3b4d5e6f7a8b9d0, name: Giảm 50.000đ giờ chơi Pocket, description: '', discountType: FIXED, discountValue: 50000, maxDiscountAmount: null, minInvoiceAmount: 0, applicableAreas: [POCKET], tableTypes: [POCKET], validDurationDays: 30 }
 
   /customers/merge:
     post:

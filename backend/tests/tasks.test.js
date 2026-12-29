@@ -14,17 +14,16 @@ import { User } from '../src/models/User.js';
 import { WorkPosition } from '../src/models/WorkPosition.js';
 import { getMyPay, getPayroll } from '../src/services/payroll.service.js';
 import {
-  approveExcuse, approveTaker, archiveTemplate, assignTask, createTemplate, excuseTask, getMyTasks, getTaskBoard, getTaskStats, listCandidates, refreshTasks, rejectExcuse, rejectTaker, reportTask, returnTask, saveSettings, takeTask, unassignTask, updateTemplate,
-} from '../src/services/task.service.js';
+  approveExcuse, approveTaker, archiveTemplate, assignTask, createTemplate, excuseTask, getMyTasks, getTaskBoard, getTaskStats, listCandidates, refreshTasks, rejectExcuse, rejectTaker, reportTask, returnTask, saveSettings, takeTask, unassignTask, updateTemplate, getTaskWeek, planTask, movePlanned, removeFromWeek, listAreaTasks, postToBoard } from '../src/services/task.service.js';
 
 // Nhiệm vụ: nhận cùng ca, đủ người mới báo xong, 3 ngày không đủ người → bắt buộc, duyệt → thưởng vào lương.
 const at = (s) => new Date(`${s}:00+07:00`);
 const NOW = at('2026-12-28T09:00'); // thứ 2
-const actor = (u) => ({ id: String(u._id), role: u.role, staffType: u.staffType ?? undefined });
+const actor = (u) => ({ id: String(u._id), role: u.role, staffType: u.staffType ?? undefined, permissions: u.permissions });
 const ctx = (u) => ({ actor: actor(u), requestId: 'r1' });
 const reasonIs = (reason) => (e) => e.details?.[0]?.reason === reason;
 const titles = async (u) => (await Notification.find({ userId: u._id }).sort({ createdAt: 1 }).lean()).map((n) => n.title);
-let mai, phat, huy, manager, boss, sang, toi;
+let mai, phat, huy, lan, manager, boss, sang, toi;
 
 const plan = (name, start, end, list) =>
   Shift.create({ name, shiftDate: start.slice(0, 10), startAt: at(start), plannedStartAt: at(start), plannedEndAt: at(end), scheduledBy: boss._id, status: 'SCHEDULED', staffIds: list.map((u) => u._id) });
@@ -46,10 +45,10 @@ describe('Nhiệm vụ của nhân viên', () => {
     await clearDB();
     await Promise.all([Task.init()]);
     const mk = (fullName, o = {}) => User.create({ fullName, email: `${Math.random().toString(36).slice(2)}@t.vn`, role: 'STAFF', status: 'ACTIVE', ...o });
-    [mai, phat, huy] = [await mk('Mai'), await mk('Phát'), await mk('Huy')];
+    [mai, phat, huy, lan] = [await mk('Mai'), await mk('Phát'), await mk('Huy'), await mk('Lan')];
     manager = await mk('Quân', { staffType: 'EMPLOYEE', permissions: ['shift.manage'] });
     boss = await mk('Chủ quán', { role: 'BOSS' });
-    sang = await plan('Ca sáng', '2026-12-28T08:00', '2026-12-28T16:00', [mai, phat, manager]);
+    sang = await plan('Ca sáng', '2026-12-28T08:00', '2026-12-28T16:00', [mai, phat, lan]);
     toi = await plan('Ca tối', '2026-12-28T16:00', '2026-12-28T23:00', [huy, mai]);
   });
 
@@ -64,15 +63,25 @@ describe('Nhiệm vụ của nhân viên', () => {
     await assert.rejects(reportTask(t.id, actor(mai), NOW), reasonIs('NOT_ENOUGH_PEOPLE'));
     await take(t, phat);
     await assert.rejects(take(t, mai), reasonIs('ALREADY_TAKEN'));
-    await assert.rejects(take(t, manager), reasonIs('TASK_FULL'));
+    await assert.rejects(take(t, lan), reasonIs('TASK_FULL'));
     await assert.rejects(reportTask(t.id, actor(phat), NOW), reasonIs('NOT_CHECKED_IN'));
     mine = (await reportTask(t.id, actor(mai), NOW)).mine[0];
     assert.equal(mine.takers.find((x) => x.mine).status, 'REPORTED');
   });
 
+  it('quản lý không có nhiệm vụ của mình: không nhận được, không được giao, không tự chia dù còn tên trong ca cũ', async () => {
+    await Shift.updateOne({ _id: sang._id }, { $set: { staffIds: [manager._id] } });
+    const [t] = (await make()).open;
+    await assert.rejects(take(t, manager), (e) => e.code === 'FORBIDDEN');
+    await assert.rejects(getMyTasks(actor(manager), NOW), (e) => e.code === 'FORBIDDEN');
+    await assert.rejects(assignTask(t.id, { userId: String(manager._id), shiftId: String(sang._id) }, ctx(boss), NOW), (e) => e.code === 'NOT_FOUND');
+    const must = (await make({ name: 'Quét sàn', mandatory: true })).open.find((x) => x.name === 'Quét sàn');
+    assert.ok(!(await holders(must)).includes(String(manager._id)));
+  });
+
   it('nhiều người bấm cùng lúc: không vượt số người và không lệch ca', async () => {
     const [t] = (await make({ needed: 2 })).open;
-    const res = await Promise.allSettled([take(t, mai), take(t, phat), take(t, huy, toi), take(t, manager)]);
+    const res = await Promise.allSettled([take(t, mai), take(t, phat), take(t, huy, toi), take(t, lan)]);
     const cur = await Task.findById(t.id).lean();
     assert.equal(res.filter((r) => r.status === 'fulfilled').length, cur.takers.length);
     assert.ok(cur.takers.length <= 2);
@@ -83,17 +92,16 @@ describe('Nhiệm vụ của nhân viên', () => {
   it('đánh giá từng người → mỗi người được đủ tiền thưởng trong lương; chờ đánh giá thì chưa tính; quản lý không tự duyệt', async () => {
     const [t] = (await make({ needed: 2 })).open;
     await take(t, mai);
-    await take(t, manager);
+    await take(t, lan);
     await checkIn(mai);
-    await checkIn(manager);
+    await checkIn(lan);
     await reportTask(t.id, actor(mai), NOW);
-    await reportTask(t.id, actor(manager), NOW);
+    await reportTask(t.id, actor(lan), NOW);
     assert.ok((await titles(boss)).includes('Nhiệm vụ chờ đánh giá'));
     assert.deepEqual((await getMyPay(actor(mai), {}, NOW)).bonus, { amount: 0, pending: 5000, items: [] });
-    await assert.rejects(approveTaker(t.id, String(manager._id), full, ctx(manager), NOW), (e) => e.code === 'FORBIDDEN');
     await approveTaker(t.id, String(mai._id), full, ctx(manager), NOW);
     await assert.rejects(approveTaker(t.id, String(mai._id), full, ctx(boss), NOW), reasonIs('ALREADY_REVIEWED'));
-    const b = await approveTaker(t.id, String(manager._id), full, ctx(boss), NOW);
+    const b = await approveTaker(t.id, String(lan._id), full, ctx(boss), NOW);
     assert.equal(b.closed[0].status, 'DONE');
     const pay = await getMyPay(actor(mai), {}, NOW);
     assert.deepEqual([pay.bonus.amount, pay.bonus.pending, pay.bonus.items[0].name], [5000, 0, 'Lau kính']);
@@ -147,7 +155,7 @@ describe('Nhiệm vụ của nhân viên', () => {
 
   it('tự chia việc bắt buộc: đều người, trừ người bị loại, 1 thông báo gộp; quản lý gỡ thì không chia lại người đó', async () => {
     const early = at('2026-12-28T06:00');
-    await saveSettings({ maxPerDay: 3, excludedIds: [String(manager._id)] }, ctx(boss), early);
+    await saveSettings({ maxPerDay: 3, excludedIds: [String(lan._id)] }, ctx(boss), early);
     await assert.rejects(saveSettings({ maxPerDay: 3, excludedIds: [String(boss._id)] }, ctx(boss), early), (e) => e.code === 'NOT_FOUND');
     for (const name of ['Quét', 'Lau', 'Rác']) await TaskTemplate.create({ name, mandatory: true, repeat: 'DAILY', reward: 0, needed: 1 });
     await refreshTasks(at('2026-12-28T04:59'));
@@ -189,7 +197,7 @@ describe('Nhiệm vụ của nhân viên', () => {
   });
 
   it('bắt buộc mà hết ca chưa làm → tính vào chỉ tiêu, mở lại cho ca sau; không đi làm thì không tính', async () => {
-    await saveSettings({ maxPerDay: 3, excludedIds: [String(manager._id), String(phat._id)] }, ctx(boss), NOW);
+    await saveSettings({ maxPerDay: 3, excludedIds: [String(lan._id), String(phat._id)] }, ctx(boss), NOW);
     await Shift.updateOne({ _id: toi._id }, { $set: { staffIds: [huy._id] } });
     await checkIn(mai);
     const [t] = (await make({ mandatory: true })).open;
@@ -233,6 +241,9 @@ describe('Nhiệm vụ của nhân viên', () => {
     const s = await getTaskStats({}, at('2026-12-28T18:00'));
     const of = (name) => s.rows.find((r) => r.fullName === name);
     assert.deepEqual([of('Phát').missed, of('Phát').rate, of('Mai').missed, of('Mai').excused, of('Mai').rate], [1, 0, 0, 1, null]);
+    const results = (u) => s.items.filter((x) => x.userId === String(u._id)).map((x) => [x.date, x.name, x.mandatory, x.state, x.percent]);
+    assert.deepEqual(results(mai), [['2026-12-28', t.name, true, 'EXCUSED', null]]);
+    assert.deepEqual(results(phat), [['2026-12-28', t.name, true, 'MISSED', null]]);
   });
 
   it('người còn lại vẫn báo xong được khi bạn cùng làm được cho bỏ qua', async () => {
@@ -246,23 +257,150 @@ describe('Nhiệm vụ của nhân viên', () => {
     await approveTaker(t.id, String(phat._id), full, ctx(boss), at('2026-12-28T18:00'));
     await refreshTasks(at('2026-12-28T18:01'));
     assert.equal((await Task.findById(t.id)).status, 'DONE');
+    const done = (await getTaskStats({}, at('2026-12-28T18:02'))).items.find((x) => x.userId === String(phat._id));
+    assert.deepEqual([done.date, done.state, done.percent, done.mandatory], ['2026-12-28', 'DONE', 100, true]);
   });
-  it('tự nguyện: sau 3 ngày chưa đủ người → bắt buộc, báo quản lý 1 lần, tự chia cho người có ca hôm đó; không sinh việc trùng', async () => {
-    await make();
-    await plan('Ca sáng', '2026-12-31T08:00', '2026-12-31T16:00', [phat]);
-    let b = await getTaskBoard(actor(boss), at('2026-12-30T23:59'));
-    assert.deepEqual([b.open.length, b.open[0].mandatory, b.open[0].becomesMandatoryOn], [1, false, '2026-12-31']);
-    b = await getTaskBoard(actor(boss), at('2026-12-31T00:00'));
-    assert.deepEqual([b.open.length, b.open[0].mandatory, b.open[0].overdueFrom, b.open[0].takers.length], [1, true, '2026-12-28', 0]);
-    await refreshTasks(at('2026-12-31T06:00'));
-    await refreshTasks(at('2026-12-31T06:10'));
-    assert.deepEqual(await titles(manager), ['Nhiệm vụ thành bắt buộc']);
-    assert.deepEqual(await titles(phat), ['Bạn được chia 1 nhiệm vụ bắt buộc']);
-    const me = await getMyTasks(actor(phat), at('2026-12-31T06:10'));
-    assert.deepEqual([me.mine.length, me.mine[0].reward, me.available.length], [1, 5000, 0]);
+  it('lịch tuần: kéo nhiệm vụ vào ngày + ca; bắt buộc tới đúng ngày mới tự chia; dời, bỏ, đặt lại', async () => {
+    const mau = await ShiftTemplate.create({ name: 'Ca sáng', startTime: '08:00', endTime: '16:00' });
+    const khac = await ShiftTemplate.create({ name: 'Ca tối', startTime: '16:00', endTime: '23:00' });
+    const mai3 = await plan('Ca sáng', '2026-12-30T08:00', '2026-12-30T16:00', [mai]);
+    await Shift.updateOne({ _id: mai3._id }, { $set: { templateId: mau._id } });
+    const b = await make({ name: 'Kiểm kho', mandatory: true, repeat: 'MANUAL' });
+    assert.equal(b.open.length, 0); // chưa kéo vào ngày nào thì không có việc
+    const templateId = b.templates[0].id;
+    const drop = (date, shiftTemplateId = null, now = NOW) => planTask({ templateId, date, shiftTemplateId }, ctx(manager), now);
+    let w = await drop('2026-12-30', String(mau._id));
+    assert.deepEqual([w.weekStart, w.tasks.length, w.tasks[0].planned, w.tasks[0].place, w.tasks[0].left], ['2026-12-28', 1, true, { date: '2026-12-30', shiftTemplateId: String(mau._id) }, 1]);
+    await assert.rejects(drop('2026-12-30', String(mau._id)), reasonIs('ALREADY_PLANNED'));
+    await assert.rejects(drop('2026-12-27'), reasonIs('DATE_PAST'));
+    await assert.rejects(drop('2027-06-01'), reasonIs('TOO_FAR'));
+    await assert.rejects(drop('2026-12-28', String(mau._id), at('2026-12-28T17:00')), reasonIs('SHIFT_OVER'));
+    const { id } = w.tasks[0];
+    w = await movePlanned(id, { date: '2026-12-31', shiftTemplateId: String(khac._id) }, ctx(manager), NOW);
+    assert.deepEqual(w.tasks.map((t) => t.place), [{ date: '2026-12-31', shiftTemplateId: String(khac._id) }]);
+    await movePlanned(id, { date: '2026-12-30', shiftTemplateId: String(mau._id) }, ctx(manager), NOW);
+    assert.equal((await removeFromWeek(id, ctx(manager), NOW)).tasks.length, 0);
+    const again = (await drop('2026-12-30', String(mau._id))).tasks[0];
+    // Giao tay trước được; chưa giao thì 5h sáng đúng ngày mới tự chia
+    assert.deepEqual((await listCandidates(again.id, NOW)).flatMap((s) => s.staff.map((x) => x.fullName)), ['Mai']);
+    await refreshTasks(at('2026-12-29T10:00'));
+    assert.deepEqual(await holders(again), []);
+    await refreshTasks(at('2026-12-30T06:00'));
+    assert.deepEqual(await holders(again), [String(mai._id)]);
+    await assert.rejects(movePlanned(again.id, { date: '2026-12-31' }, ctx(manager), at('2026-12-30T06:01')), reasonIs('HAS_PEOPLE'));
+    w = await removeFromWeek(again.id, ctx(manager), at('2026-12-30T06:01'));
+    assert.equal(w.tasks.length, 0);
+    assert.ok((await titles(mai)).includes('Bạn không còn nhiệm vụ này'));
+    assert.equal((await drop('2026-12-30', String(mau._id), at('2026-12-30T06:02'))).tasks.length, 1); // bỏ rồi vẫn đặt lại được
   });
+
+  it('lịch tuần với việc tự lặp: kéo vào hôm nay thì dời việc đang có, không trùng; bỏ khỏi hôm nay thì không tự sinh lại', async () => {
+    const mau = await ShiftTemplate.create({ name: 'Ca tối', startTime: '16:00', endTime: '23:00' });
+    await saveSettings({ maxPerDay: 3, excludedIds: [mai, phat, huy, lan].map((u) => String(u._id)) }, ctx(boss), NOW); // không tự chia
+    const b = await make({ mandatory: true });
+    const templateId = b.templates[0].id;
+    const drop = (date, now = NOW) => planTask({ templateId, date, shiftTemplateId: String(mau._id) }, ctx(boss), now);
+    let w = await drop('2026-12-28');
+    assert.deepEqual(w.tasks.map((t) => [t.id, t.place.shiftTemplateId]), [[b.open[0].id, String(mau._id)]]);
+    w = await removeFromWeek(b.open[0].id, ctx(boss), NOW);
+    assert.equal(w.tasks.length, 0);
+    await refreshTasks(NOW);
+    assert.equal(await Task.countDocuments({ status: 'OPEN' }), 0);
+    // Xếp trước ngày 30: hôm sau vẫn tự có việc của ngày 29, ngày 30 không sinh thêm
+    await drop('2026-12-30');
+    await refreshTasks(at('2026-12-29T10:00'));
+    assert.deepEqual((await Task.find({ status: 'OPEN' }).sort({ fromDate: 1 }).lean()).map((t) => t.fromDate), ['2026-12-29', '2026-12-30']);
+    await Task.deleteMany({ fromDate: '2026-12-29' });
+    await refreshTasks(at('2026-12-30T10:00'));
+    assert.equal(await Task.countDocuments({ status: 'OPEN' }), 1);
+    w = await getTaskWeek({ week: '2026-12-30' }, actor(boss), at('2026-12-31T07:00'));
+    assert.equal(w.tasks.find((t) => t.place.date === '2026-12-30').status, 'MISSED');
+  });
+
+  it('gắn khu vực: ai đăng ký khu đó thì việc gắn luôn, không đợi 5h sáng; rời ca thì chuyển người khác; cần 2 người thì gắn dần', async () => {
+    const mau = await ShiftTemplate.create({ name: 'Ca sáng', startTime: '08:00', endTime: '16:00' });
+    const [quay, lo] = await WorkPosition.create([{ name: 'Quầy' }, { name: 'Bàn lỗ' }]);
+    const s = await plan('Ca sáng', '2027-01-06T08:00', '2027-01-06T16:00', []); // tuần sau
+    await Shift.updateOne({ _id: s._id }, { $set: { templateId: mau._id } });
+    const join = (u, p) => Shift.updateOne({ _id: s._id }, { $push: { staffIds: u._id, assignments: { userId: u._id, positionId: p._id } } });
+    const templateId = (await make({ name: 'Lau bàn', mandatory: true, repeat: 'MANUAL', needed: 2 })).templates[0].id;
+    const drop = (p) => planTask({ templateId, date: '2027-01-06', shiftTemplateId: String(mau._id), positionId: String(p._id) }, ctx(manager), NOW);
+    let w = await drop(lo);
+    assert.deepEqual([w.tasks[0].position.name, w.tasks[0].takers.length, w.planned[templateId]], ['Bàn lỗ', 0, 1]);
+    assert.equal((await drop(quay)).tasks.length, 2); // cùng ô, khu khác vẫn xếp được
+    await assert.rejects(drop(lo), reasonIs('ALREADY_PLANNED'));
+    assert.deepEqual((await listAreaTasks('2027-01-04')).map((x) => x.positionId).sort(), [quay, lo].map((p) => String(p._id)).sort());
+    const id = w.tasks[0].id;
+    await join(mai, quay);
+    await join(phat, lo);
+    await refreshTasks(NOW);
+    assert.deepEqual(await holders({ id }), [String(phat._id)]); // Mai đứng quầy nên không dính việc bàn lỗ
+    assert.match((await Notification.findOne({ userId: phat._id })).message, /"Lau bàn" \(Bàn lỗ, Ca sáng 06\/01\)/);
+    await join(lan, lo);
+    await refreshTasks(NOW);
+    assert.deepEqual((await holders({ id })).sort(), [phat, lan].map((u) => String(u._id)).sort());
+    await Shift.updateOne({ _id: s._id }, { $pull: { staffIds: phat._id, assignments: { userId: phat._id } } });
+    await join(huy, lo);
+    await refreshTasks(NOW);
+    await refreshTasks(NOW);
+    assert.deepEqual((await holders({ id })).sort(), [lan, huy].map((u) => String(u._id)).sort());
+    // Sửa nhiệm vụ: khu vực đã chọn lúc xếp vẫn giữ
+    await updateTemplate(templateId, { name: 'Lau bàn kỹ', mandatory: true, repeat: 'MANUAL', reward: 0, needed: 2 }, ctx(manager), NOW);
+    w = await getTaskWeek({ week: '2027-01-06' }, actor(boss), NOW);
+    assert.deepEqual(w.tasks.map((t) => t.position.name).sort(), ['Bàn lỗ', 'Quầy']);
+  });
+
+  it('số lần mỗi tuần: chưa xếp đủ thì đếm là chưa phân', async () => {
+    let b = await make({ name: 'Kiểm kho', mandatory: true, repeat: 'MANUAL', times: 2 });
+    assert.deepEqual([b.unassigned, b.templates[0].times, b.templates[0].plannedThisWeek], [1, 2, 0]);
+    const templateId = b.templates[0].id;
+    await planTask({ templateId, date: '2026-12-30' }, ctx(manager), NOW);
+    assert.equal((await getTaskBoard(actor(boss), NOW)).unassigned, 1);
+    const w = await planTask({ templateId, date: '2026-12-31' }, ctx(manager), NOW);
+    assert.equal(w.planned[templateId], 2);
+    b = await getTaskBoard(actor(boss), NOW);
+    assert.deepEqual([b.unassigned, b.templates[0].plannedThisWeek], [0, 2]);
+    await make({ name: 'Đổ rác', mandatory: true }); // tự lặp: hệ thống lo, không cần phân
+    assert.equal((await getTaskBoard(actor(boss), NOW)).unassigned, 0);
+  });
+
+  it('bảng nhiệm vụ: đưa việc thưởng lên bảng, không trùng; quá hạn → "Chưa phân", không tự chia; phân rồi không ai làm → quay lại', async () => {
+    const templateId = (await make({ repeat: 'MANUAL' })).templates[0].id;
+    await assert.rejects(planTask({ templateId, date: '2026-12-30' }, ctx(boss), NOW), reasonIs('USE_BOARD'));
+    let w = await postToBoard(templateId, ctx(manager), NOW);
+    assert.deepEqual([w.board.length, w.tasks.length, w.unassigned.length], [1, 0, 0]);
+    await assert.rejects(postToBoard(templateId, ctx(manager), NOW), reasonIs('ALREADY_ON_BOARD'));
+    assert.equal((await getMyTasks(actor(mai), NOW)).available.length, 1);
+    await saveSettings({ maxPerDay: 3, excludedIds: [], boardDays: 2 }, ctx(boss), NOW);
+    const thu4 = await plan('Ca sáng', '2026-12-30T08:00', '2026-12-30T16:00', [phat]);
+    let b = await getTaskBoard(actor(boss), at('2026-12-29T23:59'));
+    assert.deepEqual([b.open[0].mandatory, b.open[0].becomesMandatoryOn, b.rules.mandatoryAfterDays], [false, '2026-12-30', 2]);
+    await refreshTasks(at('2026-12-30T06:00'));
+    await refreshTasks(at('2026-12-30T09:00'));
+    b = await getTaskBoard(actor(boss), at('2026-12-30T09:00'));
+    assert.deepEqual([b.unassigned, b.open.length, b.open[0].overdueFrom, b.open[0].takers.length], [1, 1, '2026-12-28', 0]);
+    assert.deepEqual(await titles(manager), ['Nhiệm vụ bắt buộc chưa phân']);
+    assert.deepEqual(await titles(phat), []);
+    w = await getTaskWeek({}, actor(boss), at('2026-12-30T09:00'));
+    assert.deepEqual([w.unassigned.length, w.board.length, w.tasks.length], [1, 0, 0]);
+    // Phân vào hôm nay cho cả ca: chia cho người đang làm; ở đây chưa ai vào ca nên hết ngày quay lại "Chưa phân"
+    const { id } = w.unassigned[0];
+    w = await movePlanned(id, { date: '2026-12-30' }, ctx(manager), at('2026-12-30T09:00'));
+    assert.deepEqual([w.unassigned.length, w.tasks.length, w.tasks[0].turned, w.tasks[0].left], [0, 1, true, 1]);
+    w = await getTaskWeek({}, actor(boss), at('2026-12-31T07:00'));
+    assert.deepEqual([w.unassigned.map((t) => t.id), w.tasks.length], [[id], 0]);
+    assert.equal((await titles(manager)).length, 2);
+    // Phân lại, lần này có người đang làm → gắn việc, vẫn giữ tiền thưởng
+    const thu5 = await plan('Ca sáng', '2026-12-31T08:00', '2026-12-31T16:00', [lan]);
+    await checkIn(lan, thu5);
+    await movePlanned(id, { date: '2026-12-31' }, ctx(manager), at('2026-12-31T09:00'));
+    assert.deepEqual(await holders({ id }), [String(lan._id)]);
+    assert.equal((await getMyTasks(actor(lan), at('2026-12-31T09:00'))).mine[0].reward, 5000);
+    assert.ok(thu4);
+  });
+
   it('bắt buộc mỗi ngày: chỉ người có ca hôm đó thấy; không ai làm → MISSED lúc 6h sáng, ngày mới có việc mới', async () => {
-    await saveSettings({ maxPerDay: 3, excludedIds: [mai, phat, huy, manager].map((u) => String(u._id)) }, ctx(boss), NOW);
+    await saveSettings({ maxPerDay: 3, excludedIds: [mai, phat, huy, lan].map((u) => String(u._id)) }, ctx(boss), NOW);
     await make({ name: 'Đổ rác', mandatory: true });
     assert.equal((await getMyTasks(actor(mai), NOW)).mandatory.length, 1);
     const off = await User.create({ fullName: 'Nghỉ', email: 'off@t.vn', role: 'STAFF', status: 'ACTIVE' });
@@ -322,7 +460,7 @@ describe('Nhiệm vụ của nhân viên', () => {
     assert.deepEqual(cands.map((s) => [s.name, s.staff.length]), [['Ca sáng', 3], ['Ca tối', 2]]);
     await assignTask(t.id, { userId: String(phat._id), shiftId: String(sang._id) }, ctx(manager), NOW);
     assert.deepEqual(await titles(phat), ['Bạn được giao nhiệm vụ']);
-    assert.deepEqual((await listCandidates(t.id, NOW)).map((s) => [s.name, s.staff.map((x) => x.fullName).sort()]), [['Ca sáng', ['Mai', 'Quân']]]);
+    assert.deepEqual((await listCandidates(t.id, NOW)).map((s) => [s.name, s.staff.map((x) => x.fullName).sort()]), [['Ca sáng', ['Lan', 'Mai']]]);
     await assert.rejects(returnTask(t.id, actor(phat), NOW), reasonIs('ASSIGNED'));
     await assert.rejects(assignTask(t.id, { userId: String(huy._id), shiftId: String(sang._id) }, ctx(manager), NOW), reasonIs('NOT_IN_SHIFT'));
     await unassignTask(t.id, String(phat._id), ctx(manager), NOW);
@@ -362,6 +500,14 @@ describe('Nhiệm vụ của nhân viên', () => {
     for (const bad of [{ positionId: 'x' }, { reward: -1 }, { reward: 1.5 }, { needed: 0 }, { repeat: 'ONCE' }, { name: ' ' }]) assert.equal((await call('post', '/templates', boss).send({ ...body, ...bad })).status, 400);
     assert.equal((await call('get', '/stats?month=2026-13', boss)).status, 400);
     assert.equal((await call('get', '/stats', mai)).status, 403);
+    assert.equal((await call('get', '/week?week=2026-12-30', boss)).body.data.weekStart, '2026-12-28');
+    assert.equal((await call('get', '/week?week=sai', boss)).status, 400);
+    assert.equal((await call('post', '/plan', mai).send({ templateId: 'a'.repeat(24), date: '2027-01-01' })).status, 403);
+    assert.equal((await call('post', '/plan', boss).send({ templateId: 'a'.repeat(24), date: '2027-01-01' })).status, 404);
+    assert.equal((await call('put', `/${'a'.repeat(24)}/plan`, boss).send({})).status, 400);
+    assert.equal((await call('delete', `/${'a'.repeat(24)}/plan`, boss)).status, 404);
+    assert.equal((await call('post', `/board/${'a'.repeat(24)}`, mai)).status, 403);
+    assert.equal((await call('post', `/board/${'a'.repeat(24)}`, boss)).status, 404);
     assert.equal((await call('put', '/settings', boss).send({ maxPerDay: 0, excludedIds: [] })).status, 400);
     assert.equal((await call('put', '/settings', boss).send({ maxPerDay: 2, excludedIds: [] })).status, 200);
     const noNote = await call('post', `/${'a'.repeat(24)}/takers/${'b'.repeat(24)}/approve`, boss).send({ percent: 0 });

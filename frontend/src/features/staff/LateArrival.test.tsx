@@ -105,9 +105,16 @@ describe('Quản lý xử lý đơn xin đến trễ', () => {
       items = [late({ cover: BINH.user, candidates: [BINH] })]
       return ok(items)
     }))
-    const row = await screen.findByRole('listitem', { name: 'An xin đến trễ' })
-    expect(row).toHaveTextContent('Báo gấp')
-    expect(row).toHaveTextContent('Cần xếp người')
+    // Card chỉ có thông tin chung; lý do và nút xử lý ở trong chi tiết
+    const card = await screen.findByRole('button', { name: 'Xem đơn của An' })
+    expect(card).toHaveTextContent('Đến lúc 17:00 · trễ 1 tiếng')
+    expect(card).toHaveTextContent('Ca tối')
+    expect(card).toHaveTextContent('Báo gấp')
+    expect(card).toHaveTextContent('Cần xếp người')
+    expect(screen.queryByText(/Đưa con đi khám/)).not.toBeInTheDocument()
+    await user.click(card)
+    const row = screen.getByRole('dialog', { name: 'An xin đến trễ' })
+    expect(row).toHaveTextContent('Lý do: Đưa con đi khám')
     await waitFor(() => expect(onPending).toHaveBeenLastCalledWith(1))
     await user.click(within(row).getByRole('button', { name: 'Báo ở lại' }))
     expect(within(row).getByRole('alert')).toHaveTextContent('Chọn người ở lại')
@@ -117,11 +124,14 @@ describe('Quản lý xử lý đơn xin đến trễ', () => {
     expect(body).toEqual({ userId: 'u2', shiftId: 's0' })
     expect(await screen.findByText('Đã sắp xếp')).toBeInTheDocument()
     await waitFor(() => expect(onPending).toHaveBeenLastCalledWith(0))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Xem đơn của An' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Bình ở lại tới 17:00')
     await user.click(screen.getByRole('button', { name: 'Đổi cách sắp xếp' }))
     expect(screen.getByRole('button', { name: 'Tự sắp xếp' })).toBeInTheDocument()
   })
 
-  it('không có ai ở lại được → chuyển quản lý ca sau kèm ghi chú', async () => {
+  it('không có ai ở lại được → nhờ quản lý khác kèm ghi chú', async () => {
     let body: unknown
     const { user } = setup([late({ candidates: [] })])
     server.use(http.post('/api/v1/roster/late/l1/escalate', async ({ request }) => {
@@ -129,22 +139,28 @@ describe('Quản lý xử lý đơn xin đến trễ', () => {
       items = [late({ candidates: [], escalated: true, escalateNote: 'Sáng thiếu người' })]
       return ok(items)
     }))
+    await user.click(await screen.findByRole('button', { name: 'Xem đơn của An' }))
     expect(await screen.findByText('Không có ai ở ca trước có thể ở lại.')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Chuyển quản lý ca sau' }))
-    await user.type(screen.getByLabelText(/Ghi chú cho quản lý ca sau/), 'Sáng thiếu người')
-    await user.click(screen.getByRole('button', { name: 'Chuyển quản lý ca sau' }))
+    await user.click(screen.getByRole('button', { name: 'Nhờ quản lý khác' }))
+    await user.type(screen.getByLabelText(/Ghi chú cho quản lý khác/), 'Sáng thiếu người')
+    await user.click(screen.getByRole('button', { name: 'Nhờ quản lý khác' }))
+    expect(await screen.findByText('Đã báo quản lý khác và chủ quán sắp xếp.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Xem đơn của An' }))
     expect(await screen.findByText(/Ca trước không có người ở lại: Sáng thiếu người/)).toBeInTheDocument()
     expect(body).toEqual({ note: 'Sáng thiếu người' })
-    expect(screen.queryByRole('button', { name: 'Chuyển quản lý ca sau' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Nhờ quản lý khác' })).not.toBeInTheDocument()
   })
 
   it('hơn 2 tiếng: duyệt / từ chối phải có lý do; đơn của chính mình không có nút', async () => {
     let body: unknown
     const { user } = setup([late({ status: 'PENDING', lateMinutes: 180, candidates: [] }), late({ id: 'l2', status: 'PENDING', mine: true, user: { id: 'm1', fullName: 'Quân' }, candidates: [] })])
     server.use(http.post('/api/v1/roster/late/l1/reject', async ({ request }) => ((body = await request.json()), (items = items.slice(1)), ok(items))))
-    const own = await screen.findByRole('listitem', { name: 'Quân xin đến trễ' })
-    expect(within(own).queryByRole('button')).not.toBeInTheDocument()
-    const row = screen.getByRole('listitem', { name: 'An xin đến trễ' })
+    await user.click(await screen.findByRole('button', { name: 'Xem đơn của Quân' }))
+    const own = screen.getByRole('dialog', { name: 'Quân xin đến trễ' })
+    expect(within(own).queryByRole('button', { name: 'Duyệt' })).not.toBeInTheDocument()
+    await user.click(within(own).getByRole('button', { name: 'Đóng' }))
+    await user.click(screen.getByRole('button', { name: 'Xem đơn của An' }))
+    const row = screen.getByRole('dialog', { name: 'An xin đến trễ' })
     expect(within(row).getByRole('button', { name: 'Duyệt' })).toBeInTheDocument()
     await user.click(within(row).getByRole('button', { name: 'Từ chối' }))
     await user.click(within(row).getByRole('button', { name: 'Xác nhận từ chối' }))
@@ -153,6 +169,14 @@ describe('Quản lý xử lý đơn xin đến trễ', () => {
     await user.click(within(row).getByRole('button', { name: 'Xác nhận từ chối' }))
     expect(await screen.findByText('Đã từ chối đơn của An.')).toBeInTheDocument()
     expect(body).toEqual({ note: 'Tối đông khách' })
+  })
+
+  it('duyệt xong vẫn mở chi tiết để chọn luôn người ở lại', async () => {
+    const { user } = setup([late({ status: 'PENDING', lateMinutes: 180, candidates: [] })])
+    server.use(http.post('/api/v1/roster/late/l1/approve', () => ((items = [late({ lateMinutes: 180, candidates: [BINH] })]), ok(items))))
+    await user.click(await screen.findByRole('button', { name: 'Xem đơn của An' }))
+    await user.click(screen.getByRole('button', { name: 'Duyệt' }))
+    expect(await within(screen.getByRole('dialog')).findByLabelText('Người ở lại hỗ trợ')).toBeInTheDocument()
   })
 
   it('bấm thông báo: quản lý → Quản lý chấm công, nhân viên → Lịch làm việc', () => {

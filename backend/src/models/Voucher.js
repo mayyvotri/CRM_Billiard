@@ -8,6 +8,9 @@ export const DISCOUNT_TYPES = ['PERCENT', 'FIXED'];
 export const VOUCHER_STATUS = ['DRAFT', 'ACTIVE', 'INACTIVE'];
 // Khu vực áp dụng (M25): rỗng = tất cả khu
 export const VOUCHER_AREAS = ['POCKET', 'CARAM', 'LOUNGE'];
+// Loại bàn áp dụng (28/12/2026): ghi chú cho khách và thu ngân. Rỗng = theo khu vực áp dụng.
+export const VOUCHER_TABLE_TYPES = ['POCKET', 'LIBRE', 'CAROM3']; // bàn lỗ, bàn líp, bàn 3C
+export const TABLE_TYPE_AREA = { POCKET: 'POCKET', LIBRE: 'CARAM', CAROM3: 'CARAM' };
 export const STACKING_POLICIES = ['NONE', 'WITH_OTHERS'];
 
 const integerOrNull = (v) => v === null || Number.isInteger(v);
@@ -24,6 +27,7 @@ const voucherSchema = new mongoose.Schema(
     minInvoiceAmount: { type: Number, default: 0, validate: Number.isInteger },
     applicableCategories: { type: [String], default: [] },
     applicableAreas: { type: [String], default: [] },
+    tableTypes: { type: [{ type: String, enum: VOUCHER_TABLE_TYPES }], default: [] },
     // Số ngày dùng kể từ khi khách nhận
     validDurationDays: { type: Number, required: true, validate: (v) => Number.isInteger(v) && v > 0 },
     // Tiền tố mã voucher cấp cho khách: PKT50 → PKT50-XXXXXX. null = mã mặc định VC...

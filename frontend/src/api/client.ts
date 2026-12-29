@@ -52,12 +52,15 @@ export class ApiError extends Error {
 const USER_KEY = 'authUser'
 export const LAST_VIEW_KEY = 'lastView' // màn đang mở (sessionStorage) để F5 quay lại đúng màn
 
-export function saveTokens(tokens: { accessToken: string; refreshToken: string; user?: unknown }, remember: boolean) {
-  clearTokens()
-  const store = remember ? localStorage : sessionStorage
+function writeTokens(store: Storage, tokens: { accessToken: string; refreshToken: string; user?: unknown }) {
   store.setItem(ACCESS_KEY, tokens.accessToken)
   store.setItem(REFRESH_KEY, tokens.refreshToken)
   if (tokens.user) store.setItem(USER_KEY, JSON.stringify(tokens.user))
+}
+
+export function saveTokens(tokens: { accessToken: string; refreshToken: string; user?: unknown }, remember: boolean) {
+  clearTokens()
+  writeTokens(remember ? localStorage : sessionStorage, tokens)
 }
 
 export function clearTokens() {
@@ -90,20 +93,76 @@ export function getSavedSession<U>(): { user: U | null; refreshToken: string; re
   return { user, refreshToken: store.getItem(REFRESH_KEY) as string, remember: store === localStorage }
 }
 
+/** Hạn của JWT (ms); không đọc được → null */
+function expiryOf(token: string | null) {
+  try {
+    const payload = JSON.parse(atob((token ?? '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))) as { exp?: number }
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : null
+  } catch {
+    return null
+  }
+}
+
 /** Access token còn hạn (đọc exp trong JWT, chừa 30 giây) */
 export function isAccessTokenFresh(nowMs = Date.now()) {
-  const token = getAccessToken()
-  if (!token) return false
-  try {
-    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))) as { exp?: number }
-    return typeof payload.exp === 'number' && payload.exp * 1000 - 30_000 > nowMs
-  } catch {
-    return false
-  }
+  const exp = expiryOf(getAccessToken())
+  return exp !== null && exp - 30_000 > nowMs
 }
 
 export const getAccessToken = () =>
   sessionStorage.getItem(ACCESS_KEY) ?? localStorage.getItem(ACCESS_KEY)
+
+// ---- Tự làm mới phiên (28/12/2026) ----
+// Access token sống 2 giờ. Hết hạn khi đang dùng → đổi token mới bằng refresh token rồi gọi lại, người dùng không bị đá ra.
+// Refresh token xoay vòng: dùng lại mã cũ thì máy chủ thu hồi MỌI phiên, nên mỗi lúc chỉ có 1 lượt làm mới
+// (chung trong tab bằng `refreshing`, giữa các tab bằng navigator.locks).
+export type RefreshResult = 'ok' | 'rejected' | 'offline'
+let refreshing: Promise<RefreshResult> | null = null
+let lastIssued: string | null = null // token vừa được cấp: không tự làm mới sớm nữa (đồng hồ máy khách chạy nhanh)
+
+export function refreshSession(): Promise<RefreshResult> {
+  if (refreshing) return refreshing
+  const stale = getAccessToken()
+  const run = () => doRefresh(stale)
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks
+  refreshing = (async () => (locks ? await locks.request('diem-hen-refresh', run) : await run()))().finally(() => {
+    refreshing = null
+  })
+  return refreshing
+}
+
+async function doRefresh(stale: string | null): Promise<RefreshResult> {
+  if (getAccessToken() !== stale) return getAccessToken() ? 'ok' : 'rejected' // tab khác vừa làm mới / đăng xuất
+  const store = sessionStore()
+  const refreshToken = store?.getItem(REFRESH_KEY)
+  if (!store || !refreshToken) return 'rejected'
+  let tokens: { accessToken: string; refreshToken: string; user?: unknown }
+  try {
+    const res = await fetch(`${API_BASE}/auth/refresh`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    })
+    if (res.status >= 500 || res.status === 429) return 'offline'
+    const json = await res.json()
+    if (!res.ok || !json?.data?.accessToken) return 'rejected'
+    tokens = json.data
+  } catch {
+    return 'offline'
+  }
+  // Trong lúc chờ đã đăng xuất / đổi quán / đăng nhập lại → bỏ kết quả, không ghi đè
+  if (store.getItem(REFRESH_KEY) !== refreshToken) return getAccessToken() ? 'ok' : 'rejected'
+  writeTokens(store, tokens)
+  lastIssued = tokens.accessToken
+  return 'ok'
+}
+
+/** Token để gọi API: hết hạn thì làm mới trước. Dùng cho apiRequest, tải file và realtime. */
+export async function freshAccessToken(): Promise<string | null> {
+  const token = getAccessToken()
+  if (token && token !== lastIssued && expiryOf(token) !== null && !isAccessTokenFresh() && sessionStore()) await refreshSession()
+  return getAccessToken()
+}
 
 type RequestOptions = {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
@@ -115,13 +174,27 @@ type RequestOptions = {
   headers?: Record<string, string>
 }
 
-export async function apiRequest<T, M = Record<string, unknown>>(
+export async function apiRequest<T, M = Record<string, unknown>>(path: string, options: RequestOptions = {}): Promise<{ status: number; body: ApiSuccess<T, M> }> {
+  const token = options.auth === false ? null : await freshAccessToken()
+  try {
+    return await send<T, M>(path, options, token)
+  } catch (err) {
+    // Máy chủ báo hết phiên → làm mới 1 lần rồi gọi lại (yêu cầu bị 401 chưa được xử lý nên gọi lại an toàn)
+    if (!token || !(err instanceof ApiError) || err.status !== 401 || err.code !== 'UNAUTHENTICATED' || !sessionStore()) throw err
+    const result = getAccessToken() !== token ? 'ok' : await refreshSession()
+    if (result === 'offline') throw new ApiError(0, { code: 'NETWORK_ERROR', message: 'Không kết nối được máy chủ' }, null)
+    if (result === 'rejected' || !getAccessToken()) throw err
+    return send<T, M>(path, options, getAccessToken())
+  }
+}
+
+async function send<T, M>(
   path: string,
-  { method = 'GET', body, idempotencyKey, auth = true, signal, base = API_BASE, headers: extra }: RequestOptions = {},
+  { method = 'GET', body, idempotencyKey, signal, base = API_BASE, headers: extra }: RequestOptions,
+  token: string | null,
 ): Promise<{ status: number; body: ApiSuccess<T, M> }> {
   const headers: Record<string, string> = { Accept: 'application/json', ...extra }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
-  const token = auth ? getAccessToken() : null
   if (token) headers.Authorization = `Bearer ${token}`
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
 

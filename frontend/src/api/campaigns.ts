@@ -1,4 +1,4 @@
-import { API_BASE, ApiError, apiRequest, getAccessToken } from './client'
+import { API_BASE, ApiError, apiRequest, freshAccessToken } from './client'
 import { toQuery } from './query'
 
 // docs-api/campaigns.yaml → components.schemas.Campaign
@@ -19,6 +19,7 @@ export type Campaign = {
   remainingQuantity: number // tham khảo
   myClaimedCount: number
   canClaim: boolean
+  voucher?: { applicableAreas: string[]; tableTypes?: string[] } | null // áp dụng cho bàn nào
 }
 
 export type CampaignListMeta = {
@@ -106,6 +107,7 @@ export type ManagedCampaign = {
     minInvoiceAmount: number
     validDurationDays: number
     applicableAreas: string[]
+    tableTypes?: string[]
     status: string
   } | null
   totalQuantity: number | null
@@ -188,7 +190,7 @@ export async function cloneCampaign(id: string) {
 }
 // GET /campaigns/manage/export → file CSV
 export async function exportManagedCampaigns(query: Omit<ManageQuery, 'page' | 'limit'>) {
-  const token = getAccessToken()
+  const token = await freshAccessToken()
   let res: Response
   try {
     res = await fetch(`${API_BASE}/campaigns/manage/export${toQuery(query)}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
@@ -285,7 +287,7 @@ export async function unlockCampaignVoucher(id: string, voucherId: string) {
 
 // Tải file CSV từ API (Excel người nhận / log lượt nhận)
 export async function downloadCsv(path: string) {
-  const token = getAccessToken()
+  const token = await freshAccessToken()
   let res: Response
   try {
     res = await fetch(`${API_BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })

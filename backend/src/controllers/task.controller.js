@@ -21,5 +21,10 @@ export const approve = async (req, res) => sendSuccess(res, await taskService.ap
 export const approveExcuse = async (req, res) => sendSuccess(res, await taskService.approveExcuse(p(req).id, p(req).userId, ctx(req)));
 export const rejectExcuse = async (req, res) => sendSuccess(res, await taskService.rejectExcuse(p(req).id, p(req).userId, req.validated.body, ctx(req)));
 export const saveSettings = async (req, res) => sendSuccess(res, await taskService.saveSettings(req.validated.body, ctx(req)));
+export const week = async (req, res) => sendSuccess(res, await taskService.getTaskWeek(req.validated.query, req.user));
+export const plan = async (req, res) => sendSuccess(res, await taskService.planTask(req.validated.body, ctx(req)), { status: 201 });
+export const post = async (req, res) => sendSuccess(res, await taskService.postToBoard(p(req).id, ctx(req)), { status: 201 });
+export const move = async (req, res) => sendSuccess(res, await taskService.movePlanned(p(req).id, req.validated.body, ctx(req)));
+export const unplan = async (req, res) => sendSuccess(res, await taskService.removeFromWeek(p(req).id, ctx(req)));
 export const stats = async (req, res) => sendSuccess(res, await taskService.getTaskStats(req.validated.query));
 export const reject = async (req, res) => sendSuccess(res, await taskService.rejectTaker(p(req).id, p(req).userId, req.validated.body, ctx(req)));

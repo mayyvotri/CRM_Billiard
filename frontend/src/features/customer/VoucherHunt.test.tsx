@@ -446,7 +446,7 @@ describe('VoucherHunt – tab "Voucher của tôi" (GET /vouchers/my) + mã QR c
     expect(await screen.findByRole('tab', { name: /Voucher của tôi/, selected: true })).toBeInTheDocument()
     const sec = await screen.findByRole('region', { name: 'Voucher của tôi' })
     const card = await within(sec).findByRole('listitem', { name: 'Giảm 10% hoá đơn khu Carom' })
-    for (const text of ['-10%', 'Giảm 10% (tối đa 50.000đ)', 'Cho hoá đơn từ 200.000đ', 'Khu Carom', 'Không dùng chung với mã khác', 'CRM10-AB12CD', 'HSD 23/12/2026 · còn 2 ngày']) {
+    for (const text of ['-10%', 'Giảm 10% (tối đa 50.000đ)', 'Cho hoá đơn từ 200.000đ', 'Chỉ áp dụng cho: bàn líp, bàn 3C', 'Không dùng chung với mã khác', 'CRM10-AB12CD', 'HSD 23/12/2026 · còn 2 ngày']) {
       expect(card).toHaveTextContent(text)
     }
     expect(queries).toContain('status=AVAILABLE&limit=6')

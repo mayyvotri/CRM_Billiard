@@ -388,6 +388,8 @@ export async function listActiveVoucherTemplates() {
     discountValue: v.discountValue,
     maxDiscountAmount: v.maxDiscountAmount,
     minInvoiceAmount: v.minInvoiceAmount,
+    applicableAreas: v.applicableAreas ?? [],
+    tableTypes: v.tableTypes ?? [],
     validDurationDays: v.validDurationDays,
   }));
 }

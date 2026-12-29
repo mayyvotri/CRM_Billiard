@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockGoogle, resetGoogle } from './test/google'
 import { server } from './test/setup'
+import { apiRequest } from './api/client'
 import App from './App'
 
 const user = {
@@ -76,6 +77,35 @@ describe('App: tải lại trang (F5) không mất đăng nhập', () => {
     await expectCustomerHome()
     expect(bodies).toEqual([{ refreshToken: 'ref-old' }])
     expect(localStorage.getItem('refreshToken')).toBe('ref-new')
+  })
+
+  it('đang dùng mà token hết hạn / máy chủ báo 401 → làm mới đúng 1 lần cho nhiều yêu cầu cùng lúc, gọi lại, không mất đăng nhập', async () => {
+    let refreshCalls = 0
+    const next = jwt(nowSec() + 7200)
+    server.use(
+      http.get('/api/v1/ping', ({ request }) => (request.headers.get('Authorization') === `Bearer ${next}` ? HttpResponse.json({ success: true, data: 'pong' }) : fail(401, 'UNAUTHENTICATED', 'Hết hạn'))),
+      http.post('/api/v1/auth/refresh', () => (refreshCalls++, HttpResponse.json({ success: true, data: { ...tokens, accessToken: next, refreshToken: 'ref-new' } }))),
+    )
+    for (const exp of [-60, 3600]) {
+      refreshCalls = 0
+      savedSession(sessionStorage, jwt(nowSec() + exp)) // -60: đã hết hạn; 3600: còn hạn nhưng máy chủ từ chối
+      sessionStorage.setItem('lastView', 'x')
+      const res = await Promise.all([1, 2, 3].map(() => apiRequest<string>('/ping')))
+      expect(res.map((r) => r.body.data)).toEqual(['pong', 'pong', 'pong'])
+      expect(refreshCalls).toBe(1)
+      expect(sessionStorage.getItem('refreshToken')).toBe('ref-new')
+      expect(sessionStorage.getItem('lastView')).toBe('x') // không làm mất màn đang mở
+      expect(localStorage.getItem('refreshToken')).toBeNull()
+    }
+  })
+
+  it('mất mạng lúc làm mới phiên → báo lỗi mạng, giữ phiên; phiên bị thu hồi → 401 như cũ', async () => {
+    server.use(http.get('/api/v1/ping', () => fail(401, 'UNAUTHENTICATED', 'Hết hạn')), http.post('/api/v1/auth/refresh', () => HttpResponse.error()))
+    savedSession(sessionStorage, jwt(nowSec() - 60))
+    await expect(apiRequest('/ping')).rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+    expect(sessionStorage.getItem('refreshToken')).toBe('ref-old')
+    server.use(http.post('/api/v1/auth/refresh', () => fail(401, 'UNAUTHENTICATED', 'Phiên hết hạn')))
+    await expect(apiRequest('/ping')).rejects.toMatchObject({ code: 'UNAUTHENTICATED' })
   })
 
   it('refresh token hết hạn / bị thu hồi → về màn đăng nhập, xoá token', async () => {

@@ -3,6 +3,9 @@
 //   npm run seed                                   # chạy mọi module
 //   npm run seed -- --only=campaigns               # chỉ 1 module (+ module nó phụ thuộc)
 //   npm run seed -- --customer=KH000002,KH000003   # + dữ liệu riêng cho các khách này
+//   npm run seed -- --staff=huy:a@x.vn,quan:b@x.vn,thinh:c@x.vn,mai:d@x.vn   # gắn dữ liệu nhân viên vào tài khoản thật
+//                                                  (huy = nhân viên, quan = quản lý, thinh = chủ quán, mai = quầy;
+//                                                   an = đồng nghiệp của huy, không bắt buộc: có thì mới có dữ liệu đổi ca)
 //   npm run seed -- --list                         # liệt kê module
 //   npm run seed:reset                             # xoá dữ liệu mẫu (có thể kèm --only)
 //   npm run seed -- --store=CH002                  # ghi vào quán CH002 (mặc định: quán đang mở tạo sớm nhất)
@@ -12,8 +15,10 @@
 import mongoose from 'mongoose';
 import { pathToFileURL } from 'node:url';
 import { Customer } from '../src/models/Customer.js';
+import { Setting } from '../src/models/Setting.js';
 import { Store } from '../src/models/Store.js';
-import { runWithStore } from '../src/utils/tenant.js';
+import { User } from '../src/models/User.js';
+import { runWithStore, storeFilter, storeSettingKey } from '../src/utils/tenant.js';
 import { SEEDS } from './seeds/index.js';
 
 // Sắp module theo dependsOn (phụ thuộc chạy trước). `only` rỗng = tất cả; có `only` thì tự kéo theo phụ thuộc.
@@ -39,19 +44,40 @@ export function resolveOrder(only = [], seeds = SEEDS) {
   return order;
 }
 
+// Bảng vai → email tài khoản thật (--staff), lưu lại để lần chạy / reset sau dùng đúng tài khoản đó.
+export const STAFF_ROLES = ['huy', 'quan', 'thinh', 'mai'];
+const OPTIONAL_ROLES = ['an']; // đồng nghiệp của huy: không có thì bỏ qua dữ liệu đổi ca
+const STAFF_KEY = () => storeSettingKey('demoStaff');
+const savedStaff = async () => (await Setting.findById(STAFF_KEY()).lean())?.value ?? null;
+
+async function checkStaff(staff) {
+  for (const k of [...STAFF_ROLES, ...OPTIONAL_ROLES.filter((r) => staff[r])]) {
+    if (!staff[k]) throw new Error(`--staff thiếu vai "${k}" (cần đủ ${STAFF_ROLES.join(', ')})`);
+    if (!(await User.exists({ email: staff[k], status: 'ACTIVE', ...storeFilter() }))) throw new Error(`Không tìm thấy tài khoản đang hoạt động ${staff[k]} trong quán`);
+  }
+}
+
 /**
  * Chạy seed. Kiểm tra mã khách TRƯỚC khi ghi bất cứ gì.
  * @returns {Promise<Array<{ name: string, result: object }>>}
  */
-export async function runSeeds({ only = [], customerCodes = [], now = Date.now() } = {}) {
-  const order = resolveOrder(only);
+export async function runSeeds({ only = [], customerCodes = [], staff: chosen = null, now = Date.now() } = {}) {
+  let order = resolveOrder(only);
+  const staff = chosen ?? (await savedStaff());
+  if (staff) {
+    await checkStaff(staff);
+    // Tài khoản thật: không tạo nhân viên mẫu; lịch tuần xếp sau cùng để tránh ngày đã có ca
+    order = order.filter((s) => s.name !== 'users');
+    order = [...order.filter((s) => s.name !== 'roster'), ...order.filter((s) => s.name === 'roster')];
+  }
   const customers = [];
   for (const code of customerCodes) {
     const c = await Customer.findOne({ customerCode: code });
     if (!c) throw new Error(`Không tìm thấy khách có mã ${code}`);
     customers.push(c);
   }
-  const ctx = { now, customers, refs: {} };
+  if (chosen) await Setting.updateOne({ _id: STAFF_KEY() }, { $set: { value: chosen } }, { upsert: true });
+  const ctx = { now, customers, refs: {}, staff };
   const results = [];
   for (const seed of order) results.push({ name: seed.name, result: await seed.seed(ctx) });
   return results;
@@ -61,13 +87,15 @@ export async function runSeeds({ only = [], customerCodes = [], now = Date.now()
 export async function runReset({ only = [], now = Date.now() } = {}) {
   // Reset 1 module thì cũng reset các module đang phụ thuộc vào nó? Không: chỉ xoá đúng module được chọn.
   const order = only.length ? resolveOrder(only).filter((s) => only.includes(s.name)) : resolveOrder();
+  const staff = await savedStaff();
   const results = [];
-  for (const seed of [...order].reverse()) results.push({ name: seed.name, result: await seed.reset({ now }) });
+  for (const seed of [...order].reverse()) results.push({ name: seed.name, result: await seed.reset({ now, staff }) });
+  if (staff && !only.length) await Setting.deleteOne({ _id: STAFF_KEY() });
   return results;
 }
 
 function parseArgs(argv) {
-  const args = { reset: false, list: false, only: [], customerCodes: [], storeCode: null };
+  const args = { reset: false, list: false, only: [], customerCodes: [], staff: null, storeCode: null };
   const list = (v, flag) => {
     const items = (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     if (!items.length) throw new Error(`Thiếu giá trị sau ${flag}`);
@@ -81,6 +109,7 @@ function parseArgs(argv) {
     else if (a === '--only') args.only.push(...list(argv[++i], '--only'));
     else if (a.startsWith('--customer=')) args.customerCodes.push(...list(a.slice(11), '--customer'));
     else if (a === '--customer') args.customerCodes.push(...list(argv[++i], '--customer'));
+    else if (a.startsWith('--staff=')) args.staff = Object.fromEntries(list(a.slice(8), '--staff').map((x) => x.split(':').map((s) => s.trim().toLowerCase())));
     else if (a.startsWith('--store=')) args.storeCode = list(a.slice(8), '--store')[0];
     else if (a === '--store') args.storeCode = list(argv[++i], '--store')[0];
     else throw new Error(`Tham số không hợp lệ: ${a}`);

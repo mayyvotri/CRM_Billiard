@@ -192,6 +192,8 @@ export type VoucherTemplateOption = {
   discountValue: number
   maxDiscountAmount: number | null
   minInvoiceAmount: number
+  applicableAreas?: string[]
+  tableTypes?: string[]
   validDurationDays: number
 }
 

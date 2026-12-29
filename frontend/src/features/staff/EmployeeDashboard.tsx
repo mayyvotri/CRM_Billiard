@@ -17,6 +17,7 @@ import { LatePanel } from './LateArrival'
 import ManagerToday from './ManagerToday'
 import { TaskReminder } from './MyTasks'
 import { SignupReminder } from './ShiftSignup'
+import { SwapArea } from './ShiftSwap'
 import StaffLayout from './StaffLayout'
 import WeekGrid from './WeekGrid'
 import { isShiftManager } from './workspace'
@@ -25,7 +26,8 @@ import { addDays, addMonths, dayMonth, fmtDuration, fmtOvertime, fmtRange, monda
 // Dashboard Nhân viên (22/12/2026), tách riêng khỏi Dashboard Quầy: chấm công + lịch làm việc của chính mình.
 // 3 màn dùng chung file: employeeDashboard (tổng quan), myAttendance (lịch sử theo tháng), mySchedule (lịch theo tuần).
 // 23/12/2026: quản lý (quyền shift.manage) → Dashboard quản lý: thêm Ca hôm nay / Nhân viên hôm nay / Đơn chờ duyệt
-// (ManagerToday) ở trên, phần "Công của tôi" chuyển xuống dưới.
+// (ManagerToday). 30/12/2026: chia tab Hôm nay / Cần duyệt / Công của tôi.
+// 30/12/2026: quản lý chỉ vào ca / tan ca, không có lịch, đăng ký ca, xin trễ, nhiệm vụ của mình.
 
 type Page = 'employeeDashboard' | 'myAttendance' | 'mySchedule'
 type Props = {
@@ -71,6 +73,13 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
     history.reload()
   }
 
+  const recent = (
+    <section aria-label="Chấm công gần đây" className={cardCls}>
+      <CardHead title="Chấm công gần đây" action="Xem tất cả" onAction={() => onNavigate('myAttendance')} />
+      <Records items={history.data?.items.slice(0, 5) ?? null} failed={!!history.error} {...records} />
+    </section>
+  )
+
   return (
     <StaffLayout page={page} user={user} onNavigate={onNavigate} onLogout={onLogout}>
       {page !== 'mySchedule' && <ClockHero name={user.fullName} today={today.data} onClock={setClock} manager={manager} />}
@@ -84,31 +93,28 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
       )}
       {page !== 'mySchedule' && <Banner msg={today.error ?? history.error} />}
 
-      {page === 'employeeDashboard' && (
+      {page === 'employeeDashboard' && manager && (
+        <ManagerToday meId={user.id} onLogout={onLogout} onOpenBoard={() => onNavigate('shiftBoard')}>
+          <MonthKpis data={history.data} manager />
+          {recent}
+        </ManagerToday>
+      )}
+      {page === 'employeeDashboard' && !manager && (
         <>
           <SignupReminder onLogout={onLogout} onOpen={() => onNavigate('shiftSignup')} />
-          {manager && (
-            <>
-              <ManagerToday meId={user.id} onLogout={onLogout} onOpenBoard={() => onNavigate('shiftBoard')} />
-              <h2 className="pt-space-sm text-headline-sm text-on-surface">Công của tôi</h2>
-            </>
-          )}
           <TaskReminder onLogout={onLogout} onOpen={() => onNavigate('myTasks')} />
           <LatePanel onLogout={onLogout} />
-          <MonthKpis data={history.data} />
+          <MonthKpis data={history.data} manager={false} />
           <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-2">
             <WeekSchedule userId={user.id} onLogout={onLogout} />
-            <section aria-label="Chấm công gần đây" className={cardCls}>
-              <CardHead title="Chấm công gần đây" action="Xem tất cả" onAction={() => onNavigate('myAttendance')} />
-              <Records items={history.data?.items.slice(0, 5) ?? null} failed={!!history.error} {...records} />
-            </section>
+            {recent}
           </div>
         </>
       )}
       {page === 'myAttendance' && (
         <>
           <Stepper label={`Tháng ${month.slice(5)}/${month.slice(0, 4)}`} unit="tháng" onStep={(n) => setMonth((m) => addMonths(m, n))} />
-          <MonthKpis data={history.data} />
+          <MonthKpis data={history.data} manager={manager} />
           <section aria-label="Lịch sử chấm công" className={cardCls}>
             <CardHead title="Lịch sử chấm công" />
             <Records items={history.data?.items ?? null} failed={!!history.error} {...records} />
@@ -116,11 +122,12 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
         </>
       )}
       {page === 'mySchedule' && <LatePanel onLogout={onLogout} />}
-      {page === 'mySchedule' && <WeekSchedule userId={user.id} onLogout={onLogout} onSignup={() => onNavigate('shiftSignup')} onSwap={() => onNavigate('shiftSwap')} />}
+      {page === 'mySchedule' && <WeekSchedule userId={user.id} onLogout={onLogout} onSignup={() => onNavigate('shiftSignup')} />}
 
       {clock && (
         <ClockDialog
           action={clock}
+          manager={manager}
           onClose={() => setClock(null)}
           onDone={done}
           onRequested={() => {
@@ -160,7 +167,7 @@ function ClockHero({ name, today, onClock, manager = false }: { name: string; to
   const worked = current ? Math.max(0, Math.floor((now - Date.parse(current.checkInAt)) / 60_000)) : 0
   const nextDay = next ? vnDateKey(next.startAt) : null
   const waiting = !current ? (today?.unscheduled ?? null) : null
-  // Chỉ người có ca mới vào ca được, từ 30 phút trước giờ bắt đầu (máy chủ kiểm tra lại)
+  // Quản lý vào ca lúc nào cũng được (máy chủ trả canCheckIn). Nhân viên: chỉ người có ca mới vào ca được, từ 30 phút trước giờ bắt đầu (máy chủ kiểm tra lại)
   const canCheckIn = !!today && (today.canCheckIn || (!!next && now >= Date.parse(next.checkInFrom)))
   const action: ClockAction = current ? 'OUT' : canCheckIn ? 'IN' : 'UNSCHEDULED'
   return (
@@ -185,7 +192,9 @@ function ClockHero({ name, today, onClock, manager = false }: { name: string; to
                   ? `Đã xin vào ca đột xuất lúc ${fmtTime(waiting.requestedAt)}, đang chờ quản lý duyệt. Duyệt xong giờ công tính từ lúc gửi.`
                   : next && nextDay
                   ? `Ca sắp tới: ${next.name}, ${nextDay === vnDateKey(new Date(now)) ? 'hôm nay' : `${weekdayOf(nextDay)} ${dayMonth(nextDay)}`} ${fmtRange(next.startAt, next.endAt)}${canCheckIn ? '' : `. Vào ca được từ ${fmtTime(next.checkInFrom)}`}`
-                  : 'Bạn chưa có ca nào sắp tới nên chưa vào ca được.'}
+                  : manager
+                    ? 'Bấm "Vào ca" khi bắt đầu làm và "Tan ca" khi về. Giờ công tính theo giờ thật.'
+                    : 'Bạn chưa có ca nào sắp tới nên chưa vào ca được.'}
           </p>
         </div>
         {today && !waiting && (
@@ -203,16 +212,17 @@ function ClockHero({ name, today, onClock, manager = false }: { name: string; to
   )
 }
 
-function MonthKpis({ data }: { data: MyMonth | null }) {
+function MonthKpis({ data, manager }: { data: MyMonth | null; manager: boolean }) {
   const s = data?.summary
   const cards: [string, string, string, string][] = [
     ['Ngày công', 'event_available', s ? String(s.workDays) : '–', 'ngày'],
     ['Tổng giờ làm', 'schedule', s ? fmtDuration(s.workedMinutes) : '–', ''],
-    ['Đi trễ', 'running_with_errors', s ? String(s.lateCount) : '–', s?.lateMinutes ? `lần · ${s.lateMinutes} phút` : 'lần'],
+    // Quản lý không có giờ ca nên không tính trễ
+    ...(manager ? [] : [['Đi trễ', 'running_with_errors', s ? String(s.lateCount) : '–', s?.lateMinutes ? `lần · ${s.lateMinutes} phút` : 'lần'] as [string, string, string, string]]),
     ['Quên chấm tan ca', 'notification_important', s ? String(s.missingCount) : '–', 'lần'],
   ]
   return (
-    <section aria-label="Tổng hợp công trong tháng" className="stagger grid grid-cols-2 gap-space-md xl:grid-cols-4">
+    <section aria-label="Tổng hợp công trong tháng" className={`stagger grid grid-cols-2 gap-space-md ${manager ? 'xl:grid-cols-3' : 'xl:grid-cols-4'}`}>
       {cards.map(([label, icon, value, unit]) => (
         <div key={label} aria-label={label} className="card-hover rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
           <div className="flex items-start justify-between gap-space-xs">
@@ -319,11 +329,11 @@ function toGridShift(s: Shift, userId: string) {
   return { id: s.id, name: s.name, startAt: s.plannedStartAt ?? s.startAt, endAt: s.plannedEndAt, untilClose: !s.plannedEndAt, slots }
 }
 
-// Có onSignup = màn "Lịch làm việc" (vẽ bảng cả tuần); không có = thẻ gọn trên Dashboard (danh sách)
+// Có onSignup = màn "Lịch làm việc" (vẽ bảng cả tuần, bấm "Đổi ca" ngay trong ô ca của mình); không có = thẻ gọn trên Dashboard (danh sách)
 
-function WeekSchedule({ userId, onLogout, onSignup, onSwap }: { userId: string; onLogout: () => void; onSignup?: () => void; onSwap?: () => void }) {
+function WeekSchedule({ userId, onLogout, onSignup }: { userId: string; onLogout: () => void; onSignup?: () => void }) {
   const [monday, setMonday] = useState(() => mondayOf(vnDateKey(new Date())))
-  const { data, error } = useLoad(monday, (s) => getMyWeek(monday, s), onLogout)
+  const { data, error, reload } = useLoad(monday, (s) => getMyWeek(monday, s), onLogout)
   const heading = !!onSignup
   const Title = heading ? 'h1' : 'h2'
   return (
@@ -337,19 +347,24 @@ function WeekSchedule({ userId, onLogout, onSignup, onSwap }: { userId: string; 
       </div>
       <Banner msg={error} />
       {!data && !error && <p className="text-body-sm text-on-surface-variant">Đang tải…</p>}
-      {data && onSignup && (
-        <div className="space-y-space-md">
-          {data.days.every((d) => d.shifts.length === 0) && <p className="text-body-sm text-on-surface-variant">Bạn chưa có ca nào trong tuần này.</p>}
-          <WeekGrid label="Bảng lịch làm việc" days={data.days.map((d) => ({ date: d.date, shifts: d.shifts.map((s) => toGridShift(s, userId)) }))} />
-          <div className="flex flex-wrap gap-space-sm">
-            <button type="button" onClick={onSignup} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary">
-              <Icon name="event_available" size={18} /> Đăng ký lịch tuần sau
-            </button>
-            <button type="button" onClick={onSwap} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-4 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
-              <Icon name="swap_horiz" size={18} /> Đổi ca với đồng nghiệp
-            </button>
-          </div>
-        </div>
+      {onSignup && (
+        <SwapArea onLogout={onLogout} onChanged={reload}>
+          {(swapAction) =>
+            data && (
+              <>
+                {data.days.every((d) => d.shifts.length === 0) && <p className="text-body-sm text-on-surface-variant">Bạn chưa có ca nào trong tuần này.</p>}
+                <WeekGrid
+                  label="Bảng lịch làm việc"
+                  days={data.days.map((d) => ({ date: d.date, shifts: d.shifts.map((s) => toGridShift(s, userId)) }))}
+                  personFooter={(p, s) => p.mine && swapAction(s.id)}
+                />
+                <button type="button" onClick={onSignup} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary">
+                  <Icon name="event_available" size={18} /> Đăng ký lịch tuần này
+                </button>
+              </>
+            )
+          }
+        </SwapArea>
       )}
       {data && !onSignup && (
         <ul className="space-y-1">

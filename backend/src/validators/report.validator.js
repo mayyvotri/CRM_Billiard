@@ -41,7 +41,7 @@ export const dashboardQuerySchema = z
 
 // ---------------- M31: báo cáo doanh thu, khách hàng, điểm & voucher (UC-55..57, UC-59) ----------------
 export const REPORT_GROUPS = ['TABLE', 'FNB', 'OTHER'];
-export const EXPORT_SCOPES = ['REVENUE', 'SHIFTS', 'CUSTOMERS', 'CHURN', 'POINTS', 'VOUCHERS'];
+export const EXPORT_SCOPES = ['CUSTOMERS', 'CHURN', 'POINTS', 'VOUCHERS'];
 const filterFields = {
   from: dateParam('from'),
   to: dateParam('to'),

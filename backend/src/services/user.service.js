@@ -5,6 +5,7 @@ import ExcelJS from 'exceljs';
 import { User } from '../models/User.js';
 import { StaffProfile } from '../models/StaffProfile.js';
 import { Session } from '../models/Session.js';
+import { Attendance } from '../models/Attendance.js';
 import { Shift } from '../models/Shift.js';
 import { Setting } from '../models/Setting.js';
 import { Store } from '../models/Store.js';
@@ -21,6 +22,9 @@ import { staffTypeOf,
   resolvePermissions,
 } from '../utils/permissions.js';
 import { SECURITY_POLICY_KEY, getSecurityPolicy } from './auth.service.js';
+import { MAX_OPEN_HOURS } from './attendance.service.js';
+import { holdShifts, notifyHeldShifts, notifyRestoredShifts, restoreShifts } from './roster.service.js';
+import { cancelSwapsOf } from './shiftSwap.service.js';
 
 // M32 – UC-08 Quản lý tài khoản nhân viên và phân quyền, UC-09 Khóa / mở khóa tài khoản.
 // Chỉ thao tác trên user role STAFF / BOSS; khách hàng (CUSTOMER) không hiện ở đây.
@@ -141,11 +145,20 @@ async function loadStaff(id, actor) {
   return { user, profile };
 }
 
-// Ngữ cảnh hiển thị trạng thái: ai đang trong ca mở, ai có phiên đang hoạt động, phiên gần nhất của từng người
+/** Ai đang trực ca: nhân viên đã chấm công vào ca, chưa tan ca (quá 16 tiếng = quên tan ca); hoặc quầy đang mở ca thu ngân. */
+async function onShiftIds(userIds, now = new Date()) {
+  const [clocked, shifts] = await Promise.all([
+    Attendance.distinct('userId', { userId: { $in: userIds }, status: 'OPEN', checkInAt: { $gte: new Date(now.getTime() - MAX_OPEN_HOURS * 3600e3) } }),
+    Shift.find({ status: 'OPEN', staffIds: { $in: userIds } }, { staffIds: 1 }).lean(),
+  ]);
+  return new Set([...clocked, ...shifts.flatMap((s) => s.staffIds)].map(String));
+}
+
+// Ngữ cảnh hiển thị trạng thái: ai đang trực ca, ai có phiên đang hoạt động, phiên gần nhất của từng người
 async function presenceContext(userIds) {
   const now = new Date();
-  const [shifts, online, lastSessions] = await Promise.all([
-    Shift.find({ status: 'OPEN', staffIds: { $in: userIds } }, { staffIds: 1 }).lean(),
+  const [onShift, online, lastSessions] = await Promise.all([
+    onShiftIds(userIds, now),
     Session.distinct('userId', {
       userId: { $in: userIds },
       revokedAt: null,
@@ -159,7 +172,7 @@ async function presenceContext(userIds) {
     ]),
   ]);
   return {
-    onShift: new Set(shifts.flatMap((s) => s.staffIds.map(String))),
+    onShift,
     online: new Set(online.map(String)),
     lastSession: new Map(lastSessions.map((s) => [String(s._id), s])),
   };
@@ -341,14 +354,13 @@ async function summary(actor) {
   if (!counts) {
     return { total: 0, active: 0, locked: 0, onShift: 0, newThisMonth: 0, byTemplate: { BOSS: 0, STAFF: 0, MANAGER: 0 } };
   }
-  const shifts = await Shift.find({ status: 'OPEN', staffIds: { $in: counts.ids } }, { staffIds: 1 }).lean();
   const idSet = new Set(counts.ids.map(String));
-  const onShift = new Set(shifts.flatMap((s) => s.staffIds.map(String)).filter((id) => idSet.has(id)));
+  const onShift = [...(await onShiftIds(counts.ids))].filter((id) => idSet.has(id)); // ca thu ngân có thể có người ngoài phạm vi
   return {
     total: counts.total,
     active: counts.active,
     locked: counts.locked,
-    onShift: onShift.size,
+    onShift: onShift.length,
     newThisMonth: counts.newThisMonth,
     byTemplate: { BOSS: counts.boss, STAFF: counts.staff, MANAGER: counts.manager },
   };
@@ -617,6 +629,8 @@ export async function updateStatus(id, { status, reason }, { actor, requestId })
 
   const now = new Date();
   let revokedSessions = 0;
+  let held = []; // khoá: các ca sắp tới đã gỡ
+  let back = { restored: [], lost: [] }; // mở khoá: ca trả lại / đã có người khác nhận
   await mongoose.connection.transaction(async (session) => {
     // Update có điều kiện theo trạng thái cũ: 2 Boss bấm cùng lúc chỉ 1 người đổi được
     const updated =
@@ -637,6 +651,9 @@ export async function updateStatus(id, { status, reason }, { actor, requestId })
       // UC-09 bước 4: thu hồi ngay mọi phiên đăng nhập (POS, app, web)
       const res = await Session.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: now } }, { session });
       revokedSessions = res.modifiedCount;
+      if (user.role === ROLES.STAFF) held = await holdShifts(user._id, session, now);
+    } else if (user.role === ROLES.STAFF) {
+      back = await restoreShifts(user._id, session, now, { canWork: staffTypeOf(user) !== 'COUNTER' });
     }
     await AuditLog.create(
       [
@@ -646,7 +663,7 @@ export async function updateStatus(id, { status, reason }, { actor, requestId })
           entityType: 'User',
           entityId: user._id,
           before: { status: user.status },
-          after: { status, revokedSessions },
+          after: { status, revokedSessions, ...(status === 'LOCKED' ? { heldShifts: held.length } : { restoredShifts: back.restored.length, lostShifts: back.lost.length }) },
           reason: reason ?? null,
           requestId,
         },
@@ -655,7 +672,15 @@ export async function updateStatus(id, { status, reason }, { actor, requestId })
     );
   });
 
-  return { user: await oneDTO(await User.findById(user._id), actor), changed: true, revokedSessions };
+  if (status === 'LOCKED' && user.role === ROLES.STAFF) {
+    await notifyHeldShifts(user._id, held);
+    await cancelSwapsOf(user._id);
+  } else await notifyRestoredShifts(user._id, back);
+
+  return {
+    user: await oneDTO(await User.findById(user._id), actor), changed: true, revokedSessions,
+    heldShifts: held.length, restoredShifts: back.restored.length, lostShifts: back.lost.length,
+  };
 }
 
 // ===================== Cấp lại mật khẩu tạm =====================

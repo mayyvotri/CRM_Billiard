@@ -22,7 +22,6 @@ const RosterSetup = lazy(() => import('./features/admin/RosterSetup'))
 const ShiftSignup = lazy(() => import('./features/staff/ShiftSignup'))
 const RosterWeek = lazy(() => import('./features/admin/RosterWeek'))
 const Payroll = lazy(() => import('./features/admin/Payroll'))
-const ShiftSwap = lazy(() => import('./features/staff/ShiftSwap'))
 const MyTasks = lazy(() => import('./features/staff/MyTasks'))
 const TaskBoard = lazy(() => import('./features/admin/TaskBoard'))
 const MyPay = lazy(() => import('./features/staff/MyPay'))
@@ -299,16 +298,14 @@ export default function App() {
       // Dashboard nhân viên: chấm công, lịch làm việc của chính mình
       if (user.role === 'STAFF' && (view.page === 'employeeDashboard' || view.page === 'myAttendance' || view.page === 'mySchedule'))
         return <EmployeeDashboard key={view.page} page={view.page} user={user} onLogout={goLogin} onNavigate={navigate} />
-      // Đăng ký lịch tuần sau (thứ 2 – thứ 7): tài khoản Nhân viên (guardStaffView đã kiểm tra loại tài khoản)
+      // Đăng ký lịch tuần này (khi quản lý mở): tài khoản Nhân viên (guardStaffView đã kiểm tra loại tài khoản)
       if (user.role === 'STAFF' && view.page === 'shiftSignup') return <ShiftSignup user={user} onLogout={goLogin} onNavigate={navigate} />
-      // Đổi ca với đồng nghiệp (2 bên đồng ý + quản lý duyệt)
-      if (user.role === 'STAFF' && view.page === 'shiftSwap') return <ShiftSwap user={user} onLogout={goLogin} onNavigate={navigate} />
       // Nhiệm vụ: nhân viên nhận việc; chủ quán + quản lý đặt nhiệm vụ, giao và duyệt
       if (user.role === 'STAFF' && view.page === 'myTasks') return <MyTasks user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'taskBoard' && (user.role === 'BOSS' || user.canManageShifts)) return <TaskBoard user={user} onLogout={goLogin} onNavigate={navigate} />
-      // Lương: nhân viên xem lương của mình; chủ quán đặt lương + bảng lương (payroll.manage, mặc định chỉ chủ quán)
+      // Lương: nhân viên xem lương của mình; chủ quán + quản lý xem bảng lương, nhập khoản (chốt lương: chỉ chủ quán)
       if (user.role === 'STAFF' && view.page === 'myPay') return <MyPay user={user} onLogout={goLogin} onNavigate={navigate} />
-      if (view.page === 'payroll' && user.role === 'BOSS') return <Payroll user={user} onLogout={goLogin} onNavigate={navigate} />
+      if (view.page === 'payroll' && (user.role === 'BOSS' || user.canManageShifts)) return <Payroll user={user} onLogout={goLogin} onNavigate={navigate} />
       // Lịch & Chấm công: chủ quán + quản lý (nhân viên có quyền shift.manage; guardStaffView đã kiểm tra)
       if (view.page === 'shiftBoard' && (user.role === 'BOSS' || user.canManageShifts)) return <ShiftBoard user={user} onLogout={goLogin} onNavigate={navigate} />
       // Thiết lập ca (lịch tuần): chủ quán + quản lý

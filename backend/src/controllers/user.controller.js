@@ -67,8 +67,8 @@ export async function updatePermissions(req, res) {
 
 // PATCH /api/v1/users/:id/status
 export async function updateStatus(req, res) {
-  const { user, changed, revokedSessions } = await userService.updateStatus(req.validated.params.id, req.validated.body, ctx(req));
-  return sendSuccess(res, user, { meta: { changed, revokedSessions } });
+  const { user, ...meta } = await userService.updateStatus(req.validated.params.id, req.validated.body, ctx(req));
+  return sendSuccess(res, user, { meta });
 }
 
 // POST /api/v1/users/:id/reset-password

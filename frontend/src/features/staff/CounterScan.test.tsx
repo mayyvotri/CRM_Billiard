@@ -97,6 +97,7 @@ describe('CounterScan – Quét QR / OTP tại quầy', () => {
     expect(card).toHaveTextContent('Giảm 20.000đ Pocket')
     expect(card).toHaveTextContent('Còn dùng được')
     expect(card).toHaveTextContent('Cho hoá đơn từ 150.000đ')
+    expect(within(card).getByRole('note')).toHaveTextContent('Lưu ý: Chỉ áp dụng cho: bàn lỗ')
     expect(card).toHaveTextContent('Nguyễn Văn Minh')
     expect(card).toHaveTextContent('Chào hội viên')
 

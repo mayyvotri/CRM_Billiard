@@ -56,7 +56,8 @@ export type MyToday = {
   serverTime: string
   current: Attendance | null
   records: Attendance[]
-  canCheckIn: boolean // có ca trong giờ này (từ 30 phút trước giờ bắt đầu)
+  freeClock?: boolean // quản lý: vào ca không cần có ca
+  canCheckIn: boolean // có ca trong giờ này (từ 30 phút trước giờ bắt đầu), hoặc là quản lý
   unscheduled: { id: string; requestedAt: string } | null // đơn vào ca đột xuất đang chờ duyệt
   nextShift: { id: string; name: string; startAt: string; endAt: string | null; checkInFrom: string } | null
 }

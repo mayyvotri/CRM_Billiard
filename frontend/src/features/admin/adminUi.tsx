@@ -30,7 +30,7 @@ export function Modal({
   onClose: () => void
   children: ReactNode
   footer: ReactNode
-  wide?: boolean
+  wide?: boolean | 'full' // 'full': bảng nhiều cột
   onSubmit: (e: FormEvent) => void
 }) {
   useEffect(() => {
@@ -47,7 +47,7 @@ export function Modal({
         aria-label={title}
         noValidate
         onSubmit={onSubmit}
-        className={`animate-dialog-in relative z-10 flex max-h-[calc(100vh-2rem)] w-full flex-col space-y-5 overflow-y-auto rounded-2xl bg-surface-container-lowest p-6 shadow-2xl ${wide ? 'max-w-2xl' : 'max-w-lg'}`}
+        className={`animate-dialog-in relative z-10 flex max-h-[calc(100vh-2rem)] w-full flex-col space-y-5 overflow-y-auto rounded-2xl bg-surface-container-lowest p-6 shadow-2xl ${wide === 'full' ? 'max-w-6xl' : wide ? 'max-w-2xl' : 'max-w-lg'}`}
       >
         <div className="flex items-center justify-between border-b border-surface-container pb-3">
           <div className="flex items-center gap-2.5">
@@ -98,6 +98,26 @@ export const CancelBtn = ({ onClose, label = 'Hủy bỏ' }: { onClose: () => vo
     {label}
   </button>
 )
+
+// Card gọn cho 1 đơn cần duyệt: tên, vài dòng chung, nhãn. Bấm vào mở chi tiết (nút xử lý nằm trong đó). Dùng trong <ul> lưới
+export function ReviewCard({ name, label, lines, tags, onOpen }: { name: string; label: string; lines: ReactNode[]; tags?: ReactNode; onOpen: () => void }) {
+  return (
+    <li>
+      <button type="button" aria-label={label} onClick={onOpen} className="flex h-full w-full cursor-pointer flex-col gap-space-xs rounded-xl bg-surface-container-low p-space-md text-left hover:bg-surface-container-high">
+        <span className="flex w-full items-center justify-between gap-space-sm">
+          <span className="min-w-0 truncate text-body-sm font-bold text-on-surface">{name}</span>
+          <Icon name="chevron_right" size={18} className="shrink-0 text-on-surface-variant" />
+        </span>
+        {lines.map((line, i) => line && (
+          <span key={i} className={i ? 'text-caption text-on-surface-variant' : 'text-body-sm text-on-surface'}>
+            {line}
+          </span>
+        ))}
+        {tags && <span className="mt-auto flex flex-wrap gap-1">{tags}</span>}
+      </button>
+    </li>
+  )
+}
 
 /**
  * Nút xử lý yêu cầu điều chỉnh điểm ngay trên thông báo (TC-M14-08/09). Dùng chung cho chuông và trang trung tâm.
@@ -217,6 +237,47 @@ export function ApprovalActions({
           {err}
         </p>
       )}
+    </div>
+  )
+}
+
+/** Hàng tab của 1 màn; count > 0 hiện số đỏ (vd số đơn chờ duyệt). */
+export function Tabs<T extends string>({ label, items, value, onChange }: { label: string; items: { key: T; text: string; count?: number }[]; value: T; onChange: (key: T) => void }) {
+  return (
+    <div role="tablist" aria-label={label} className="flex gap-space-sm overflow-x-auto border-b border-surface-container">
+      {items.map(({ key, text, count = 0 }) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          aria-selected={value === key}
+          onClick={() => onChange(key)}
+          className={`-mb-px flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-space-md py-space-sm text-body-sm font-semibold ${value === key ? 'border-primary text-primary' : 'border-transparent text-on-surface-variant hover:text-on-surface'}`}
+        >
+          {text}
+          {count > 0 && <span className="rounded-full bg-error-container px-2 py-0.5 text-caption text-on-error-container">{count}</span>}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** Hàng nút lọc nhanh trong 1 tab; note là chữ nhạt đi kèm (vd "thiếu 3"). */
+export function FilterChips<T extends string | null>({ label, items, value, onChange }: { label: string; items: { key: T; text: string; note?: string | null }[]; value: T; onChange: (key: T) => void }) {
+  return (
+    <div role="group" aria-label={label} className="flex gap-space-xs overflow-x-auto">
+      {items.map(({ key, text, note }) => (
+        <button
+          key={key ?? 'all'}
+          type="button"
+          aria-pressed={value === key}
+          onClick={() => onChange(key)}
+          className={`shrink-0 cursor-pointer rounded-full px-3 py-1.5 text-body-sm font-semibold ${value === key ? 'bg-primary-container text-on-primary' : 'bg-surface-container text-on-surface hover:bg-surface-container-high'}`}
+        >
+          {text}
+          {note && <span className="font-normal"> · {note}</span>}
+        </button>
+      ))}
     </div>
   )
 }

@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { tenantPlugin } from './plugins/tenant.plugin.js';
 
 // Collection shiftSwaps: yêu cầu đổi ca giữa 2 nhân viên (26/12/2026).
+// targetShift = null: NHƯỜNG ca (29/12/2026) – người kia làm thay, không đưa lại ca nào.
 // WAITING_TARGET chờ người kia đồng ý → WAITING_MANAGER chờ quản lý duyệt → APPROVED (lịch đổi).
 // DECLINED người kia không đồng ý · REJECTED quản lý từ chối · CANCELLED người gửi huỷ / lịch đã thay đổi · EXPIRED quá hạn duyệt.
 // Mọi trạng thái khác APPROVED: lịch giữ nguyên. Không xoá (giữ lịch sử).
@@ -24,7 +25,7 @@ const shiftSwapSchema = new mongoose.Schema(
     requesterId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     targetId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     requesterShift: { type: shiftSnapshot, required: true }, // ca của người gửi
-    targetShift: { type: shiftSnapshot, required: true }, // ca của người kia
+    targetShift: { type: shiftSnapshot, default: null }, // ca của người kia; null = nhường ca
     reason: { type: String, trim: true, maxlength: 300, default: null },
     status: { type: String, enum: SHIFT_SWAP_STATUS, default: 'WAITING_TARGET' },
     open: { type: Boolean, default: true }, // đang chờ (WAITING_*)

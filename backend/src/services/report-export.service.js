@@ -1,13 +1,13 @@
 import ExcelJS from 'exceljs';
 import { AuditLog } from '../models/AuditLog.js';
-import { ReportExport } from '../models/ReportExport.js';
+import { EXPORT_SCOPES, ReportExport } from '../models/ReportExport.js';
 import { Setting } from '../models/Setting.js';
 import { User } from '../models/User.js';
 import { AppError } from '../utils/AppError.js';
 import { sendMail } from '../utils/mailer.js';
 import { createDraft } from './campaign-admin.service.js';
 import { storeSettingKey } from '../utils/tenant.js';
-import { churnList, customerReport, pointsReport, revenueReport } from './report-center.service.js';
+import { churnList, customerReport, pointsReport } from './report-center.service.js';
 
 // UC-59 xuất báo cáo M31 (.xlsx / .csv, chọn phạm vi) + lập lịch gửi email tự động + UC-40 chiến dịch kích cầu churn.
 // - File chỉ chứa phạm vi đã chọn; số liệu lấy từ cùng hàm tính với màn hình (khớp màn).
@@ -16,41 +16,11 @@ import { churnList, customerReport, pointsReport, revenueReport } from './report
 
 const VN = 7 * 60 * 60 * 1000;
 const SCHEDULE_KEY = 'reportSchedule';
-const AREA_LABEL = { POCKET: 'Khu Pocket', CARAM: 'Khu Carom', LOUNGE: 'Lounge & Bar' };
-const GROUP_LABEL = { TABLE: 'Giờ chơi bàn', FNB: 'F&B (đồ uống, đồ ăn)', OTHER: 'Bán lẻ & dịch vụ khác' };
 const vnStr = (iso) => (iso ? new Date(new Date(iso).getTime() + VN).toISOString().slice(0, 16).replace('T', ' ') : '');
 
 // Mỗi phạm vi → một bảng { title, head, rows }
 async function buildSection(scope, filters, viewer, now) {
   const q = { granularity: 'day', ...filters };
-  if (scope === 'REVENUE') {
-    const r = await revenueReport(q, now);
-    return {
-      title: 'Doanh thu',
-      head: ['Chỉ tiêu', 'Giá trị (VND)'],
-      rows: [
-        ['Kỳ báo cáo', `${r.range.from} → ${r.range.to}`],
-        ['Doanh thu gộp', r.kpis.grossRevenue],
-        ['Chiết khấu / voucher', r.kpis.discountTotal],
-        ['Hoàn tiền', r.kpis.refundTotal],
-        ['Tổng doanh thu thực nhận', r.kpis.netRevenue],
-        ...Object.entries(r.kpis.byGroup).map(([g, v]) => [`– ${GROUP_LABEL[g]}`, v]),
-        ['Số hóa đơn', r.kpis.invoiceCount],
-        ['Giá trị đơn trung bình', r.kpis.averageOrderValue],
-        ...r.areas.map((a) => [`Khu vực: ${AREA_LABEL[a.area] ?? 'Chưa gán khu'}`, a.revenue]),
-        ...r.chart.buckets.map((b) => [`Ngày ${b.start}`, b.net]),
-      ],
-    };
-  }
-  if (scope === 'SHIFTS') {
-    const r = await revenueReport(q, now);
-    const row = (x, label) => [label ?? `${x.shiftDate ?? ''} ${x.name}`.trim(), x.staffNames?.join(', ') ?? '', x.invoiceCount, x.tableRevenue, x.fnbRevenue, -x.discount, -x.refund, x.netRevenue];
-    return {
-      title: 'Đối soát theo ca',
-      head: ['Ngày & ca', 'Thu ngân', 'Số hóa đơn', 'Tiền bàn', 'F&B & khác', 'Chiết khấu voucher (-)', 'Hoàn tiền (-)', 'Thực thu'],
-      rows: [...r.shifts.rows.map((x) => row(x)), row(r.shifts.total, 'TỔNG CỘNG')],
-    };
-  }
   if (scope === 'CUSTOMERS') {
     const r = await customerReport(q, viewer, now);
     return {
@@ -174,11 +144,18 @@ export async function downloadExport(id, actor) {
 
 // ---------------- Lập lịch gửi tự động (UC-59, TC-M31-11) ----------------
 
-const DEFAULT_SCHEDULE = { enabled: false, time: '23:00', frequency: 'DAILY', recipients: [], format: 'xlsx', scopes: ['REVENUE', 'SHIFTS'], lastSentKey: null };
+const DEFAULT_SCHEDULE = { enabled: false, time: '23:00', frequency: 'DAILY', recipients: [], format: 'xlsx', scopes: ['CUSTOMERS', 'POINTS'], lastSentKey: null };
+
+// Lịch lưu trước 29/12/2026 có thể còn phạm vi doanh thu (đã bỏ, KiotViet tính) → lọc đi, hết thì dùng mặc định
+function scheduleOf(setting) {
+  const value = { ...DEFAULT_SCHEDULE, ...(setting?.value ?? {}) };
+  const scopes = value.scopes.filter((x) => EXPORT_SCOPES.includes(x));
+  return { ...value, scopes: scopes.length ? scopes : DEFAULT_SCHEDULE.scopes };
+}
 
 export async function getSchedule(actor) {
   const s = await Setting.findById(storeSettingKey(SCHEDULE_KEY));
-  const value = { ...DEFAULT_SCHEDULE, ...(s?.value ?? {}) };
+  const value = scheduleOf(s);
   if (!value.recipients.length && actor) {
     const u = await User.findById(actor.id, { email: 1 });
     if (u?.email) value.recipients = [u.email];
@@ -211,7 +188,7 @@ function periodFor(freq, vnToday) {
 /** Một nhịp lập lịch (mỗi phút): tới giờ hẹn và kỳ này chưa gửi → tạo file và gửi Gmail kèm file. */
 export async function tickReportSchedule(now = new Date()) {
   const s = await Setting.findById(storeSettingKey(SCHEDULE_KEY));
-  const cfg = { ...DEFAULT_SCHEDULE, ...(s?.value ?? {}) };
+  const cfg = scheduleOf(s);
   if (!cfg.enabled || !cfg.recipients.length) return null;
   const vn = new Date(now.getTime() + VN);
   const today = vn.toISOString().slice(0, 10);

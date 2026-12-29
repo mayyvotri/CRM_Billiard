@@ -3,6 +3,8 @@ import type { FormEvent, ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { loginInviteUrl } from '../../api/auth'
 import { resetAttendanceDevice } from '../../api/attendance'
+import { getStaffPay, setStaffWage } from '../../api/payroll'
+import type { StaffPay } from '../../api/payroll'
 import { ApiError } from '../../api/client'
 import {
   createUser,
@@ -20,7 +22,9 @@ import { EMAIL_RE, isVnPhone } from '../../utils/validators'
 import { mmss } from '../../utils/stitch'
 import { fmtPhone, fmtRelative, fmtDate, fmtTime } from '../customer/format'
 import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
-import { genericError } from './adminUiUtils'
+import { genericError, parseWage, wageFormOf } from './adminUiUtils'
+import type { WageForm } from './adminUiUtils'
+import { WageFields } from './PayrollTable'
 
 // Ngăn kéo "Thêm Nhân Viên & Phân Quyền" + các hộp thoại của M32 (Stitch 109d38d0e6da4096a02049552d818dc5).
 
@@ -316,7 +320,12 @@ export function StaffDrawer({ mode, onClose, onSaved, limited = false }: { mode:
                     Đổi loại tài khoản sẽ đăng xuất nhân viên này khỏi mọi thiết bị; lần đăng nhập sau vào đúng dashboard mới.
                   </p>
                 )}
-                {editing && editing.role === 'STAFF' && (editing.staffType ?? 'EMPLOYEE') !== 'COUNTER' && <AttendanceDeviceBox user={editing} />}
+                {editing && editing.role === 'STAFF' && (editing.staffType ?? 'EMPLOYEE') !== 'COUNTER' && (
+                  <>
+                    <WageBox user={editing} />
+                    <AttendanceDeviceBox user={editing} />
+                  </>
+                )}
               </div>
             )}
           </section>
@@ -491,7 +500,7 @@ export function LockDialog({ user, onClose, onDone }: { user: StaffUser; onClose
       const r = await updateUserStatus(user.id, { status: 'LOCKED', reason })
       onDone(
         r.changed
-          ? `Đã khóa tài khoản ${user.fullName} và thu hồi ${r.revokedSessions} phiên đăng nhập.`
+          ? `Đã khóa tài khoản ${user.fullName} và thu hồi ${r.revokedSessions} phiên đăng nhập.${r.heldShifts ? ` Đã gỡ khỏi ${r.heldShifts} ca sắp tới, các chỗ này đang trống.` : ''}`
           : `Tài khoản ${user.fullName} đã ở trạng thái khóa, không có thay đổi.`,
       )
     } catch (err) {
@@ -541,6 +550,11 @@ export function LockDialog({ user, onClose, onDone }: { user: StaffUser; onClose
         <p className="text-on-surface-variant">
           Mọi phiên đăng nhập của nhân viên này trên máy quầy POS, ứng dụng nhân viên và cổng Web sẽ bị thu hồi ngay lập tức.
         </p>
+        {user.role === 'STAFF' && (
+          <p className="text-on-surface-variant">
+            Các ca sắp tới của người này được gỡ khỏi lịch và cất lại. Nhân viên khác được nhận chỗ trống. Khi mở khoá, ca nào chưa có ai nhận sẽ trả lại.
+          </p>
+        )}
       </div>
       <div className="space-y-1.5">
         <label htmlFor="lock-reason" className="text-caption font-semibold text-on-surface">
@@ -587,7 +601,8 @@ export function UnlockDialog({ user, onClose, onDone }: { user: StaffUser; onClo
     setSubmitting(true)
     try {
       const r = await updateUserStatus(user.id, { status: 'ACTIVE' })
-      onDone(r.changed ? `Đã mở khóa tài khoản ${user.fullName}.` : `Tài khoản ${user.fullName} đang hoạt động, không có thay đổi.`)
+      const shifts = [r.restoredShifts && `trả lại ${r.restoredShifts} ca`, r.lostShifts && `${r.lostShifts} ca đã có người khác nhận hoặc không còn chỗ`].filter(Boolean).join(', ')
+      onDone(r.changed ? `Đã mở khóa tài khoản ${user.fullName}.${shifts ? ` Lịch làm việc: ${shifts}.` : ''}` : `Tài khoản ${user.fullName} đang hoạt động, không có thay đổi.`)
     } catch (err) {
       setError(genericError(err))
     } finally {
@@ -613,7 +628,7 @@ export function UnlockDialog({ user, onClose, onDone }: { user: StaffUser; onClo
     >
       <Banner msg={error} />
       <p className="text-body-sm text-on-surface-variant">
-        Nhân viên sẽ đăng nhập lại được ngay. {user.lockReason && <>Lý do khóa trước đó: <strong className="text-on-surface">{user.lockReason}</strong>.</>}
+        Nhân viên sẽ đăng nhập lại được ngay. Ca sắp tới đã gỡ lúc khoá sẽ được trả lại nếu chưa có ai nhận. {user.lockReason && <>Lý do khóa trước đó: <strong className="text-on-surface">{user.lockReason}</strong>.</>}
       </p>
     </Modal>
   )
@@ -890,6 +905,98 @@ export function SessionsDialog({ user, onClose }: { user: StaffUser; onClose: ()
 
 // Mỗi nhân viên chỉ chấm công trên 1 máy. Đổi điện thoại, xoá dữ liệu trình duyệt…
 // → chủ quán bấm "Đổi máy chấm công": bỏ máy cũ, lần chấm công sau gắn máy mới.
+/** Mức lương cơ bản + tăng ca trong thông tin nhân viên (30/12/2026): chủ quán, quản lý. Lưu bằng nút riêng, không đi cùng hồ sơ. */
+function WageBox({ user }: { user: StaffUser }) {
+  const [pay, setPay] = useState<StaffPay | null>(null)
+  const [form, setForm] = useState<WageForm | null>(null) // null = đang chỉ xem
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    const ctl = new AbortController()
+    getStaffPay(user.id, undefined, ctl.signal)
+      .then(setPay)
+      .catch((err) => !ctl.signal.aborted && setError(genericError(err)))
+    return () => ctl.abort()
+  }, [user.id])
+
+  async function save() {
+    if (!form || busy) return
+    const body = parseWage(form)
+    if (typeof body === 'string') return setError(body)
+    setBusy(true)
+    setError(null)
+    try {
+      setPay(await setStaffWage(user.id, body))
+      setForm(null)
+      setMsg('Đã lưu mức lương.')
+    } catch (err) {
+      setError(genericError(err, 'Lương của quản lý do chủ quán đặt.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const w = pay?.wage
+  return (
+    <div
+      role="group"
+      aria-label="Mức lương"
+      className="mt-space-sm space-y-space-sm rounded-xl bg-surface-container-low p-space-sm"
+      onKeyDown={(e) => {
+        // Enter trong ô lương: lưu lương, không gửi cả biểu mẫu hồ sơ
+        if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
+          e.preventDefault()
+          void save()
+        }
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-space-sm">
+        <div className="flex items-start gap-2">
+          <Icon name="payments" size={20} className="text-on-surface-variant" />
+          <div>
+            <p className="text-body-sm font-semibold text-on-surface">Mức lương cơ bản</p>
+            <p className="text-caption text-on-surface-variant">
+              {!pay ? (error ? '—' : 'Đang tải…') : w ? `${fmtRate(w.hourlyRate)} · tăng ca ${w.overtimeRate ? fmtRate(w.overtimeRate) : 'như giờ thường'}${w.nightShift ? ' · nhân viên khuya' : ''}` : 'Chưa đặt lương'}
+              {pay?.upcomingWage && ` · từ ${fmtDate(pay.upcomingWage.effectiveFrom)}: ${fmtRate(pay.upcomingWage.hourlyRate)}`}
+            </p>
+            {msg && (
+              <p role="status" className="text-caption text-emerald-400">
+                {msg}
+              </p>
+            )}
+          </div>
+        </div>
+        {pay && !form && (
+          <button
+            type="button"
+            onClick={() => {
+              setMsg(null)
+              setError(null)
+              setForm(wageFormOf(pay.wage))
+            }}
+            className="cursor-pointer rounded-lg bg-surface-container px-3 py-1.5 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high"
+          >
+            Đổi lương
+          </button>
+        )}
+      </div>
+      {form && (
+        <>
+          <WageFields value={form} onChange={setForm} errorId="staff-wage-error" invalid={!!error} />
+          <div className="flex justify-end gap-space-sm">
+            <CancelBtn onClose={() => (setForm(null), setError(null))} label="Thôi" />
+            <button type="button" disabled={busy} onClick={() => void save()} className="cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary disabled:opacity-60">
+              Lưu lương
+            </button>
+          </div>
+        </>
+      )}
+      <FieldError id="staff-wage-error" msg={error ?? undefined} />
+    </div>
+  )
+}
+const fmtRate = (n: number) => `${new Intl.NumberFormat('vi-VN').format(n)}đ/giờ`
+
 function AttendanceDeviceBox({ user }: { user: StaffUser }) {
   const [device, setDevice] = useState(user.attendanceDevice ?? null)
   const [busy, setBusy] = useState(false)

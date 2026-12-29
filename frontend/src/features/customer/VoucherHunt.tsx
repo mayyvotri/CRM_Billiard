@@ -4,7 +4,7 @@ import type { Campaign, CampaignListMeta, CampaignTab, ClaimResult } from '../..
 import { ApiError, clearTokens } from '../../api/client'
 import { getMyDashboard } from '../../api/me'
 import type { MyCustomer } from '../../api/me'
-import { getMyVoucher, issueVoucherOtp, listMyVouchers, VOUCHER_STATUS_LABEL } from '../../api/vouchers'
+import { getMyVoucher, issueVoucherOtp, listMyVouchers, tableNote, VOUCHER_STATUS_LABEL } from '../../api/vouchers'
 import type { CustomerVoucherStatus, MyVoucher, MyVoucherDetail, MyVoucherListMeta, VoucherOtp } from '../../api/vouchers'
 import { QRCodeSVG } from 'qrcode.react'
 import { Icon } from '../../components/Icon'
@@ -433,7 +433,6 @@ const MY_VOUCHER_TABS: { value: CustomerVoucherStatus; label: string }[] = [
   { value: 'EXPIRED', label: 'Hết hạn' },
 ]
 const MY_VOUCHER_PAGE = 6
-const AREA_LABEL: Record<string, string> = { POCKET: 'Khu Pocket', CARAM: 'Khu Carom', LOUNGE: 'Lounge' }
 const CATEGORY_LABEL: Record<string, string> = { TABLE_POCKET: 'Giờ chơi Pocket', TABLE_CARAM: 'Giờ chơi Carom', DRINK: 'Đồ uống', FOOD: 'Đồ ăn', OTHER: 'Khác' }
 const fmtVnd = (n: number) => `${fmtPoints(n)}đ`
 
@@ -445,7 +444,7 @@ function voucherDiscountText(v: NonNullable<MyVoucher['voucher']>) {
 // Các điều kiện dùng, mỗi điều kiện 1 dòng
 function voucherConditions(v: NonNullable<MyVoucher['voucher']>) {
   const out = [v.minInvoiceAmount > 0 ? `Cho hoá đơn từ ${fmtVnd(v.minInvoiceAmount)}` : 'Áp dụng mọi hoá đơn']
-  if (v.applicableAreas.length) out.push(v.applicableAreas.map((a) => AREA_LABEL[a] ?? a).join(', '))
+  out.unshift(tableNote(v))
   if (v.applicableCategories.length) out.push(`Áp dụng cho: ${v.applicableCategories.map((c) => CATEGORY_LABEL[c] ?? c).join(', ')}`)
   if (v.stackingPolicy === 'NONE') out.push('Không dùng chung với mã khác')
   return out
@@ -1267,6 +1266,12 @@ function CampaignCard({
           {c.name}
         </h2>
         {c.description && <p className="text-body-sm text-on-surface-variant">{c.description}</p>}
+        {c.voucher && (
+          <p className="flex items-start gap-1 text-caption font-semibold text-on-surface">
+            <Icon name="info" size={14} className="mt-px shrink-0 text-secondary" />
+            {tableNote(c.voucher)}
+          </p>
+        )}
 
         <div className="mt-auto pt-space-xs">
           {c.displayStatus === 'ENDED' ? (
@@ -1332,6 +1337,7 @@ function RulesModal({ campaign: c, onClose }: { campaign: Campaign; onClose: () 
     ['Thời gian nhận', `${fmtDateTimeShort(c.claimStartAt)} – ${fmtDateTimeShort(c.claimEndAt)}`],
     ['Giới hạn', `Tối đa ${pad2(c.maxClaimsPerCustomer)} mã mỗi khách`],
   ]
+  if (c.voucher) rows.push(['Loại bàn', tableNote(c.voucher)])
   if (c.totalQuantity > 0) rows.push(['Số suất', `${fmtPoints(c.totalQuantity)} suất`])
 
   return (

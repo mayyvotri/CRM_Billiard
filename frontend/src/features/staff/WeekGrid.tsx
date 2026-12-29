@@ -17,6 +17,7 @@ const DAY_MS = 86_400_000
 // Cột tên ca đứng yên khi vuốt ngang: nền đặc (nền thẻ của giao diện tối trong suốt, chữ sẽ chồng lên nhau)
 const stickyCol = 'sticky left-0 z-10 bg-[#0f121c]'
 const cellLine = 'border-t-2 border-outline-variant'
+const smallBox = 'flex w-full flex-col rounded-lg px-2 py-1.5 text-left'
 const box = 'flex min-h-20 w-full flex-col rounded-lg px-2.5 py-2 text-left'
 
 /** Gom các ngày của cùng 1 ca mẫu thành 1 hàng, xếp theo giờ bắt đầu trong ngày. */
@@ -54,9 +55,11 @@ type Props<S> = {
   onPick?: (shift: S, slot: SignupSlot, date: string) => void
   /** Phần cuối ô có người: nút huỷ / bỏ, ghi chú */
   personFooter?: (person: SignupPerson, shift: S, slot: SignupSlot, date: string) => ReactNode
+  /** Bảng gọn cho quản lý: các chỗ trống cùng vị trí gộp 1 nút "thiếu n", không lặp lại giờ đã ghi ở đầu hàng */
+  compact?: boolean
 }
 
-export default function WeekGrid<S extends GridShift>({ label, days, baseRows = [], canPick, pickLabel = 'Chọn', onPick, personFooter }: Props<S>) {
+export default function WeekGrid<S extends GridShift>({ label, days, baseRows = [], canPick, pickLabel = 'Chọn', onPick, personFooter, compact = false }: Props<S>) {
   const rows = toRows(days, baseRows)
   return (
     <div className="overflow-x-auto rounded-2xl bg-surface-container-lowest shadow-sm">
@@ -90,14 +93,31 @@ export default function WeekGrid<S extends GridShift>({ label, days, baseRows = 
                       <ul aria-label={`${s.name} ${weekdayOf(d.date).toLowerCase()} ${dayMonth(d.date)}`} className="space-y-1.5">
                         {s.slots.flatMap((sl) => [
                           ...sl.taken.map((t) => (
-                            <li key={`${sl.positionId}-${t.id}`} className={`${box} ${t.mine ? 'bg-emerald-500/15 ring-1 ring-emerald-500/50' : 'bg-surface-container'}`}>
+                            <li key={`${sl.positionId}-${t.id}`} className={`${compact ? smallBox : box} ${t.mine ? 'bg-emerald-500/15 ring-1 ring-emerald-500/50' : 'bg-surface-container'}`}>
                               <span className="text-body-sm font-semibold break-words text-on-surface">{t.fullName ?? 'Nhân viên'}</span>
                               {sl.positionName && <span className="text-caption text-on-surface">{sl.positionName}</span>}
-                              <span className="text-caption text-on-surface-variant">{fmtRange(s.startAt, s.endAt)}</span>
+                              {!(compact && r.time) && <span className="text-caption text-on-surface-variant">{fmtRange(s.startAt, s.endAt)}</span>}
                               {personFooter?.(t, s, sl, d.date)}
                             </li>
                           )),
-                          ...Array.from({ length: sl.left }, (_, i) => (
+                          ...(compact && sl.left > 0
+                            ? [
+                                <li key={`${sl.positionId}-trong`}>
+                                  <button
+                                    type="button"
+                                    disabled={!canPick?.(s)}
+                                    onClick={() => onPick?.(s, sl, d.date)}
+                                    aria-label={`${pickLabel} ${sl.positionName} – ${s.name} ${weekdayOf(d.date).toLowerCase()} ${dayMonth(d.date)} (thiếu ${sl.left})`}
+                                    className="flex w-full cursor-pointer items-center gap-1 rounded-lg border border-dashed border-outline-variant px-2 py-1.5 text-left text-caption text-on-surface-variant hover:bg-surface-container disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent"
+                                  >
+                                    <Icon name="add" size={16} />
+                                    <span className="min-w-0 flex-1 break-words">{sl.positionName}</span>
+                                    <span className="shrink-0 font-semibold text-on-surface">thiếu {sl.left}</span>
+                                  </button>
+                                </li>,
+                              ]
+                            : []),
+                          ...Array.from({ length: compact ? 0 : sl.left }, (_, i) => (
                             <li key={`${sl.positionId}-trong-${i}`}>
                               <button
                                 type="button"

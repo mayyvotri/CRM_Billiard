@@ -280,7 +280,7 @@ paths:
       operationId: startReportExport
       summary: M31 – Xuất báo cáo (chạy nền)
       description: |
-        Quyền `report.export`. `scopes` ≥ 1 (không chọn → 400 field `body.scopes`): REVENUE, SHIFTS, CUSTOMERS, CHURN, POINTS, VOUCHERS.
+        Quyền `report.export`. `scopes` ≥ 1 (không chọn → 400 field `body.scopes`): CUSTOMERS, CHURN, POINTS, VOUCHERS (không còn doanh thu từ 29/12/2026, KiotViet tính).
         `filters` giống query báo cáo (services là mảng). xlsx: mỗi phạm vi 1 sheet; csv: UTF-8 BOM, mỗi phạm vi 1 khối bắt đầu bằng `# <tiêu đề>`.
         Trả 202 `PROCESSING`; theo dõi `GET /reports/exports/{id}` (progress 0–100, rowCount) rồi tải `/download`.
         Danh sách churn trong file luôn che SĐT, không có email (TC-M31-14). File tự xoá sau 24 giờ.
@@ -290,7 +290,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ExportInput' }
-            example: { format: xlsx, scopes: [REVENUE, SHIFTS], filters: { from: '2026-11-01', to: '2026-11-23', area: POCKET } }
+            example: { format: xlsx, scopes: [CUSTOMERS, POINTS], filters: { from: '2026-11-01', to: '2026-11-23', area: POCKET } }
       responses:
         '202': { description: Đã nhận, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ReportExport' } } } } } }
         '400': { $ref: '#/components/responses/ReportValidationError' }
@@ -303,7 +303,7 @@ paths:
       security: [{ BearerAuth: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
-        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ReportExport' } } }, example: { success: true, data: { id: 6b03..., status: PROCESSING, progress: 66, rowCount: 1250, format: xlsx, scopes: [REVENUE, SHIFTS], filename: null, error: null, createdAt: '2026-11-23T03:00:00.000Z' } } } } }
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ReportExport' } } }, example: { success: true, data: { id: 6b03..., status: PROCESSING, progress: 66, rowCount: 1250, format: xlsx, scopes: [CUSTOMERS, POINTS], filename: null, error: null, createdAt: '2026-11-23T03:00:00.000Z' } } } } }
         '403': { $ref: '#/components/responses/ReportForbidden' }
         '404': { description: Không tìm thấy (hoặc của người khác), content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
   /reports/exports/{id}/download:
@@ -326,7 +326,7 @@ paths:
       description: Mặc định tắt, 23:00, hằng ngày, người nhận = email Boss đang đăng nhập.
       security: [{ BearerAuth: [] }]
       responses:
-        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ReportSchedule' } } }, example: { success: true, data: { enabled: false, time: '23:00', frequency: DAILY, recipients: [boss@gmail.com], format: xlsx, scopes: [REVENUE, SHIFTS], lastSentAt: null } } } } }
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ReportSchedule' } } }, example: { success: true, data: { enabled: false, time: '23:00', frequency: DAILY, recipients: [boss@gmail.com], format: xlsx, scopes: [CUSTOMERS, POINTS], lastSentAt: null } } } } }
         '403': { $ref: '#/components/responses/ReportForbidden' }
     put:
       tags: [ReportCenter]
@@ -338,7 +338,7 @@ paths:
       security: [{ BearerAuth: [] }]
       requestBody:
         required: true
-        content: { application/json: { schema: { $ref: '#/components/schemas/ReportScheduleInput' }, example: { enabled: true, time: '23:00', frequency: DAILY, recipients: [boss@gmail.com], format: xlsx, scopes: [REVENUE, SHIFTS] } } }
+        content: { application/json: { schema: { $ref: '#/components/schemas/ReportScheduleInput' }, example: { enabled: true, time: '23:00', frequency: DAILY, recipients: [boss@gmail.com], format: xlsx, scopes: [CUSTOMERS, POINTS] } } }
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ReportSchedule' } } } } } }
         '400': { $ref: '#/components/responses/ReportValidationError' }
@@ -431,7 +431,7 @@ components:
         redemptionTotal: { type: integer }
         vouchers: { type: object, properties: { issued: { type: integer }, redeemed: { type: integer }, burnRate: { type: [number, 'null'] }, discountTotal: { type: integer }, revenueWithVoucher: { type: integer }, roi: { type: [number, 'null'] } } }
         campaigns: { type: array, items: { type: object, properties: { campaignId: { type: string }, code: { type: [string, 'null'] }, name: { type: string }, issued: { type: integer }, redeemed: { type: integer }, burnRate: { type: [number, 'null'] } } } }
-    ExportScope: { type: string, enum: [REVENUE, SHIFTS, CUSTOMERS, CHURN, POINTS, VOUCHERS] }
+    ExportScope: { type: string, enum: [CUSTOMERS, CHURN, POINTS, VOUCHERS] }
     ExportInput:
       type: object
       required: [format, scopes]

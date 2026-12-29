@@ -4,7 +4,7 @@ import { authenticate } from '../middlewares/authenticate.js';
 import { authorize } from '../middlewares/authorize.js';
 import { asyncHandler } from '../middlewares/errorHandler.js';
 import { validate } from '../middlewares/validate.js';
-import { approveSchema, assignSchema, excuseSchema, monthQuerySchema, settingsSchema, idParamsSchema, rejectSchema, takeSchema, takerParamsSchema, templateSchema } from '../validators/task.validator.js';
+import { approveSchema, assignSchema, excuseSchema, monthQuerySchema, settingsSchema, idParamsSchema, rejectSchema, takeSchema, takerParamsSchema, templateSchema, weekQuerySchema, planSchema, moveSchema } from '../validators/task.validator.js';
 
 // Nhóm /tasks: nhiệm vụ của nhân viên (28/12/2026)
 const router = Router();
@@ -23,6 +23,12 @@ router.post('/:id/excuse', validate({ ...byId, body: excuseSchema }), asyncHandl
 router.use(authorize('shift.manage'));
 router.get('/board', asyncHandler(c.board));
 router.get('/stats', validate({ query: monthQuerySchema }), asyncHandler(c.stats));
+// Lịch tuần: kéo nhiệm vụ vào ngày
+router.get('/week', validate({ query: weekQuerySchema }), asyncHandler(c.week));
+router.post('/board/:id', validate(byId), asyncHandler(c.post));
+router.post('/plan', validate({ body: planSchema }), asyncHandler(c.plan));
+router.put('/:id/plan', validate({ ...byId, body: moveSchema }), asyncHandler(c.move));
+router.delete('/:id/plan', validate(byId), asyncHandler(c.unplan));
 router.put('/settings', validate({ body: settingsSchema }), asyncHandler(c.saveSettings));
 router.post('/templates', validate({ body: templateSchema }), asyncHandler(c.createTemplate));
 router.put('/templates/:id', validate({ ...byId, body: templateSchema }), asyncHandler(c.updateTemplate));
