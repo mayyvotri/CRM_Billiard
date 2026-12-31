@@ -25,7 +25,6 @@ router.get('/board', asyncHandler(c.board));
 router.get('/stats', validate({ query: monthQuerySchema }), asyncHandler(c.stats));
 // Lịch tuần: kéo nhiệm vụ vào ngày
 router.get('/week', validate({ query: weekQuerySchema }), asyncHandler(c.week));
-router.post('/board/:id', validate(byId), asyncHandler(c.post));
 router.post('/plan', validate({ body: planSchema }), asyncHandler(c.plan));
 router.put('/:id/plan', validate({ ...byId, body: moveSchema }), asyncHandler(c.move));
 router.delete('/:id/plan', validate(byId), asyncHandler(c.unplan));
@@ -36,9 +35,9 @@ router.delete('/templates/:id', validate(byId), asyncHandler(c.archiveTemplate))
 router.get('/:id/candidates', validate(byId), asyncHandler(c.candidates));
 router.post('/:id/assign', validate({ ...byId, body: assignSchema }), asyncHandler(c.assign));
 router.delete('/:id/takers/:userId', validate(byTaker), asyncHandler(c.unassign));
-router.post('/:id/takers/:userId/approve', validate({ ...byTaker, body: approveSchema }), asyncHandler(c.approve));
+router.post('/:id/approve', validate({ ...byId, body: approveSchema }), asyncHandler(c.approve));
 router.post('/:id/takers/:userId/excuse/approve', validate(byTaker), asyncHandler(c.approveExcuse));
 router.post('/:id/takers/:userId/excuse/reject', validate({ ...byTaker, body: rejectSchema }), asyncHandler(c.rejectExcuse));
-router.post('/:id/takers/:userId/reject', validate({ ...byTaker, body: rejectSchema }), asyncHandler(c.reject));
+router.post('/:id/reject', validate({ ...byId, body: rejectSchema }), asyncHandler(c.reject));
 
 export default router;

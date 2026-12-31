@@ -51,7 +51,7 @@ export type SignupWeek = {
   status: SignupStatus
   days: { date: string; weekday: number; shifts: SignupShift[] }[]
   vacancies?: (SignupShift & { date: string })[] // chỗ trống do khoá tài khoản nhân viên, nhận được cả khi chưa mở / đã khoá đăng ký
-  areaTasks?: { id: string; name: string; reward: number; date: string; shiftTemplateId: string | null; positionId: string }[] // việc bắt buộc gắn với khu vực, đăng ký khu đó thì nhận luôn
+  areaTasks?: { id: string; name: string; reward: number; date: string; shiftTemplateId: string; positionIds: string[] }[] // việc mặc định của ca, đứng khu đó thì tự có; positionIds rỗng = mọi người trong ca
   mine: { count: number; minutes: number; untilCloseCount: number }
   summary?: { slots: number; filled: number; missing: number }
   published?: boolean

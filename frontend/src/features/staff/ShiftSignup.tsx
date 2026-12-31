@@ -66,7 +66,7 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
   // Ca mình đã có trong ngày của ô vừa bấm → ca này là ca thứ 2
   const first = pick && data?.days.find((d) => d.date === pick.date)?.shifts.find((s) => s.myPositionId && s.id !== pick.shift.id)
   const isDouble = !!first || forceDouble
-  const tasks = pick ? (data?.areaTasks ?? []).filter((t) => t.date === pick.date && t.positionId === pick.slot.positionId && (!t.shiftTemplateId || t.shiftTemplateId === pick.shift.templateId)) : []
+  const tasks = pick ? (data?.areaTasks ?? []).filter((t) => t.date === pick.date && t.shiftTemplateId === pick.shift.templateId && (!t.positionIds.length || t.positionIds.includes(pick.slot.positionId))) : []
   const waiting = data?.days.flatMap((d) => d.shifts.filter((s) => s.myRequestPositionId).map((s) => ({ s, date: d.date }))) ?? []
   const openPick = (p: NonNullable<typeof pick>, double = false) => {
     setReason('')

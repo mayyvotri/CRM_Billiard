@@ -1,4 +1,5 @@
 import type { DayRow, DayRowStatus } from '../../api/attendance'
+import type { TaskItem } from '../../api/tasks'
 import { fmtTime } from '../customer/format'
 
 // Định dạng + ngày tháng dùng chung cho lịch làm việc và chấm công (ngày dạng YYYY-MM-DD theo giờ VN)
@@ -37,3 +38,9 @@ export const DAY_STATUS: Record<DayRowStatus, { label: string; cls: string }> = 
 export const penaltyLabel = (p: number | null) => (p === null ? 'Chờ đánh giá' : p === 0 ? 'Không phạt' : `Phạt ${fmtVnd(p)}`)
 /** Ngày + giờ VN → ISO UTC */
 export const vnToIso = (day: string, time: string) => new Date(`${day}T${time}:00+07:00`).toISOString()
+
+/** "Bàn líp, Quầy"; rỗng = chung */
+export const areaText = (t: { positions: { name: string }[] }) => t.positions.map((p) => p.name).join(', ')
+/** Thiếu người: việc bắt buộc vẫn làm với số người có mặt; nhiệm vụ thêm còn chỗ thì đang chờ người nhận. */
+export const shortText = (t: TaskItem) =>
+  !t.short ? null : !t.mandatory && t.status === 'OPEN' ? `Mới có ${t.takers.length}/${t.needed} người nhận` : `Chỉ có ${t.takers.length} người làm${t.missing.length ? `, thiếu ${t.missing.join(', ')}` : ''}`

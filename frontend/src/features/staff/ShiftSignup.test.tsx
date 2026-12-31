@@ -23,7 +23,7 @@ const week = (over: Partial<SignupWeek> = {}): SignupWeek => ({
       weekday: 1,
       shifts: [
         {
-          id: 's1', name: 'Ca tối', startAt: '2026-12-28T09:00:00.000Z', endAt: '2026-12-28T16:00:00.000Z', untilClose: false, myPositionId: null,
+          id: 's1', templateId: 'k1', name: 'Ca tối', startAt: '2026-12-28T09:00:00.000Z', endAt: '2026-12-28T16:00:00.000Z', untilClose: false, myPositionId: null,
           slots: [
             { positionId: 'p1', positionName: 'Quầy', count: 1, left: 0, taken: [{ id: 'u2', fullName: 'Võ Phát', mine: false }] },
             { positionId: 'p2', positionName: 'Chạy khu', count: 3, left: 3, taken: [] },
@@ -39,8 +39,8 @@ const week = (over: Partial<SignupWeek> = {}): SignupWeek => ({
 let current: SignupWeek
 
 beforeEach(() => {
-  const areaTask = { id: 'a1', name: 'Lau bàn', reward: 0, date: '2026-12-28', shiftTemplateId: null, positionId: 'p2' }
-  current = week({ areaTasks: [areaTask, { ...areaTask, id: 'a2', name: 'Đổ rác', reward: 5000 }, { ...areaTask, id: 'a3', name: 'Kiểm két', positionId: 'p1' }] })
+  const areaTask = { id: 'a1', name: 'Lau bàn', reward: 0, date: '2026-12-28', shiftTemplateId: 'k1', positionIds: ['p2'] }
+  current = week({ areaTasks: [areaTask, { ...areaTask, id: 'a2', name: 'Đổ rác', reward: 5000 }, { ...areaTask, id: 'a3', name: 'Kiểm két', positionIds: ['p1'] }] })
   server.use(http.get('/api/v1/roster/signup', () => ok(current)))
 })
 

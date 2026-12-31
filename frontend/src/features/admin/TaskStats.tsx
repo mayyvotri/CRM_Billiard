@@ -113,7 +113,7 @@ function ResultGrid({ data }: { data: Stats }) {
                         <Pill tone={r.stat.rate === null ? 'mute' : toneOf(r.stat.rate)}>{r.stat.rate === null ? 'Chưa tính' : `${r.stat.rate}%`}</Pill>
                       </span>
                       <span className="block text-caption font-normal text-on-surface-variant">
-                        {r.stat.done} bắt buộc · {r.stat.extra} tự nguyện
+                        {r.stat.done} bắt buộc · {r.stat.extra} nhận thêm
                       </span>
                       {r.stat.missed > 0 && <span className="block text-caption font-normal text-on-surface-variant">{r.stat.missed} chưa làm</span>}
                       {r.stat.excused > 0 && <span className="block text-caption font-normal text-on-surface-variant">{r.stat.excused} được bỏ qua</span>}
@@ -154,7 +154,7 @@ function ResultBox({ x }: { x: TaskResult }) {
     <li className={`space-y-0.5 rounded-lg border-l-4 px-2 py-1.5 ${BOX[tone]}`}>
       <p className="text-body-sm font-bold break-words text-on-surface">{x.name}</p>
       <p className="text-caption text-on-surface">
-        {x.mandatory ? 'Bắt buộc' : 'Tự nguyện'}
+        {x.mandatory ? 'Bắt buộc' : 'Nhận thêm'}
         {x.shiftName && ` · ${x.shiftName}`}
       </p>
       {x.state === 'DONE' ? <Pill tone={toneOf(percent)}>{percent}%</Pill> : <Pill tone={x.state === 'EXCUSED' ? 'mute' : 'bad'}>{x.state === 'EXCUSED' ? 'Được bỏ qua' : 'Chưa làm'}</Pill>}

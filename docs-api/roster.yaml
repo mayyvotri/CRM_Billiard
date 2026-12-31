@@ -58,7 +58,7 @@ info:
     - Quá giờ xin 5 phút chưa vào ca → báo quản lý (kiểm tra mỗi 5 phút). Đổi lịch → đơn tự huỷ / bỏ người ở lại.
     **Ca trống do khoá tài khoản** (28/12/2026):
     - Khoá nhân viên (`PATCH /users/{id}/status`) → gỡ khỏi mọi ca chưa bắt đầu, cất lại; mời nhân viên khác nhận (thông báo `OPEN_SHIFT`).
-    - `GET /roster/signup` kèm `areaTasks` (30/12/2026): việc bắt buộc quản lý gắn cho từng khu vực, còn thiếu người; đăng ký khu đó thì được gắn việc luôn.
+    - `GET /roster/signup` kèm `areaTasks` (30/12/2026): việc mặc định của từng ca (`positionIds`, rỗng = mọi người trong ca); đứng khu đó thì tự có việc.
     - `GET /roster/signup` trả `vacancies`: các chỗ này nhận được tới giờ vào ca, kể cả tuần này hoặc khi đã khoá đăng ký (`POST /roster/signup` như thường).
       Ca của tuần đang mở đăng ký nằm sẵn trong `days`, không lặp lại ở `vacancies`.
     - Mở khoá → chỗ còn trống thì trả lại ca, đã có người nhận thì mất ca; báo nhân viên (`WORK_SHIFT`).

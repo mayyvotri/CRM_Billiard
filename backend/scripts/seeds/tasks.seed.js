@@ -4,29 +4,29 @@ import { Shift } from '../../src/models/Shift.js';
 import { Task } from '../../src/models/Task.js';
 import { TaskTemplate } from '../../src/models/TaskTemplate.js';
 import { ShiftTemplate } from '../../src/models/ShiftTemplate.js';
+import { WorkPosition } from '../../src/models/WorkPosition.js';
 import { DAY, DEMO_PREFIX, HOUR, UPSERT } from './_helpers.js';
 import { staffIdsOf } from './users.seed.js';
 
-// Dữ liệu mẫu cho Nhiệm vụ (28/12/2026). Đủ trạng thái:
-//   - Đang mở: bắt buộc mỗi ngày chưa ai nhận · tự nguyện có thưởng · cần 2 người mới có 1 · quá 3 ngày thành bắt buộc
-//     · đang làm lại (bị trả) · chờ đánh giá · báo khách đông không làm kịp
-//   - Mặc định mỗi ngày: "Quét và lau sàn", "Dọn nhà vệ sinh" (mọi ca; ngày sau xem trước trên lịch tuần) · quản lý giao: "Vệ sinh máy lạnh" Huy đang làm,
-//     "Kiểm kho nước" chưa giao, "Giặt rèm" hôm qua An không vào ca nên phải giao lại, "Thay bóng đèn" đã xong · việc thưởng quá hạn nằm ở "Chưa phân"
-//   - "Trang trí quán" đang trên bảng nhiệm vụ
-//   - Đã đóng: xong 80% (thưởng × 80% vào lương Huy) · chưa làm (tính vào chỉ tiêu của Huy).
-//   - Việc bắt buộc chưa ai làm sẽ được hệ thống tự chia khi mở app và người trong ca đã chấm công.
+// Dữ liệu mẫu cho Nhiệm vụ (28/12/2026, sửa theo khu vực 01/01/2027). Đủ trạng thái:
+//   - Mặc định mỗi ngày: "Quét và lau sàn" (mọi người trong ca, hôm qua Huy chưa làm), "Đổi nước 2 khu" (cần 2 khu mà chỉ có 1 người, chờ đánh giá),
+//     "Dọn nhà vệ sinh" (Huy báo khách đông không làm kịp)
+//   - Quản lý giao: "Vệ sinh máy lạnh" chờ đánh giá, "Kiểm kho nước" chưa giao, "Giặt rèm" hôm qua An không vào ca nên phải giao lại, "Thay bóng đèn" đã xong
+//   - Nhiệm vụ thêm: "Lau kính" cần 2 người mới có 1 nhận, "Đánh bóng gậy" hôm qua chưa ai nhận, "Lau đèn bàn" phải làm lại (hôm qua xong 80%), "Trang trí quán" ngày mai
 // Ca riêng của module: đang diễn ra, có Huy + An. Tài khoản thật (--staff): cả hai đang chấm công trong ca này.
 const oid = (n) => new mongoose.Types.ObjectId(`d3a07a5c0000${String(n).padStart(12, '0')}`);
 const VN = 7 * HOUR;
 const vnDay = (t) => new Date(t + VN).toISOString().slice(0, 10);
+const vnTime = (t) => new Date(t + VN).toISOString().slice(11, 16);
 const SHIFT = `${DEMO_PREFIX}Ca nhiệm vụ`;
+const TPL = oid(80); // ca mẫu riêng, đã lưu trữ để không chen vào Thiết lập ca
 const TEMPLATES = [
   { name: 'Quét và lau sàn', description: 'Cả khu POCKET và CARAM', mandatory: true, repeat: 'DAILY', reward: 0, needed: 1 },
-  { name: 'Lau kính', description: 'Kính mặt tiền, cả trong lẫn ngoài', mandatory: false, repeat: 'DAILY', reward: 5000, needed: 2 },
-  { name: 'Đánh bóng gậy', description: null, mandatory: false, repeat: 'DAILY', reward: 10000, needed: 1 },
+  { name: 'Lau kính', description: 'Kính mặt tiền, cả trong lẫn ngoài', mandatory: false, repeat: 'MANUAL', reward: 5000, needed: 2 },
+  { name: 'Đánh bóng gậy', description: null, mandatory: false, repeat: 'MANUAL', reward: 10000, needed: 1 },
   { name: 'Vệ sinh máy lạnh', description: 'Tháo lưới lọc, rửa và phơi khô', mandatory: true, repeat: 'MANUAL', reward: 20000, needed: 1 },
-  { name: 'Sắp xếp kho', description: null, mandatory: false, repeat: 'WEEKLY', reward: 15000, needed: 1 },
-  { name: 'Lau đèn bàn', description: null, mandatory: false, repeat: 'DAILY', reward: 8000, needed: 1 },
+  { name: 'Đổi nước 2 khu', description: 'Mỗi khu 1 người', mandatory: true, repeat: 'DAILY', reward: 0, needed: 2, areas: 2 },
+  { name: 'Lau đèn bàn', description: null, mandatory: false, repeat: 'MANUAL', reward: 8000, needed: 1 },
   { name: 'Dọn nhà vệ sinh', description: null, mandatory: true, repeat: 'DAILY', reward: 0, needed: 1 },
   { name: 'Kiểm kho nước', description: 'Đếm và ghi vào sổ', mandatory: true, repeat: 'MANUAL', reward: 10000, needed: 1 },
   { name: 'Trang trí quán', description: null, mandatory: false, repeat: 'MANUAL', reward: 20000, needed: 2 },
@@ -38,16 +38,25 @@ const TEMPLATE_IDS = TEMPLATES.map((_, i) => oid(i + 1));
 
 export default {
   name: 'tasks',
-  description: 'Nhiệm vụ: bắt buộc, tự nguyện có thưởng, cần 2 người, quá 3 ngày, làm lại, chờ đánh giá, báo không kịp, xong 80%, chưa làm',
+  description: 'Nhiệm vụ: mặc định theo khu, thiếu người, quản lý giao, nhiệm vụ thêm có thưởng, chưa ai nhận, làm lại, chờ đánh giá, báo không kịp, xong 80%, chưa làm',
   dependsOn: ['users'],
 
   async seed({ now, staff }) {
     const id = await staffIdsOf(['an', 'huy', 'thinh'], staff);
-    const today = vnDay(now);
     const start = new Date(now - 2 * HOUR);
+    const today = vnDay(start.getTime());
+    const [spot] = await WorkPosition.find({ archivedAt: null }).sort({ sortOrder: 1 }).limit(1).lean(); // Huy và An cùng đứng khu đầu tiên của quán
+    const areas = (n) => (n && spot ? WorkPosition.find({ archivedAt: null }).sort({ sortOrder: 1 }).limit(n).lean() : []);
+    const crew = [id.huy, id.an].filter(Boolean);
+    await ShiftTemplate.findOneAndUpdate({ _id: TPL }, { $set: { name: SHIFT, startTime: vnTime(start.getTime()), endTime: vnTime(now + 5 * HOUR), archivedAt: new Date(now) } }, UPSERT);
     await Shift.findOneAndUpdate(
       { _id: oid(90) },
-      { $set: { code: `${DEMO_PREFIX}CA-NV`, name: SHIFT, shiftDate: vnDay(start.getTime()), startAt: start, plannedStartAt: start, plannedEndAt: new Date(now + 5 * HOUR), staffIds: [id.huy, id.an].filter(Boolean), scheduledBy: id.thinh, status: 'SCHEDULED' } },
+      {
+        $set: {
+          code: `${DEMO_PREFIX}CA-NV`, name: SHIFT, templateId: TPL, shiftDate: today, startAt: start, plannedStartAt: start, plannedEndAt: new Date(now + 5 * HOUR), staffIds: crew,
+          assignments: spot ? crew.map((userId) => ({ userId, positionId: spot._id })) : [], scheduledBy: id.thinh, status: 'SCHEDULED',
+        },
+      },
       UPSERT,
     );
     if (staff) {
@@ -56,45 +65,46 @@ export default {
         if (!userId || (await Attendance.exists({ _id: { $ne: ATTENDANCE_IDS[i] }, userId, status: 'OPEN' }))) continue;
         await Attendance.findOneAndUpdate(
           { _id: ATTENDANCE_IDS[i] },
-          { $set: { userId, workDate: vnDay(start.getTime()), shiftId: oid(90), shiftName: SHIFT, plannedStartAt: start, plannedEndAt: new Date(now + 5 * HOUR), checkInAt: start, checkOutAt: null, workedMinutes: 0, overtimeMinutes: 0, flags: [], status: 'OPEN' } },
+          { $set: { userId, workDate: today, shiftId: oid(90), shiftName: SHIFT, plannedStartAt: start, plannedEndAt: new Date(now + 5 * HOUR), checkInAt: start, checkOutAt: null, workedMinutes: 0, overtimeMinutes: 0, flags: [], status: 'OPEN' } },
           UPSERT,
         );
       }
     }
-    for (const [i, t] of TEMPLATES.entries()) await TaskTemplate.findOneAndUpdate({ _id: TEMPLATE_IDS[i] }, { $set: { ...t, shiftTemplateIds: [], date: null, createdBy: id.thinh, archivedAt: null } }, UPSERT);
+    const contents = await Promise.all(TEMPLATES.map(async ({ areas: n, ...t }) => ({ ...t, positions: (await areas(n)).map((p) => ({ positionId: p._id, name: p.name })) })));
+    for (const [i, t] of contents.entries()) await TaskTemplate.findOneAndUpdate({ _id: TEMPLATE_IDS[i] }, { $set: { ...t, shiftTemplateIds: [], createdBy: id.thinh, archivedAt: null } }, UPSERT);
 
     const taker = (userId, status, o = {}) => ({ userId, status, at: start, assignedBy: null, reportedAt: status === 'TAKEN' ? null : new Date(now), reviewedBy: status === 'APPROVED' ? id.thinh : null, reviewedAt: status === 'APPROVED' ? new Date(now) : null, percent: null, amount: null, excuseReason: null, note: null, ...o });
-    const inShift = { shiftId: oid(90), shiftDate: vnDay(start.getTime()), shiftName: SHIFT };
+    const auto = { auto: true, told: true };
+    const given = { assignedBy: id.thinh };
+    const inShift = { shiftId: oid(90), shiftDate: today, shiftName: SHIFT };
+    const yesterday = vnDay(start.getTime() - DAY);
+    const before = { shiftId: oid(91), shiftDate: yesterday, shiftName: SHIFT };
+    const closed = (status) => ({ status, closedAt: new Date(now - 6 * HOUR) });
     const put = (i, day, o = {}) => {
-      const { name, description, repeat, reward, needed, mandatory } = TEMPLATES[i];
+      const daily = TEMPLATES[i].repeat === 'DAILY';
       return Task.findOneAndUpdate(
-        { templateId: TEMPLATE_IDS[i], periodKey: day },
+        { templateId: TEMPLATE_IDS[i], periodKey: `${daily ? 'day' : 'plan'}:${day}:${TPL}` },
         {
           $set: {
-            name, description, repeat, reward, needed, mandatory, mandatoryAt: null, fromDate: day, toDate: mandatory ? day : null,
-            status: 'OPEN', shiftId: null, shiftDate: null, shiftName: null, takers: [], misses: [], dropped: [], plannedAt: null, noAuto: [], closedAt: null, ...o,
+            ...contents[i], fromDate: day, toDate: day, shiftTemplateId: TPL, shiftTemplateName: SHIFT, plannedAt: daily ? null : new Date(now),
+            status: 'OPEN', shiftId: null, shiftDate: null, shiftName: null, takers: [], misses: [], dropped: [], noAuto: [], closedAt: null, ...o,
           },
         },
         UPSERT,
       );
     };
-    const ago = (n) => vnDay(now - n * DAY);
-    const tpl = await ShiftTemplate.findOne({ archivedAt: null }).sort({ startTime: 1 }).lean(); // quán có ca mẫu thì việc nằm đúng hàng ca
-    const cell = tpl ? { shiftTemplateId: tpl._id, shiftTemplateName: tpl.name } : {};
-    const planned = (day) => `plan:${day}:${tpl?._id ?? 'demo'}`;
-    const monday = vnDay(now - (((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7) * DAY));
-    await put(0, today);
-    await put(0, ago(1), { status: 'MISSED', closedAt: new Date(now - 6 * HOUR), misses: [{ userId: id.huy, state: 'MISSED', shiftId: oid(91), shiftDate: ago(1), shiftName: SHIFT, at: new Date(now - 10 * HOUR), reason: null, reviewedBy: null }] });
+    await put(0, today, { ...inShift, takers: crew.map((u) => taker(u, 'TAKEN', auto)) });
+    await put(0, yesterday, { ...closed('MISSED'), misses: [{ userId: id.huy, state: 'MISSED', shiftId: oid(91), shiftDate: yesterday, shiftName: SHIFT, at: new Date(now - 10 * HOUR), reason: null, reviewedBy: null }] });
     await put(1, today, id.an ? { ...inShift, takers: [taker(id.an, 'TAKEN')] } : {});
-    await put(2, ago(4), { mandatoryAt: new Date(now - DAY) });
-    await put(3, planned(today), { fromDate: today, toDate: today, plannedAt: new Date(now), ...cell, ...inShift, takers: [taker(id.huy, 'REPORTED')] });
-    await put(4, monday, { fromDate: today });
+    await put(2, yesterday, closed('MISSED'));
+    await put(3, today, { ...inShift, takers: [taker(id.huy, 'REPORTED', given)] });
+    await put(4, today, { ...inShift, takers: [taker(id.huy, 'REPORTED', auto)] });
     await put(5, today, { ...inShift, takers: [taker(id.huy, 'TAKEN', { note: 'Còn bụi ở 2 bàn cuối' })] });
-    await put(5, ago(1), { shiftId: oid(91), shiftDate: ago(1), shiftName: SHIFT, takers: [taker(id.huy, 'APPROVED', { percent: 80, amount: 6400 })], status: 'DONE', closedAt: new Date(now - 20 * HOUR) });
-    await put(6, today, { ...inShift, takers: [taker(id.huy, 'EXCUSE', { excuseReason: 'Khách đông, không rời quầy được' })] });
-    if (id.an) await put(9, planned(ago(1)), { fromDate: ago(1), toDate: ago(1), plannedAt: new Date(now - DAY), ...cell, status: 'MISSED', closedAt: new Date(now - 6 * HOUR), dropped: [{ userId: id.an, shiftDate: ago(1), shiftName: SHIFT, absent: true }] });
-    await put(10, planned(ago(1)), { fromDate: ago(1), toDate: ago(1), plannedAt: new Date(now - DAY), ...cell, shiftId: oid(91), shiftDate: ago(1), shiftName: SHIFT, takers: [taker(id.huy, 'APPROVED', { assignedBy: id.thinh, percent: 100, amount: 10000 })], status: 'DONE', closedAt: new Date(now - 20 * HOUR) });
-    await put(8, `board:${today}:0`, { fromDate: today, toDate: null });
+    await put(5, yesterday, { ...before, takers: [taker(id.huy, 'APPROVED', { percent: 80, amount: 6400 })], ...closed('DONE') });
+    await put(6, today, { ...inShift, takers: [taker(id.huy, 'EXCUSE', { ...auto, excuseReason: 'Khách đông, không rời quầy được' })] });
+    await put(8, vnDay(start.getTime() + DAY));
+    if (id.an) await put(9, yesterday, { ...closed('MISSED'), dropped: [{ userId: id.an, shiftDate: yesterday, shiftName: SHIFT }] });
+    await put(10, yesterday, { ...before, takers: [taker(id.huy, 'APPROVED', { ...given, percent: 100, amount: 10000 })], ...closed('DONE') });
     return { 'nhiệm vụ': TEMPLATES.length, 'việc cụ thể': 11 };
   },
 
@@ -103,6 +113,7 @@ export default {
     const p = await TaskTemplate.deleteMany({ _id: { $in: TEMPLATE_IDS } });
     await Attendance.deleteMany({ _id: { $in: ATTENDANCE_IDS } });
     await Shift.deleteOne({ _id: oid(90) });
+    await ShiftTemplate.deleteOne({ _id: TPL });
     return { 'việc đã xoá': t.deletedCount, 'nhiệm vụ đã xoá': p.deletedCount };
   },
 };

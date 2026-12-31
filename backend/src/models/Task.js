@@ -1,8 +1,9 @@
 import mongoose from 'mongoose';
 import { tenantPlugin } from './plugins/tenant.plugin.js';
+import { areaSchema } from './TaskTemplate.js';
 
-// Collection tasks: việc cụ thể của 1 ngày / 1 tuần, sinh từ taskTemplates (28/12/2026). Tên, thưởng, số người chép lại lúc sinh.
-// OPEN đang mở · DONE xong, đã duyệt · MISSED việc bắt buộc hết hạn mà không ai làm · CANCELLED nhiệm vụ đã bỏ.
+// Collection tasks: việc cụ thể của 1 ngày + 1 ca, sinh từ taskTemplates (28/12/2026). Tên, thưởng, số người chép lại lúc sinh.
+// OPEN đang mở · DONE xong, đã duyệt · MISSED hết ca mà không ai làm / không ai nhận · CANCELLED nhiệm vụ đã bỏ.
 // Người làm: TAKEN đã nhận → REPORTED báo xong, chờ đánh giá → APPROVED (percent % hoàn thành, amount tiền thưởng tính vào lương)
 //   hoặc EXCUSE xin bỏ qua vì không làm kịp. Không xoá việc đã có người làm.
 // misses: người nhận việc bắt buộc mà hết ca chưa làm (MISSED, tính vào chỉ tiêu tháng) hoặc được quản lý đồng ý bỏ qua (EXCUSED).
@@ -14,8 +15,9 @@ const takerSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     status: { type: String, enum: TAKER_STATUS, default: 'TAKEN' },
     at: { type: Date, required: true },
-    assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }, // quản lý giao; null = tự nhận hoặc hệ thống chia
-    auto: { type: Boolean, default: false }, // hệ thống tự chia việc bắt buộc
+    assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }, // quản lý giao; null = tự nhận hoặc tự gắn theo khu
+    auto: { type: Boolean, default: false }, // tự gắn vì đứng đúng khu vực trong ca (việc mặc định)
+    told: { type: Boolean, default: false }, // đã báo cho người được tự gắn (không báo lúc nửa đêm)
     percent: { type: Number, default: null, min: 0, max: 100 }, // quản lý đánh giá mức hoàn thành
     amount: { type: Number, default: null, validate: { validator: (v) => v === null || Number.isInteger(v) } }, // tiền thưởng = thưởng × percent, làm tròn xuống
     excuseReason: { type: String, trim: true, maxlength: 300, default: null }, // lý do không làm kịp (chỉ xin được 1 lần)
@@ -44,31 +46,29 @@ const missSchema = new mongoose.Schema(
 const taskSchema = new mongoose.Schema(
   {
     templateId: { type: mongoose.Schema.Types.ObjectId, ref: 'TaskTemplate', required: true },
-    periodKey: { type: String, required: true }, // day:<ngày>:<ca mẫu> việc mặc định; ngày (DAILY, ONCE) hoặc thứ 2 của tuần (WEEKLY), YYYY-MM-DD giờ VN; plan:… quản lý giao, board:<ngày>:<n> đưa lên bảng, turned:<id> chờ phân
+    periodKey: { type: String, required: true }, // day:<ngày>:<ca mẫu> việc mặc định · plan:<ngày>:<ca mẫu> quản lý đặt trên lịch tuần
     repeat: { type: String, required: true },
     name: { type: String, required: true },
     description: { type: String, default: null },
     reward: { type: Number, default: 0, min: 0, validate: Number.isInteger },
     needed: { type: Number, required: true, min: 1, validate: Number.isInteger },
-    positionId: { type: mongoose.Schema.Types.ObjectId, ref: 'WorkPosition', default: null }, // khu vực / vị trí riêng; null = nhiệm vụ chung
-    positionName: { type: String, default: null },
-    shiftTemplateId: { type: mongoose.Schema.Types.ObjectId, ref: 'ShiftTemplate', default: null }, // chỉ làm trong ca mẫu này; null = ca nào cũng được
+    positions: { type: [areaSchema], default: [] }, // khu vực phải làm; rỗng = nhiệm vụ chung
+    shiftTemplateId: { type: mongoose.Schema.Types.ObjectId, ref: 'ShiftTemplate', required: true }, // ca phải làm
     shiftTemplateName: { type: String, default: null },
     mandatory: { type: Boolean, default: false },
-    mandatoryAt: { type: Date, default: null }, // việc tự nguyện chuyển thành bắt buộc vì quá hạn trên bảng chưa đủ người
     fromDate: { type: String, required: true },
-    toDate: { type: String, default: null }, // hạn làm (việc bắt buộc); null = mở tới khi có người làm
+    toDate: { type: String, required: true }, // = fromDate
     status: { type: String, enum: TASK_STATUS, default: 'OPEN' },
-    // Ca của người nhận đầu tiên: những người sau phải cùng ca này
+    // Ca làm thật của ngày đó, có khi đã có người làm
     shiftId: { type: mongoose.Schema.Types.ObjectId, ref: 'Shift', default: null },
     shiftDate: { type: String, default: null },
     shiftName: { type: String, default: null },
     takers: { type: [takerSchema], default: [] },
     misses: { type: [missSchema], default: [] },
-    // Được giao việc bắt buộc, hết ca chưa làm nhưng không tính chỉ tiêu: không vào ca (absent) hoặc thiếu người làm cùng. Chỉ để quản lý thấy tên trên lịch
-    dropped: { type: [new mongoose.Schema({ userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }, shiftDate: String, shiftName: String, absent: Boolean }, { _id: false })], default: [] },
-    noAuto: { type: [mongoose.Schema.Types.ObjectId], default: [] }, // quản lý đã bỏ khỏi việc này: không tự chia lại
-    plannedAt: { type: Date, default: null }, // quản lý giao trên lịch tuần: chỉ làm trong ngày fromDate, periodKey = plan:<ngày>:<ca mẫu>
+    // Được giao việc bắt buộc, hết ca chưa làm nhưng không tính chỉ tiêu vì không vào ca. Chỉ để quản lý thấy tên trên lịch
+    dropped: { type: [new mongoose.Schema({ userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }, shiftDate: String, shiftName: String }, { _id: false })], default: [] },
+    noAuto: { type: [mongoose.Schema.Types.ObjectId], default: [] }, // quản lý đã bỏ khỏi việc này: không tự gắn lại
+    plannedAt: { type: Date, default: null }, // quản lý đặt trên lịch tuần (giao tay hoặc để nhân viên tự nhận)
     closedAt: { type: Date, default: null },
     rev: { type: Number, default: 0 }, // tăng mỗi lần đổi: dọn định kỳ không ghi đè lên thao tác vừa xảy ra
   },

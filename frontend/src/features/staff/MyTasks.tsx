@@ -11,11 +11,11 @@ import { inputCls } from '../admin/adminUiUtils'
 import { vnDateKey } from '../customer/format'
 import StaffLayout from './StaffLayout'
 import { Notice, Pill, TaskSummary } from './taskUi'
-import { dayMonth, fmtMonth, fmtRange, fmtVnd, weekdayOf } from './workFormat'
+import { areaText, dayMonth, fmtMonth, fmtRange, fmtVnd, weekdayOf } from './workFormat'
 
-// Màn "Nhiệm vụ" của nhân viên (28/12/2026): việc của tôi, việc bắt buộc của ca tôi làm, việc nhận thêm, thưởng tháng này.
+// Màn "Nhiệm vụ" của nhân viên (28/12/2026): việc của tôi, nhiệm vụ nhận thêm, thưởng tháng này.
 // 31/12/2026 chia 3 tab: Việc của tôi (theo ngày) / Nhận thêm / Kết quả; mỗi việc 1 card gọn, bấm vào mở hộp chi tiết.
-// Nhận việc bằng 1 ca của mình; việc nhiều người thì phải cùng ca với người nhận đầu tiên (máy chủ kiểm tra lại).
+// 01/01/2027: việc bắt buộc tự có theo khu vực đứng trong ca (ngày chưa tới chỉ xem trước); nhiệm vụ thêm chỉ hiện của hôm nay và ngày mai, bấm nhận mới gắn vào mình.
 
 type Props = {
   user: { fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null; staffType?: 'COUNTER' | 'EMPLOYEE' | null; canManageShifts?: boolean; canManageStaff?: boolean }
@@ -30,7 +30,7 @@ const plain = `${btn} bg-surface-container text-on-surface hover:bg-surface-cont
 const shiftText = (s: TaskShift) => `${s.name}, ${weekdayOf(s.date).toLowerCase()} ${dayMonth(s.date)} (${fmtRange(s.startAt, s.endAt)})`
 const grid = 'grid gap-space-sm sm:grid-cols-2 xl:grid-cols-3'
 const myPart = (t: TaskItem) => t.takers.find((x) => x.mine)
-const dayOf = (t: MyTask) => t.shift?.date ?? t.toDate ?? t.fromDate
+const dayOf = (t: MyTask) => t.fromDate
 type Tab = 'todo' | 'more' | 'result'
 
 export default function MyTasks({ user, onLogout, onNavigate }: Props) {
@@ -49,9 +49,8 @@ export default function MyTasks({ user, onLogout, onNavigate }: Props) {
   const mine = [...(data?.mine ?? [])].sort((a, b) => dayOf(a).localeCompare(dayOf(b)) || Number(b.mandatory) - Number(a.mandatory))
   const todo = mine.filter((t) => myPart(t)?.status === 'TAKEN')
   const waiting = mine.filter((t) => myPart(t)?.status !== 'TAKEN')
-  const canTake = data?.available.filter((t) => t.myShifts.length) ?? []
-  const cannot = data?.available.filter((t) => !t.myShifts.length) ?? []
-  const opened = [...mine, ...(data?.mandatory ?? []), ...(data?.available ?? [])].find((t) => t.id === openId)
+  const free = data?.available ?? []
+  const opened = [...mine, ...free].find((t) => t.id === openId)
 
   const group = (title: string, items: MyTask[], hint?: string) =>
     items.length > 0 && (
@@ -97,8 +96,8 @@ export default function MyTasks({ user, onLogout, onNavigate }: Props) {
             <Tabs
               label="Nhiệm vụ của tôi"
               items={[
-                { key: 'todo', text: 'Việc của tôi', count: todo.length },
-                { key: 'more', text: 'Nhận thêm', count: data.mandatory.length + canTake.length },
+                { key: 'todo', text: 'Việc của tôi', count: todo.filter((t) => dayOf(t) <= today).length },
+                { key: 'more', text: 'Nhận thêm', count: free.length },
                 { key: 'result', text: 'Kết quả' },
               ]}
               value={tab}
@@ -110,19 +109,18 @@ export default function MyTasks({ user, onLogout, onNavigate }: Props) {
             <Notice text={notice} />
             {tab === 'todo' && (
               <>
-                {!mine.length && empty('Bạn chưa có nhiệm vụ nào. Xem tab "Nhận thêm" để nhận việc.')}
+                {!mine.length && empty('Bạn chưa có nhiệm vụ nào. Có ca làm thì việc của khu bạn đứng sẽ tự hiện ở đây.')}
                 {group('Ca trước chưa báo xong', todo.filter((t) => dayOf(t) < today), 'Báo xong sớm, để quá hạn sẽ không được tính.')}
                 {group('Hôm nay', todo.filter((t) => dayOf(t) === today))}
-                {group('Sắp tới', todo.filter((t) => dayOf(t) > today))}
+                {group('Sắp tới', todo.filter((t) => dayOf(t) > today), 'Việc theo lịch bạn đã đăng ký, tới ngày làm mới báo xong được.')}
                 {group('Chờ quản lý', waiting, 'Bạn đã báo, không cần làm gì thêm.')}
               </>
             )}
             {tab === 'more' && (
               <>
-                {!data.mandatory.length && !data.available.length && empty('Hiện chưa có việc nào để nhận.')}
-                {group('Bắt buộc trong ca của bạn', data.mandatory, 'Còn thiếu người. Quản lý hoặc hệ thống sẽ phân, bạn cũng có thể nhận luôn.')}
-                {group('Bảng nhiệm vụ', canTake, `Việc có thưởng, ai nhận trước được trước, mỗi ngày tối đa ${data.rules.maxPerDay} việc.`)}
-                {group('Chưa nhận được', cannot, 'Bạn không có ca phù hợp với các việc này.')}
+                {!free.length && empty('Hôm nay và ngày mai chưa có nhiệm vụ thêm nào trong ca của bạn.')}
+                {group('Nhận thêm hôm nay', free.filter((t) => dayOf(t) <= today), `Ai nhận trước được trước, mỗi ngày tối đa ${data.rules.maxPerDay} việc.`)}
+                {group('Nhận thêm ngày mai', free.filter((t) => dayOf(t) > today))}
               </>
             )}
             {tab === 'result' &&
@@ -175,18 +173,18 @@ function TaskCard({ t, ready, onOpen, onDone, onLogout }: { t: MyTask; ready: bo
           <Icon name="chevron_right" size={18} className="shrink-0 text-on-surface-variant" />
         </span>
         <span className="text-caption text-on-surface-variant">
-          {t.shift ? `${t.shift.name}, ${weekdayOf(t.shift.date).toLowerCase()} ${dayMonth(t.shift.date)}` : t.toDate ? `Hạn ${dayMonth(t.toDate)}` : 'Chưa ai nhận'}
-          {t.position && ` · ${t.position.name}`}
+          {t.onlyShift.name}, {weekdayOf(t.fromDate).toLowerCase()} {dayMonth(t.fromDate)}
+          {t.positions.length > 0 && ` · ${areaText(t)}`}
         </span>
         <span className="flex flex-wrap gap-1">
           {t.mandatory && <Pill tone="warn">Bắt buộc</Pill>}
           {t.reward > 0 && <Pill tone="good">+{fmtVnd(t.reward)}</Pill>}
-          {t.needed > 1 && <Pill tone="mute">{t.takers.length}/{t.needed} người</Pill>}
+          {t.needed > 1 && t.repeat !== 'DAILY' && <Pill tone="mute">{t.takers.length}/{t.needed} người</Pill>}
           {taking && me.note && <Pill tone="bad">{me.excuseReason ? 'Không được bỏ qua' : 'Cần làm lại'}</Pill>}
           {me && !taking && <Pill tone="mute">{STATUS_TEXT[me.status]}</Pill>}
         </span>
       </button>
-      {taking && t.staffed && ready && (
+      {taking && ready && (
         <div className="space-y-space-xs px-space-md pb-space-md">
           <Banner msg={error} />
           <button type="button" aria-label={`Báo xong ${t.name}`} disabled={busy} onClick={() => void run(() => reportTask(t.id), () => onDone(reported(t)))} className={`${primary} w-full`}>
@@ -198,7 +196,7 @@ function TaskCard({ t, ready, onOpen, onDone, onLogout }: { t: MyTask; ready: bo
   )
 }
 const STATUS_TEXT = { TAKEN: '', REPORTED: 'Chờ quản lý đánh giá', EXCUSE: 'Đã báo không kịp, chờ quản lý', APPROVED: 'Phần của bạn đã được đánh giá' }
-const reported = (t: MyTask) => `Đã báo xong "${t.name}". Chờ quản lý đánh giá mức hoàn thành.`
+const reported = (t: MyTask) => `Đã báo xong "${t.name}"${t.takers.length > 1 ? ' cho cả nhóm đang trong ca' : ''}. Chờ quản lý đánh giá mức hoàn thành.`
 
 function DoneResult({ t }: { t: TaskItem }) {
   const me = t.takers.find((x) => x.mine)
@@ -245,10 +243,9 @@ function ExcuseForm({ t, onClose, onDone, onLogout }: { t: MyTask; onClose: () =
 /** Hộp chi tiết 1 việc: nội dung đầy đủ + các nút nhận, báo xong, trả lại, không làm kịp. */
 function TaskDetail({ t, onClose, onDone, onLogout }: { t: MyTask; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
   const { busy, error, run } = useAction(onLogout)
-  const [picked, setPicked] = useState('')
   const [excusing, setExcusing] = useState(false)
   const me = myPart(t)
-  const shift = t.myShifts.find((s) => s.id === picked) ?? t.myShifts[0]
+  const shift = t.myShifts[0] // mỗi việc nằm ở đúng 1 ca của 1 ngày
   return (
     <Modal title={t.name} icon="task_alt" iconCls="bg-primary-container text-on-primary" onClose={onClose} onSubmit={(e) => e.preventDefault()} footer={<CancelBtn onClose={onClose} label="Đóng" />}>
       <TaskSummary t={t} showName={false} />
@@ -258,11 +255,13 @@ function TaskDetail({ t, onClose, onDone, onLogout }: { t: MyTask; onClose: () =
         </p>
       )}
       <Banner msg={error} />
-      {me?.status === 'TAKEN' && (
+      {t.preview && <p className="text-body-sm text-on-surface">{t.positions.length ? `Việc của khu ${areaText(t)} bạn đứng.` : 'Việc chung của ca.'} Tới ngày làm mới báo xong được, đổi ca thì việc chuyển cho người thay bạn.</p>}
+      {me?.status === 'TAKEN' && t.takers.length > 1 && <p className="text-body-sm text-on-surface">Việc chung: chỉ cần 1 người bấm "Báo xong" cho cả nhóm.</p>}
+      {me?.status === 'TAKEN' && !t.preview && (
         <div className="flex flex-wrap items-center gap-space-xs">
           <button
             type="button"
-            disabled={busy || !t.staffed}
+            disabled={busy}
             onClick={() => void run(() => reportTask(t.id), () => onDone(reported(t)))}
             className={primary}
           >
@@ -279,30 +278,18 @@ function TaskDetail({ t, onClose, onDone, onLogout }: { t: MyTask; onClose: () =
             </button>
           )}
           {excusing && <ExcuseForm t={t} onClose={() => setExcusing(false)} onDone={onDone} onLogout={onLogout} />}
-          {!t.staffed && <p className="w-full text-caption text-on-surface">Còn thiếu {t.left} người cùng ca. Đủ người mới báo xong được.</p>}
-          {me.assigned && <p className="w-full text-caption text-on-surface-variant">{me.auto ? (t.position ? `Việc của khu ${t.position.name} bạn đứng.` : 'Hệ thống chia cho bạn.') : 'Quản lý giao cho bạn.'} {t.mandatory && 'Hết ca chưa làm sẽ tính vào chỉ tiêu tháng.'}</p>}
+          {me.assigned && <p className="w-full text-caption text-on-surface-variant">{me.auto ? (t.positions.length ? `Việc của khu ${areaText(t)} bạn đứng.` : 'Việc chung của ca.') : 'Quản lý giao cho bạn.'} {t.mandatory && 'Hết ca chưa làm sẽ tính vào chỉ tiêu tháng.'}</p>}
         </div>
       )}
       {me && me.status !== 'TAKEN' && <p className="text-body-sm font-semibold text-on-surface">{STATUS_TEXT[me.status]}</p>}
       {!me && shift && (
         <div className="flex flex-wrap items-center gap-space-xs">
-          {t.myShifts.length > 1 ? (
-            <select aria-label={`Ca làm ${t.name}`} value={shift.id} onChange={(e) => setPicked(e.target.value)} className={`${inputCls()} min-w-48 flex-1`}>
-              {t.myShifts.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {shiftText(s)}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <p className="flex-1 text-caption text-on-surface">Ca của bạn: {shiftText(shift)}</p>
-          )}
+          <p className="flex-1 text-caption text-on-surface">Ca của bạn: {shiftText(shift)}</p>
           <button type="button" disabled={busy} onClick={() => void run(() => takeTask(t.id, shift.id), () => onDone(`Đã nhận "${t.name}" cho ${shiftText(shift)}.`))} className={primary}>
             Nhận việc
           </button>
         </div>
       )}
-      {!me && !shift && <p className="text-caption text-on-surface-variant">{t.shift ? 'Chỉ người cùng ca này mới nhận chung được.' : t.position ? `Chỉ dành cho người đứng ${t.position.name}.` : 'Bạn chưa có ca nào phù hợp trong 7 ngày tới.'}</p>}
     </Modal>
   )
 }
@@ -326,10 +313,11 @@ export function UnfinishedTasks({ onLogout }: { onLogout: () => void }) {
 export function TaskReminder({ onLogout, onOpen }: { onLogout: () => void; onOpen: () => void }) {
   const { data, reload } = useLoad('myTasks', getMyTasks, onLogout)
   useSocketEvent('task:changed', reload)
+  const [today] = useState(() => vnDateKey(new Date()))
   if (!data) return null
-  const doing = data.mine.filter((t) => t.takers.some((x) => x.mine && x.status === 'TAKEN')).length
-  const free = data.available.filter((t) => t.myShifts.length).length
-  const parts = [doing > 0 && `${doing} việc đang nhận`, data.mandatory.length > 0 && `${data.mandatory.length} việc bắt buộc trong ca của bạn chưa đủ người`, free > 0 && `${free} việc có thể nhận thêm`].filter(Boolean)
+  const doing = data.mine.filter((t) => dayOf(t) <= today && myPart(t)?.status === 'TAKEN').length
+  const free = data.available.length
+  const parts = [doing > 0 && `${doing} việc cần làm hôm nay`, free > 0 && `${free} nhiệm vụ có thể nhận thêm`].filter(Boolean)
   if (!parts.length) return null
   return (
     <section aria-label="Nhiệm vụ của bạn" className="flex flex-col items-start justify-between gap-space-sm rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
