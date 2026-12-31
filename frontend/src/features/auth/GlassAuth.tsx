@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { InputHTMLAttributes, ReactNode } from 'react'
-import loginBg from '../../assets/login-bg.jpg'
+import LiquidBackground from '../customer/LiquidBackground'
 import { Icon } from '../../components/Icon'
 
 // Thành phần giao diện "thẻ kính tối" của màn Stitch
@@ -9,47 +9,13 @@ import { Icon } from '../../components/Icon'
 
 // ===== Nền trang: 1 ảnh logo phủ kín màn hình + lớp phủ tối + đốm sáng trôi =====
 
-// Quả cầu sáng lớn (trang trí), lấy nguyên gradient của Stitch
-const ORBS = [
-  {
-    className: 'top-[10%] left-[15%] h-[140px] w-[140px] [animation-duration:8s]',
-    background: 'radial-gradient(circle at 30% 30%, rgba(129,140,248,0.35), rgba(99,102,241,0.05) 70%)',
-    shadow: '0 0 40px rgba(99,102,241,0.25)',
-  },
-  {
-    className: 'right-[14%] bottom-[12%] h-[180px] w-[180px] [animation-delay:2.5s] [animation-duration:9s]',
-    background: 'radial-gradient(circle at 30% 30%, rgba(167,139,250,0.3), rgba(139,92,246,0.04) 70%)',
-    shadow: '0 0 50px rgba(139,92,246,0.22)',
-  },
-  {
-    className: 'top-[48%] left-[8%] h-[85px] w-[85px] [animation-delay:1.2s] [animation-duration:7s]',
-    background: 'radial-gradient(circle at 30% 30%, rgba(56,189,248,0.28), rgba(56,189,248,0.03) 70%)',
-    shadow: '0 0 30px rgba(56,189,248,0.2)',
-  },
-]
 
 export function GlassPage({ children }: { children: ReactNode }) {
   return (
     <main
-      className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-glass-deep bg-cover bg-center bg-no-repeat p-space-md pt-[max(var(--spacing-space-md),env(safe-area-inset-top))] pb-[max(var(--spacing-space-md),env(safe-area-inset-bottom))] sm:p-space-lg"
-      style={{
-        backgroundImage: `radial-gradient(circle, rgba(15,10,12,0.05) 0%, rgba(15,10,12,0.25) 75%, rgba(10,10,14,0.45) 100%), url(${loginBg})`,
-      }}
+      className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden auth31 p-space-md pt-[max(var(--spacing-space-md),env(safe-area-inset-top))] pb-[max(var(--spacing-space-md),env(safe-area-inset-bottom))] sm:p-space-lg"
     >
-      {ORBS.map((o) => (
-        <div
-          key={o.className}
-          aria-hidden="true"
-          className={`animate-float-particle pointer-events-none absolute rounded-full border border-white/10 ${o.className}`}
-          style={{ background: o.background, boxShadow: o.shadow }}
-        />
-      ))}
-      {/* Lớp phủ tối + làm mờ nền */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-slate-950/45 backdrop-blur-[4px]" />
-      {/* Đốm sáng nhỏ */}
-      <div aria-hidden="true" className="animate-float-particle pointer-events-none absolute top-12 left-10 h-3 w-3 rounded-full bg-indigo-400/40 blur-[1px]" />
-      <div aria-hidden="true" className="animate-float-particle pointer-events-none absolute right-12 bottom-16 h-4 w-4 rounded-full bg-amber-300/35 blur-[2px] [animation-delay:2s]" />
-      <div aria-hidden="true" className="animate-float-particle pointer-events-none absolute top-1/3 right-8 h-2.5 w-2.5 rounded-full bg-violet-400/40 blur-[1px] [animation-delay:4s]" />
+      <LiquidBackground />
       {children}
     </main>
   )

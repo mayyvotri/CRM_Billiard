@@ -3,7 +3,7 @@ import { tenantPlugin } from './plugins/tenant.plugin.js';
 
 // Collection attendanceRequests: yêu cầu chủ quán duyệt về chấm công (22/12/2026).
 // - CORRECTION "Sửa công": nhân viên quên chấm tan ca (MISSING_OUT) → khai giờ về thật + lý do; duyệt mới tính công.
-// - OVERTIME "Tăng ca": tự tạo khi tan ca, phần giờ ngoài khung ca ≥ 15 phút; duyệt mới cộng vào giờ công.
+// - OVERTIME "Tăng ca": tan ca trễ và nhân viên ghi lý do (31/12/2026: không ghi thì không gửi); duyệt mới cộng vào giờ công.
 // - UNSCHEDULED "Vào ca đột xuất" (26/12/2026): không có ca trong lịch → xin vào ca + lý do; duyệt mới tạo lượt chấm công,
 //   giờ vào = lúc gửi yêu cầu (attendanceId là mã đặt trước của lượt chấm công sẽ tạo).
 // Không sửa / xoá: duyệt hoặc từ chối chỉ đổi status (giữ lịch sử).

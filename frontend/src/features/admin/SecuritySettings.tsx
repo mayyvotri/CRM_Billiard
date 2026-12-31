@@ -62,12 +62,8 @@ export default function SecuritySettings({ user, onLogout, onNavigate = () => {}
   }
 
   return (
-    <AdminLayout page="security" user={user} onNavigate={onNavigate} onLogout={logout}>
-      <div className="flex w-full max-w-3xl flex-col space-y-space-xl pb-space-xl">
-        <div>
-          <h1 className="text-headline-xl-mobile text-on-surface md:text-headline-lg">Chính sách bảo mật</h1>
-          <p className="text-body-sm text-on-surface-variant">Áp dụng cho mọi quán. Mỗi thay đổi đều được ghi vào nhật ký hoạt động.</p>
-        </div>
+    <AdminLayout page="security" title="Chính sách bảo mật" note="Áp dụng cho mọi quán" user={user} onNavigate={onNavigate} onLogout={logout}>
+      <div className="flex w-full flex-col space-y-space-xl pb-space-xl">
         {toast && (
           <div role="status" className="animate-slide-down rounded-lg bg-primary-fixed px-space-md py-space-sm text-body-sm text-on-primary-fixed">
             {toast}
@@ -80,9 +76,10 @@ export default function SecuritySettings({ user, onLogout, onNavigate = () => {}
           </p>
         )}
         {policy && (
-          <section className="flex items-start justify-between gap-4 rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+          <div className="grid grid-cols-1 gap-space-lg lg:grid-cols-2">
+          <section className="flex items-start justify-between gap-4 rounded-2xl bg-surface-container-lowest p-space-md shadow-sm lg:p-5">
             <div className="flex gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface-container-high text-primary">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-primary">
                 <Icon name="verified_user" size={22} />
               </div>
               <div>
@@ -104,6 +101,18 @@ export default function SecuritySettings({ user, onLogout, onNavigate = () => {}
               <span className={`absolute top-1 left-1 h-5 w-5 rounded-full bg-surface-container-lowest shadow transition-transform ${policy.bossTwoFactorRequired ? 'translate-x-5' : ''}`} />
             </button>
           </section>
+          <section aria-label="Cách đăng nhập 2 lớp hoạt động" className="space-y-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm lg:p-5">
+            <h2 className="text-body-semibold text-on-surface">Khi bật, chủ quán đăng nhập thế nào?</h2>
+            <ol className="space-y-space-sm">
+              {['Nhập email và mật khẩu như bình thường.', 'Mở email, lấy mã 6 số hệ thống vừa gửi.', 'Nhập mã để vào quán.'].map((step, i) => (
+                <li key={step} className="flex items-center gap-space-md rounded-xl bg-surface-container-low p-space-md text-body-sm text-on-surface">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-container text-body-sm font-bold text-on-primary">{i + 1}</span>
+                  {step}
+                </li>
+              ))}
+            </ol>
+          </section>
+          </div>
         )}
       </div>
     </AdminLayout>

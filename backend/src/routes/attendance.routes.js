@@ -12,11 +12,15 @@ import {
   deviceUserParamsSchema,
   listRequestsQuerySchema,
   myMonthQuerySchema,
+  penaltySchema,
+  penaltyUpdateSchema,
   rejectSchema,
   requestIdParamsSchema,
   storeWifiParamsSchema,
   storeWifiSchema,
   unscheduledSchema,
+  walkoutReviewSchema,
+  walkoutSchema,
 } from '../validators/attendance.validator.js';
 
 // Nhóm /attendance: chấm công.
@@ -37,6 +41,16 @@ router.post('/requests', authenticate, validate({ body: correctionSchema }), asy
 router.get('/requests', authenticate, authorize('shift.manage'), validate({ query: listRequestsQuerySchema }), asyncHandler(c.listRequests));
 router.post('/requests/:id/approve', authenticate, authorize('shift.manage'), validate({ params: requestIdParamsSchema, body: approveSchema }), asyncHandler(c.approve));
 router.post('/requests/:id/reject', authenticate, authorize('shift.manage'), validate({ params: requestIdParamsSchema, body: rejectSchema }), asyncHandler(c.reject));
+// Bỏ ca: cho ra ca + phạt ngay hoặc đánh dấu, cuối tháng xem lại
+router.post('/:id/end', authenticate, authorize('shift.manage'), validate({ params: requestIdParamsSchema, body: walkoutSchema }), asyncHandler(c.endForWalkout));
+router.get('/walkouts', authenticate, authorize('shift.manage'), validate({ query: myMonthQuerySchema }), asyncHandler(c.walkouts));
+router.put('/walkouts/:id', authenticate, authorize('shift.manage'), validate({ params: requestIdParamsSchema, body: walkoutReviewSchema }), asyncHandler(c.reviewWalkout));
+router.delete('/walkouts/:id', authenticate, authorize('shift.manage'), validate({ params: requestIdParamsSchema }), asyncHandler(c.undoWalkout));
+// Phạt nhân viên: tự trừ vào lương tháng, sửa / huỷ được tới khi chốt lương
+router.get('/penalties', authenticate, authorize('shift.manage'), validate({ query: myMonthQuerySchema }), asyncHandler(c.penalties));
+router.post('/penalties', authenticate, authorize('shift.manage'), validate({ body: penaltySchema }), asyncHandler(c.createPenalty));
+router.put('/penalties/:id', authenticate, authorize('shift.manage'), validate({ params: requestIdParamsSchema, body: penaltyUpdateSchema }), asyncHandler(c.updatePenalty));
+router.delete('/penalties/:id', authenticate, authorize('shift.manage'), validate({ params: requestIdParamsSchema }), asyncHandler(c.cancelPenalty));
 router.get('/wifi', authenticate, authorize('shift.manage'), asyncHandler(c.listWifi));
 router.post('/wifi', authenticate, authorize('shift.manage'), validate({ body: storeWifiSchema }), asyncHandler(c.addWifi));
 router.delete('/wifi/:id', authenticate, authorize('shift.manage'), validate({ params: storeWifiParamsSchema }), asyncHandler(c.removeWifi));

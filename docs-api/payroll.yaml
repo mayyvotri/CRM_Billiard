@@ -26,6 +26,7 @@ info:
 
     **Quyền:** chủ quán (`payroll.manage`) làm được tất cả. Quản lý (tài khoản Nhân viên có `shift.manage`): xem, tải Excel, nhập khoản,
     đặt lương / giá tăng ca của nhân viên thường (của mình và quản lý khác → 403 `MANAGER_PAY`), tới hết hạn nhập.
+    Riêng mức lương (`/staff/{userId}/wage`) thì quản lý tự đặt được cho mình, chủ quán nhận thông báo `PAYROLL` (31/12/2026).
     Chỉ chủ quán: `/store-rates`, `/close`, `/close-day`.
     Nhân viên (tài khoản loại Nhân viên) chỉ xem `/payroll/me`. Mọi response có `Cache-Control: no-store`.
     Lương lưu ở `staffProfiles.wageHistory` (không trả trong DTO tài khoản), mức quán ở settings `payrollRates` của quán.
@@ -72,6 +73,28 @@ paths:
       responses:
         '200': { description: Bảng lương tháng hiện tại sau khi lưu, content: { application/json: { schema: { $ref: '#/components/schemas/PayrollResponse' } } } }
         '400': { description: 'VALIDATION_ERROR: EFFECTIVE_TOO_OLD | EFFECTIVE_TOO_FAR | SAME_TIME', $ref: '#/components/responses/Error' }
+  /payroll/default-overtime:
+    put:
+      tags: [Payroll]
+      operationId: setDefaultOvertime
+      summary: Đặt lương tăng ca chung cho mọi nhân viên (chủ quán, quản lý)
+      description: "Mức áp dụng cho 1 lượt tăng ca đã duyệt: giá riêng của lượt → mức riêng của nhân viên → mức chung này → như giờ thường."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [rate]
+              properties:
+                rate: { type: [integer, 'null'], minimum: 1000, maximum: 1000000, example: 40000, description: null = tính như giờ thường }
+                effectiveFrom: { type: string, example: '2026-12-01', description: 'YYYY-MM-DD, mặc định hôm nay' }
+      responses:
+        '200': { description: Bảng lương tháng hiện tại sau khi lưu, content: { application/json: { schema: { $ref: '#/components/schemas/PayrollResponse' } } } }
+        '400': { description: 'VALIDATION_ERROR: EFFECTIVE_TOO_OLD | EFFECTIVE_TOO_FAR', $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: PAYROLL_CLOSED | PAYROLL_DEADLINE', $ref: '#/components/responses/Error' }
   /payroll/export:
     get:
       tags: [Payroll]
@@ -198,6 +221,9 @@ components:
     StoreRates:
       type: [object, 'null']
       properties: { effectiveFrom: { type: string }, eveningRate: { type: [integer, 'null'] }, nightStart: { type: string }, nightEnd: { type: string } }
+    DefaultOvertime:
+      type: [object, 'null']
+      properties: { effectiveFrom: { type: string }, rate: { type: [integer, 'null'] } }
     Pending:
       type: object
       properties: { open: { type: integer }, missingOut: { type: integer }, overtimePending: { type: integer }, overtimeMinutes: { type: integer } }
@@ -208,9 +234,32 @@ components:
       type: object
       description: Thưởng nhiệm vụ. amount đã duyệt, pending chờ duyệt (chưa tính)
       properties: { amount: { type: integer }, pending: { type: integer } }
+    Walkout:
+      type: object
+      description: Bỏ ca trong tháng (attendance.yaml). Tiền phạt đã định tự cộng vào `pay.penalty`, cùng khoản phạt nhập tay.
+      properties: { count: { type: integer }, pending: { type: integer, description: Chưa đánh giá }, penalty: { type: integer } }
+    Fines:
+      type: object
+      description: Phạt nhân viên còn hiệu lực trong tháng (attendance.yaml /attendance/penalties), không gồm bỏ ca. Tự cộng vào `pay.penalty`.
+      properties: { count: { type: integer }, amount: { type: integer } }
     PayMonth:
       type: object
       properties:
+        fines: { $ref: '#/components/schemas/Fines' }
+        penaltyItems:
+          type: array
+          description: Từng khoản phạt kèm lý do, gồm cả bỏ ca
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              kind: { type: string, enum: [FINE, WALKOUT] }
+              date: { type: string }
+              amount: { type: [integer, 'null'], description: "null = bỏ ca chưa định mức phạt" }
+              reason: { type: string }
+              by: { type: [string, 'null'] }
+        walkout: { $ref: '#/components/schemas/Walkout' }
+        overtimeRate: { type: [integer, 'null'], description: Mức tăng ca đang áp dụng (riêng hoặc chung) }
         bonus:
           allOf:
             - $ref: '#/components/schemas/Bonus'
@@ -289,6 +338,7 @@ components:
                 current: { $ref: '#/components/schemas/StoreRates' }
                 upcoming: { $ref: '#/components/schemas/StoreRates' }
                 defaults: { type: object, properties: { nightStart: { type: string }, nightEnd: { type: string } } }
+            overtime: { type: object, description: Lương tăng ca chung, properties: { current: { $ref: '#/components/schemas/DefaultOvertime' }, upcoming: { $ref: '#/components/schemas/DefaultOvertime' } } }
             sheet: { type: object, properties: { lock: { type: [string, 'null'], enum: [CLOSED, DEADLINE, null] }, closedAt: { type: [string, 'null'] }, closeDay: { type: [integer, 'null'] }, deadline: { type: [string, 'null'] }, monthOver: { type: boolean } } }
             rows:
               type: array
@@ -310,8 +360,10 @@ components:
                   upcomingWage: { $ref: '#/components/schemas/Wage' }
                   summary: { $ref: '#/components/schemas/Summary' }
                   bonus: { $ref: '#/components/schemas/Bonus' }
+                  walkout: { $ref: '#/components/schemas/Walkout' }
+                  fines: { $ref: '#/components/schemas/Fines' }
                   pending: { $ref: '#/components/schemas/Pending' }
                   warnings: { type: array, items: { type: string } }
             totals:
               type: object
-              properties: { pay: { $ref: '#/components/schemas/PayColumns' }, staff: { type: integer }, minutes: { type: integer }, amount: { type: integer }, bonus: { type: integer }, noWage: { type: integer }, pending: { type: integer } }
+              properties: { pay: { $ref: '#/components/schemas/PayColumns' }, staff: { type: integer }, minutes: { type: integer }, amount: { type: integer }, bonus: { type: integer }, noWage: { type: integer }, pending: { type: integer }, walkoutPending: { type: integer, description: Lần bỏ ca chưa đánh giá } }

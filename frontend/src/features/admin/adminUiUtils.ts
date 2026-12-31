@@ -27,7 +27,7 @@ export const inputCls = (invalid = false) =>
 export function adminNotificationTarget(
   n: { type: string; referenceType: string | null },
   isBoss: boolean,
-): 'pointApprovals' | 'points' | 'rewards' | 'campaigns' | 'shiftBoard' | 'rosterWeek' | 'mySchedule' | 'taskBoard' | 'myTasks' | 'shiftSignup' | 'payroll' | null {
+): 'pointApprovals' | 'points' | 'rewards' | 'campaigns' | 'shiftBoard' | 'rosterWeek' | 'mySchedule' | 'myPay' | 'taskBoard' | 'myTasks' | 'shiftSignup' | 'payroll' | 'employeeDashboard' | null {
   switch (n.referenceType) {
     case 'POINT_ADJUSTMENT_REQUEST':
       return isBoss ? 'pointApprovals' : null
@@ -41,6 +41,9 @@ export function adminNotificationTarget(
     case 'ATTENDANCE_DEVICE':
     case 'ATTENDANCE_REQUEST':
       return n.type === 'APPROVAL' ? 'shiftBoard' : null
+    // Có người vào thay mình: về Dashboard để tan ca
+    case 'ATTENDANCE_RELIEF':
+      return 'employeeDashboard'
     // Đổi ca: quản lý duyệt ở Xếp lịch tuần; nhân viên xem / trả lời ngay trong Lịch làm việc
     case 'SHIFT_SWAP':
       return n.type === 'APPROVAL' ? 'rosterWeek' : 'mySchedule'
@@ -59,6 +62,9 @@ export function adminNotificationTarget(
     // Bảng lương tháng: chủ quán + quản lý
     case 'PAYROLL':
       return 'payroll'
+    // Phạt nhân viên: người bị phạt xem ở màn Lương, chủ quán + quản lý khác xem ở Lịch & Chấm công
+    case 'PENALTY':
+      return n.type === 'APPROVAL' ? 'shiftBoard' : 'myPay'
     // Nhiệm vụ: quản lý giao / duyệt ở Quản lý nhiệm vụ; nhân viên xem ở Nhiệm vụ
     case 'TASK':
       return n.type === 'APPROVAL' ? 'taskBoard' : 'myTasks'
@@ -97,6 +103,6 @@ export const wageFormOf = (w: Wage | null): WageForm => ({ rate: w ? String(w.ho
 export function parseWage(f: WageForm): WageInput | string {
   const ok = (n: number) => Number.isInteger(n) && n >= 1000
   if (!ok(Number(f.rate))) return 'Nhập mức lương cơ bản (số nguyên, tối thiểu 1.000đ/giờ)'
-  if (f.overtime.trim() && !ok(Number(f.overtime))) return 'Lương tăng ca là số nguyên, tối thiểu 1.000đ/giờ (để trống nếu tính như giờ thường)'
+  if (f.overtime.trim() && !ok(Number(f.overtime))) return 'Lương tăng ca là số nguyên, tối thiểu 1.000đ/giờ (để trống nếu theo mức chung)'
   return { hourlyRate: Number(f.rate), overtimeRate: f.overtime.trim() ? Number(f.overtime) : null, nightShift: f.night, effectiveFrom: f.from }
 }

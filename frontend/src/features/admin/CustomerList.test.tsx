@@ -69,7 +69,7 @@ describe('CustomerList (M19, UC-10/11/12)', () => {
   it('TC-M19-01/02: KPI, tab có số, bảng, "Hiển thị 1 - 20 trên 4.820", mặc định 20 dòng', async () => {
     const calls = useList()
     renderList()
-    expect(screen.getByRole('heading', { level: 1, name: 'Danh sách khách hàng & Hội viên' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Danh sách hội viên' })).toBeInTheDocument()
     expect(screen.getByRole('status', { name: 'Đang tải danh sách khách hàng' })).toBeInTheDocument()
     await screen.findByRole('checkbox', { name: 'Chọn KH000123' })
 
@@ -106,7 +106,7 @@ describe('CustomerList (M19, UC-10/11/12)', () => {
     await user.click(screen.getByRole('button', { name: 'Trang sau' }))
     await waitFor(() => expect(calls.at(-1)?.get('page')).toBe('2'))
     await screen.findByRole('checkbox', { name: 'Chọn KH000123' })
-    expect(screen.getByText(/Hiển thị/).closest('span')).toHaveTextContent('Hiển thị 21 - 40 trên 4.820')
+    await waitFor(() => expect(screen.getByText(/Hiển thị/).closest('span')).toHaveTextContent('Hiển thị 21 - 40 trên 4.820'))
     await user.selectOptions(screen.getByRole('combobox', { name: /Số dòng/ }), '50')
     await waitFor(() => expect(calls.at(-1)?.get('limit')).toBe('50'))
     expect(calls.at(-1)?.get('page')).toBe('1')

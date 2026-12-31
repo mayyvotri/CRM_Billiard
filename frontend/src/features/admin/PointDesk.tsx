@@ -220,17 +220,12 @@ export default function PointDesk({ user, onLogout, onNavigate = () => {}, onOpe
   }
 
   return (
-    <AdminLayout page="pointDesk" user={user} onNavigate={onNavigate} onLogout={logout}>
-      <div className="flex w-full flex-col space-y-space-xl pb-space-xl">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-headline-lg font-bold text-on-surface">Tích &amp; Đổi điểm</h1>
-          <p className="text-body-sm text-on-surface-variant">Tìm hội viên, nhập tổng tiền hóa đơn để tích điểm hoặc đổi điểm lấy quà ngay tại quầy.</p>
-        </div>
-
+    <AdminLayout page="pointDesk" user={user} title="Tích & Đổi điểm" note="Tích điểm theo hoá đơn, đổi quà tại quầy" onNavigate={onNavigate} onLogout={logout}>
+      <div className="flex w-full flex-col space-y-space-md pb-space-xl">
         <div className="grid grid-cols-1 gap-space-lg xl:grid-cols-[minmax(320px,400px)_1fr]">
           {/* Cột trái: tìm khách + thẻ khách + lịch sử */}
           <div className="flex flex-col gap-space-lg">
-            <section className="rounded-2xl bg-surface-container-low p-5 ring-1 ring-white/10">
+            <section className="rounded-2xl bg-surface-container-lowest p-5 shadow-sm">
               <label htmlFor="pd-search" className="mb-2 block text-label-md font-semibold text-on-surface">
                 Tìm hội viên
               </label>
@@ -305,14 +300,14 @@ export default function PointDesk({ user, onLogout, onNavigate = () => {}, onOpe
                 </div>
               </section>
             ) : (
-              <section className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-white/15 p-8 text-center">
+              <section className="flex flex-col items-center gap-2 rounded-2xl bg-surface-container-lowest p-8 shadow-sm text-center">
                 <Icon name="person_search" size={36} className="text-outline" />
                 <p className="text-body-sm text-on-surface-variant">Chọn một hội viên để tích hoặc đổi điểm.</p>
               </section>
             )}
 
             {customer && (
-              <section className="rounded-2xl bg-surface-container-low p-5 ring-1 ring-white/10">
+              <section className="rounded-2xl bg-surface-container-lowest p-5 shadow-sm">
                 <h2 className="mb-3 text-label-md font-semibold text-on-surface">Giao dịch điểm gần đây</h2>
                 {history?.key !== historyKey ? (
                   <p className="text-body-sm text-on-surface-variant">Đang tải…</p>
@@ -338,7 +333,7 @@ export default function PointDesk({ user, onLogout, onNavigate = () => {}, onOpe
           </div>
 
           {/* Cột phải: tab Tích điểm / Đổi điểm */}
-          <section className="rounded-2xl bg-surface-container-low p-5 ring-1 ring-white/10 sm:p-6">
+          <section className="rounded-2xl bg-surface-container-lowest p-5 shadow-sm sm:p-6">
             <div role="tablist" aria-label="Thao tác điểm" className="mb-5 inline-flex rounded-xl bg-black/20 p-1">
               {(
                 [

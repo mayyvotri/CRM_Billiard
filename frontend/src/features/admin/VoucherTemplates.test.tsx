@@ -67,7 +67,7 @@ describe('VoucherTemplates (M25)', () => {
   it('UI-M25-1 / TC-M25-01: thẻ mẫu (giá trị, điều kiện, HSD, số chiến dịch, đã cấp), tab đếm, số mẫu hoạt động', async () => {
     useList()
     renderPage()
-    expect(screen.getByRole('heading', { level: 1, name: 'Quản Lý Mẫu Voucher & Khuyến Mãi' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Mẫu voucher' })).toBeInTheDocument()
     const c1 = await card('Ưu Đãi Giờ Vàng Pocket')
     expect(c1).toHaveTextContent('-20%')
     expect(c1).toHaveTextContent('PKT20')
@@ -84,7 +84,7 @@ describe('VoucherTemplates (M25)', () => {
     expect(c2).toHaveTextContent('Giảm tối đa: 50.000đ (Cố định)')
     expect(c2).toHaveTextContent('Cho phép dùng chung')
     expect(await card('Combo Lounge nháp')).toHaveTextContent('Nháp')
-    expect(screen.getByText('6 Bản Mẫu Hoạt Động')).toBeInTheDocument()
+    expect(screen.getByText('6 mẫu đang bật')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Tất cả (8)' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'Khu Pocket (5)' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Lounge & Combo (1)' })).toBeInTheDocument()

@@ -12,7 +12,7 @@ import { staffIdsOf } from './users.seed.js';
 //     có lượt quên tan ca / tăng ca chờ duyệt → hiện "chưa tính".
 //   - Quân (quản lý): 26.000đ/giờ, từ ngày 1 tháng sau 28.000đ → hiện "sắp áp dụng".
 //   - Các tài khoản nhân viên khác (nếu có) chưa đặt lương → cảnh báo "Chưa đặt lương".
-//   - Huy có mức tăng ca riêng 45.000đ/giờ; bảng chốt lương tháng này của Huy đủ các khoản (thưởng, phạt, âm quầy, áo, ứng, ghi chú).
+//   - Mức tăng ca chung 40.000đ/giờ (không đè mức thật); Huy có mức riêng 45.000đ/giờ; bảng chốt lương tháng này của Huy đủ các khoản (thưởng, phạt, âm quầy, áo, ứng, ghi chú).
 //     Không tạo tháng "đã chốt": chốt là đóng băng lương thật của cả quán, chỉ chủ quán bấm.
 // Dòng mẫu có cờ demo: true để reset chỉ xoá đúng dòng mẫu.
 const VN = 7 * 3_600_000;
@@ -23,6 +23,7 @@ const shift = (m, n) => {
   return d.toISOString().slice(0, 7);
 };
 const RATES_KEY = () => storeSettingKey('payrollRates');
+const OVERTIME_KEY = () => storeSettingKey('payrollOvertime');
 const KEYS = ['huy', 'quan'];
 
 export default {
@@ -41,6 +42,8 @@ export default {
       await Setting.updateOne({ _id: RATES_KEY() }, { $set: { value: { history: [row] } } }, { upsert: true });
       store = 1;
     }
+    const ot = (await Setting.findById(OVERTIME_KEY()).lean())?.value?.history ?? [];
+    if (!ot.some((h) => !h.demo)) await Setting.updateOne({ _id: OVERTIME_KEY() }, { $set: { value: { history: [{ effectiveFrom: from, rate: 40000, demo: true, setAt: new Date(now) }] } } }, { upsert: true });
     const id = await staffIdsOf(KEYS, accounts);
     const wages = {
       huy: [{ effectiveFrom: from, hourlyRate: 30000, overtimeRate: 45000, nightShift: true }],
@@ -77,6 +80,10 @@ export default {
       if (keep.length) await Setting.updateOne({ _id: RATES_KEY() }, { $set: { value: { history: keep } } });
       else await Setting.deleteOne({ _id: RATES_KEY() });
     }
+    const ot = await Setting.findById(OVERTIME_KEY()).lean();
+    const keepOt = (ot?.value?.history ?? []).filter((h) => !h.demo);
+    if (ot && !keepOt.length) await Setting.deleteOne({ _id: OVERTIME_KEY() });
+    else if (ot) await Setting.updateOne({ _id: OVERTIME_KEY() }, { $set: { value: { history: keepOt } } });
     // Chỉ gỡ khoản mẫu; bảng tháng nào không còn gì (chưa chốt, chưa có giá tăng ca riêng) thì xoá luôn
     let entries = 0;
     for (const s of await PayrollSheet.find({ closedAt: null }).lean()) {

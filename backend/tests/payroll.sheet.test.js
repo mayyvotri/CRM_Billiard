@@ -9,7 +9,7 @@ import { AuditLog } from '../src/models/AuditLog.js';
 import { Notification } from '../src/models/Notification.js';
 import { StaffProfile } from '../src/models/StaffProfile.js';
 import { User } from '../src/models/User.js';
-import { getMyPay, getPayroll, getStaffPay, notifyMonthEnd, setClosed, setCloseDay, setEntry, setOvertimeRate, setStaffWage, setStoreRates } from '../src/services/payroll.service.js';
+import { getMyPay, getPayroll, getStaffPay, notifyMonthEnd, setClosed, setCloseDay, setDefaultOvertime, setEntry, setOvertimeRate, setStaffWage, setStoreRates } from '../src/services/payroll.service.js';
 import { exportPayroll } from '../src/services/payrollExport.service.js';
 
 // Bảng chốt lương tháng (30/12/2026)
@@ -47,6 +47,18 @@ describe('Bảng chốt lương tháng', () => {
     QUAN = { actor: { id: String(quan._id), role: 'STAFF', staffType: 'EMPLOYEE', permissions: new Set(['shift.manage', 'staff.manage']) } };
   });
 
+  it('quản lý tự đặt lương cho mình: có hiệu lực, chỉ báo chủ quán; khoản tháng của mình và lương quản lý khác vẫn không sửa được', async () => {
+    await wage(quan, { hourlyRate: 30000 });
+    await wage(quan, { hourlyRate: 35000, overtimeRate: 50000 }, QUAN);
+    assert.equal((await getMyPay(QUAN.actor, { month: M }, NOW)).wage.hourlyRate, 35000);
+    const p = await getPayroll({ month: M }, NOW, QUAN.actor);
+    assert.deepEqual([rowOf(p, quan).canEditWage, rowOf(p, quan).canEdit, rowOf(p, quan2).canEditWage], [true, false, false]);
+    const notes = await Notification.find({ title: 'Quản lý tự đổi mức lương' }).lean();
+    assert.deepEqual(notes.map((x) => String(x.userId)), [String(boss._id)]);
+    assert.match(notes[0].message, /Quân: từ 30\.000đ\/giờ thành 35\.000đ\/giờ, tăng ca 50\.000đ\/giờ, áp dụng từ 01\/11\/2026/);
+    await assert.rejects(setStaffWage(String(huy._id), { hourlyRate: 90000, effectiveFrom: '2026-11-01' }, { actor: { id: String(huy._id), role: 'STAFF', staffType: 'EMPLOYEE', permissions: new Set() } }, NOW), (e) => e.code === 'FORBIDDEN');
+  });
+
   it('tăng ca theo mức riêng của nhân viên, giá riêng từng lượt đè lên; bảng chi tiết đủ 30 ngày, tách 2 bên', async () => {
     await withOt(huy);
     await wage(huy, { hourlyRate: 24000 });
@@ -67,6 +79,33 @@ describe('Bảng chốt lương tháng', () => {
     // Đổi lương mà không gửi mức tăng ca → giữ mức đang có
     await wage(huy, { hourlyRate: 30000 });
     assert.equal((await getStaffPay(String(huy._id), { month: M }, NOW)).wage.overtimeRate, 50000);
+  });
+
+  it('mức tăng ca chung: quản lý đặt, áp dụng cho mọi người theo ngày; mức riêng và giá từng lượt đè lên; bỏ thì về giờ thường', async () => {
+    await withOt(huy);
+    await wage(huy, { hourlyRate: 24000 });
+    const pay = () => getStaffPay(String(huy._id), { month: M }, NOW);
+    const set = (rate, effectiveFrom, who = QUAN) => setDefaultOvertime({ rate, effectiveFrom }, who, NOW);
+    await set(40000, '2026-11-11'); // ngày công 10/11 chưa áp dụng
+    assert.equal((await pay()).table.total.overtimeAmount, 0 + 2 * 24000);
+    const p = await set(36000, '2026-11-01');
+    assert.deepEqual(p.overtime.current, { effectiveFrom: '2026-11-11', rate: 40000 });
+    let d = await pay();
+    assert.deepEqual([d.table.total.workAmount, d.table.total.overtimeAmount, d.overtimeRate], [198000, 72000, 40000]);
+    assert.equal((await getMyPay({ id: String(huy._id), role: 'STAFF', staffType: 'EMPLOYEE' }, { month: M }, NOW)).table.total.overtimeAmount, 72000);
+    await wage(huy, { hourlyRate: 24000, overtimeRate: 50000 });
+    d = await pay();
+    assert.deepEqual([d.table.total.overtimeAmount, d.overtimeRate], [100000, 50000]);
+    await wage(huy, { hourlyRate: 24000, overtimeRate: null });
+    await set(null, '2026-11-01', BOSS);
+    assert.equal((await pay()).table.total.overtimeAmount, 48000);
+    assert.equal(await AuditLog.countDocuments({ action: 'PAYROLL_DEFAULT_OVERTIME_SET' }), 3);
+    // Tháng đã chốt thì không đặt lùi vào được; nhân viên thường không đặt được
+    await setClosed({ month: M, closed: true }, BOSS, NOW);
+    await assert.rejects(set(30000, '2026-11-05'), reasonIs('PAYROLL_CLOSED'));
+    const send = (u, permissions, body) => request(app).put('/api/v1/payroll/default-overtime').set('Authorization', `Bearer ${signToken({ role: 'STAFF', userId: u._id, permissions })}`).send(body);
+    assert.equal((await send(huy, [], { rate: 30000 })).status, 403);
+    assert.equal((await send(quan, ['shift.manage'], { rate: 500 })).status, 400);
   });
 
   it('nhân viên khuya: 1 ca 2 mức = 2 dòng; tổng dòng = lương', async () => {
@@ -95,8 +134,8 @@ describe('Bảng chốt lương tháng', () => {
     for (const u of [quan, quan2]) {
       assert.equal(rowOf(p, u).canEdit, false);
       await assert.rejects(setEntry(String(u._id), { month: M, advance: 1 }, QUAN, NOW), reasonIs('MANAGER_PAY'));
-      await assert.rejects(wage(u, { hourlyRate: 90000 }, QUAN), reasonIs('MANAGER_PAY'));
     }
+    await assert.rejects(wage(quan2, { hourlyRate: 90000 }, QUAN), reasonIs('MANAGER_PAY'));
     await setEntry(String(quan._id), { month: M, advance: 1000 }, BOSS, NOW);
     await assert.rejects(setEntry(String(huy._id), { month: '2027-01', advance: 1 }, BOSS, NOW), reasonIs('FUTURE_MONTH'));
   });

@@ -23,7 +23,7 @@ import { adminNotificationTarget, genericError } from './adminUiUtils'
 // - Tab Tất cả / Chưa đọc / Đã gắn sao / Lưu trữ, lọc danh mục, tìm (#HD, mã khách...), gắn sao, lưu trữ.
 // - Boss: thẻ "Chờ phê duyệt", nút Duyệt / Từ chối ngay trên thông báo yêu cầu điều chỉnh điểm (≥ 500 điểm cần OTP
 //   → mở màn Duyệt điểm M23), dọn dẹp thông báo cũ > 30 ngày, kênh nhận thông báo (UC-B07).
-// - Staff không thấy nút duyệt và các khối "BOSS ONLY" (TC-M14-10).
+// - Staff không thấy nút duyệt và các khối "Chủ quán" (TC-M14-10).
 // - "Sắp ra mắt": tải log lỗi import & danh sách sửa nhanh (UC-25 chưa làm), gửi thật qua Zalo ZNS / Telegram.
 
 const PAGE_SIZE = 20
@@ -73,12 +73,13 @@ export default function AdminNotificationCenter({ user, onLogout, onNavigate, on
 
   // Tìm kiếm: chờ ngừng gõ rồi mới gọi API
   useEffect(() => {
+    if (search.trim() === q) return // chữ tìm không đổi → giữ nguyên trang đang xem
     const t = window.setTimeout(() => {
       setQ(search.trim())
       setPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => window.clearTimeout(t)
-  }, [search])
+  }, [search, q])
 
   const key = JSON.stringify([tab, type, q, page, reload])
   useEffect(() => {
@@ -168,27 +169,8 @@ export default function AdminNotificationCenter({ user, onLogout, onNavigate, on
   const types = isBoss ? BOSS_TYPES : STAFF_TYPES
 
   return (
-    <AdminLayout page="notifications" user={user} onNavigate={onNavigate} onLogout={onLogout}>
-      <div className="mx-auto w-full max-w-[1440px] space-y-space-lg p-space-md lg:p-space-lg">
-        <div className="flex flex-col justify-between gap-space-md md:flex-row md:items-end">
-          <div>
-            <h1 className="text-headline-lg text-on-surface">Trung tâm thông báo</h1>
-            <p className="mt-1 text-body-sm text-on-surface-variant">
-              {isBoss ? 'Theo dõi cảnh báo, yêu cầu phê duyệt và hoạt động hệ thống của Điểm Hẹn.' : 'Thông báo dành cho tài khoản nhân viên của bạn.'}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-space-sm">
-            <button type="button" onClick={readAll} className="flex cursor-pointer items-center gap-1 rounded-lg bg-surface-container-lowest px-space-md py-2 text-body-sm font-semibold text-on-surface shadow-sm ring-1 ring-surface-container-high hover:bg-surface-container-low">
-              <Icon name="done_all" size={18} /> Đọc hết
-            </button>
-            {isBoss && (
-              <button type="button" onClick={cleanup} className="flex cursor-pointer items-center gap-1 rounded-lg bg-surface-container-lowest px-space-md py-2 text-body-sm font-semibold text-on-surface shadow-sm ring-1 ring-surface-container-high hover:bg-surface-container-low">
-                <Icon name="cleaning_services" size={18} /> Dọn dẹp thông báo cũ &gt; 30 ngày
-              </button>
-            )}
-          </div>
-        </div>
-
+    <AdminLayout page="notifications" user={user} title="Thông báo hệ thống" note={isBoss ? 'Cảnh báo và việc cần duyệt' : 'Thông báo dành cho tài khoản của bạn'} onNavigate={onNavigate} onLogout={onLogout}>
+      <div className="w-full space-y-space-md pb-space-xl">
         {notice && (
           <div role={notice.error ? 'alert' : 'status'} className={`flex items-center justify-between gap-space-sm rounded-xl px-space-md py-2.5 text-body-sm ${notice.error ? 'bg-error-container text-on-error-container' : 'bg-primary-fixed/60 text-on-surface'}`}>
             <span>{notice.text}</span>
@@ -211,7 +193,8 @@ export default function AdminNotificationCenter({ user, onLogout, onNavigate, on
 
         <div className="grid grid-cols-1 items-start gap-space-lg xl:grid-cols-12">
           <section aria-label="Danh sách thông báo" className="space-y-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm xl:col-span-8">
-            <div role="tablist" aria-label="Lọc theo trạng thái" className="flex flex-wrap gap-1 rounded-xl bg-surface-container p-1">
+            <div className="flex flex-wrap items-center gap-space-sm">
+<div role="tablist" aria-label="Lọc theo trạng thái" className="flex min-w-0 flex-1 flex-wrap gap-1 rounded-xl bg-surface-container p-1">
               {TABS.map((t) => (
                 <button
                   key={t.value}
@@ -228,6 +211,7 @@ export default function AdminNotificationCenter({ user, onLogout, onNavigate, on
                 </button>
               ))}
             </div>
+</div>
 
             <div className="flex flex-col gap-space-sm md:flex-row md:items-center">
               <label className="relative flex-1">
@@ -241,7 +225,17 @@ export default function AdminNotificationCenter({ user, onLogout, onNavigate, on
                   className="h-10 w-full rounded-lg bg-surface-container-low pr-space-md pl-10 text-body-sm focus:ring-1 focus:ring-primary focus:outline-none"
                 />
               </label>
-            </div>
+<div className="flex flex-wrap gap-space-sm">
+            <button type="button" onClick={readAll} className="flex cursor-pointer items-center gap-1 rounded-lg bg-surface-container-low px-space-md py-2 text-body-sm font-semibold text-on-surface shadow-sm ring-1 ring-surface-container-high hover:bg-surface-container-low">
+              <Icon name="done_all" size={18} /> Đọc hết
+            </button>
+            {isBoss && (
+              <button type="button" onClick={cleanup} className="flex cursor-pointer items-center gap-1 rounded-lg bg-surface-container-low px-space-md py-2 text-body-sm font-semibold text-on-surface shadow-sm ring-1 ring-surface-container-high hover:bg-surface-container-low">
+                <Icon name="cleaning_services" size={18} /> Dọn dẹp thông báo cũ &gt; 30 ngày
+              </button>
+            )}
+          </div>
+</div>
             <div role="group" aria-label="Lọc danh mục" className="flex flex-wrap gap-space-xs">
               {[null, ...types].map((t) => {
                 const active = type === t
@@ -323,7 +317,7 @@ export default function AdminNotificationCenter({ user, onLogout, onNavigate, on
               <section aria-label="Thao tác nhanh quản trị" className="space-y-space-sm rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
                 <div className="flex items-center justify-between">
                   <h2 className="text-headline-sm text-on-surface">Thao tác nhanh quản trị</h2>
-                  <span className="rounded bg-error-container px-2 py-0.5 text-label-badge text-on-error-container">BOSS ONLY</span>
+                  <span className="rounded bg-error-container px-2 py-0.5 text-label-badge text-on-error-container">Chủ quán</span>
                 </div>
                 <button type="button" onClick={() => onNavigate('pointApprovals')} className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-surface-container-low px-space-md py-space-sm text-left text-body-sm hover:bg-surface-container">
                   <span className="flex items-center gap-space-sm">
@@ -353,7 +347,7 @@ function Kpi({ label, value, icon, cls, onClick }: { label: string; value: numbe
     <Tag
       {...(onClick ? { type: 'button' as const, onClick } : {})}
       aria-label={`${label}: ${value}`}
-      className={`flex items-center gap-space-md rounded-2xl bg-surface-container-lowest p-space-md text-left shadow-sm ${onClick ? 'cursor-pointer hover:shadow-md' : ''}`}
+      className={`flex items-center gap-space-md rounded-2xl bg-surface-container-lowest p-space-md text-left shadow-sm ${onClick ? 'card-hover cursor-pointer' : ''}`}
     >
       <span className={`flex h-11 w-11 items-center justify-center rounded-xl ${cls}`}>
         <Icon name={icon} size={22} />

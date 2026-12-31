@@ -104,7 +104,7 @@ describe('CampaignDetail (M28)', () => {
     renderPage()
     const banner = await screen.findByRole('region', { name: 'Thông tin chiến dịch' })
     expect(within(banner).getByRole('heading', { level: 1 })).toHaveTextContent('Giờ Vàng Mùa Hè 2026')
-    expect(banner).toHaveTextContent('ĐANG MỞ (ACTIVE)')
+    expect(banner).toHaveTextContent('ĐANG MỞ')
     expect(banner).toHaveTextContent('MÃ: CMP-2026-001')
     expect(banner).toHaveTextContent('14:00 - 18:00 hàng ngày')
     expect(banner).toHaveTextContent('01/06/2026 – 30/06/2026')

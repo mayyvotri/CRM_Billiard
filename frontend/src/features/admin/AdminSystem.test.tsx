@@ -79,7 +79,7 @@ describe('AdminDashboard', () => {
     expect(onOpenStore).toHaveBeenCalledWith('s1')
     // Menu ADMIN: 4 mục hệ thống
     const nav = screen.getByRole('complementary', { name: 'Menu quản trị' })
-    for (const name of ['Tổng quan hệ thống', 'Quản lý quán & Chủ quán', 'Nhật ký hoạt động', 'Chính sách bảo mật']) {
+    for (const name of ['Tổng quan hệ thống', 'Quán & Chủ quán', 'Nhật ký hoạt động', 'Chính sách bảo mật']) {
       expect(within(nav).getByRole('button', { name })).toBeInTheDocument()
     }
     expect(within(nav).queryByRole('button', { name: 'Danh sách hội viên' })).not.toBeInTheDocument()
@@ -171,7 +171,7 @@ describe('AuditLogs', () => {
     const rows = within(await screen.findByRole('table')).getAllByRole('row')
     expect(rows).toHaveLength(3)
     expect(rows[1]).toHaveTextContent('Khoá quán')
-    expect(rows[1]).toHaveTextContent('status: ACTIVE → LOCKED')
+    expect(rows[1]).toHaveTextContent('Trạng thái: Đang hoạt động → Đang khoá')
     expect(rows[1]).toHaveTextContent('Lý do: Vi phạm')
     expect(rows[2]).toHaveTextContent('Đổi chính sách bảo mật')
     await user.selectOptions(screen.getByLabelText('Loại thao tác'), 'STORE_LOCK')

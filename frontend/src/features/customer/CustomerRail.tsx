@@ -1,7 +1,8 @@
 // Lucian UX/UI Prompt #040 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#040
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent } from 'react'
+import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react'
 import { Icon } from '../../components/Icon'
+import { arrivePage, slideTo, tapMenu } from '../../components/pageMotion'
 import { COMING_SOON } from './format'
 import './CustomerRail.css'
 
@@ -29,8 +30,8 @@ type Props<P extends string> = {
   onOpenProfile: () => void
 }
 
-let lastHighlightY: number | null = null // vị trí vệt sáng của màn trước
 let lastHovered = false // chuột đang nằm trên menu khi chuyển màn
+let lastScroll = 0 // menu dài phải cuộn: màn mới giữ đúng chỗ đang cuộn
 let lastOpenGroup: string | null | undefined // nhóm đang xổ ra (giữ qua các màn); undefined = theo màn đang mở
 const OPEN_DELAY_MS = 150 // rê chuột lướt ngang qua menu thì không mở (tránh nội dung bị bóp lại liên tục)
 
@@ -52,7 +53,18 @@ export default function CustomerRail<P extends string>({
     lastHovered = v
     setHoveredState(v)
   }
-  const wide = hovered
+  // Màn ≥ 1280px: menu mở sẵn, thu gọn bằng nút tròn (nhớ lựa chọn trên máy)
+  const [big, setBig] = useState(() => window.matchMedia?.('(min-width: 1280px)').matches ?? false)
+  const [folded, setFolded] = useState(() => localStorage.getItem('menuFolded') === '1')
+  useEffect(() => {
+    const mq = window.matchMedia?.('(min-width: 1280px)')
+    if (!mq?.addEventListener) return
+    const on = () => setBig(mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  const pinned = big && !folded
+  const wide = hovered || pinned
   const openTimer = useRef<number | null>(null)
   const cancelOpen = () => {
     if (openTimer.current !== null) window.clearTimeout(openTimer.current)
@@ -85,23 +97,31 @@ export default function CustomerRail<P extends string>({
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
   const activeIndex = items.findIndex((it) => it.page === page)
 
-  // Đặt vệt sáng: hiện ngay ở vị trí cũ, rồi trượt (transition .5s spring) tới mục đang chọn
+  // Đặt vệt sáng ở mục đang chọn (trượt từ mục cũ, xem components/pageMotion.ts)
   useLayoutEffect(() => {
     const hl = hlRef.current
     const target = itemRefs.current[activeIndex]?.parentElement
     if (!hl) return
     hl.style.visibility = activeIndex < 0 ? 'hidden' : 'visible'
     if (!target) return
-    const y = target.offsetTop
-    if (lastHighlightY !== null && lastHighlightY !== y) {
-      hl.classList.add('is-instant')
-      hl.style.setProperty('--y', `${lastHighlightY}px`)
-      void hl.offsetWidth // áp vị trí cũ trước khi bật lại transition
-      hl.classList.remove('is-instant')
-    }
-    hl.style.setProperty('--y', `${y}px`)
-    lastHighlightY = y
+    slideTo('rail', hl, target.offsetTop, 'Y')
   }, [activeIndex])
+
+  // Chế độ nhóm, menu mở sẵn: vệt sáng trượt giữa các mục con; cuộn sao cho mục đang chọn luôn nhìn thấy
+  const groupNavRef = useRef<HTMLUListElement>(null)
+  useLayoutEffect(() => {
+    const ul = groupNavRef.current
+    if (!ul || !pinned) return
+    ul.scrollTop = lastScroll
+    const btn = ul.querySelector<HTMLElement>('[aria-current="page"]')
+    const hl = hlRef.current
+    if (hl) hl.style.visibility = btn ? 'visible' : 'hidden'
+    if (!btn || !hl) return
+    slideTo('rail', hl, btn.offsetTop, 'Y')
+    if (btn.offsetTop < ul.scrollTop) ul.scrollTop = btn.offsetTop - 40
+    else if (btn.offsetTop + btn.offsetHeight > ul.scrollTop + ul.clientHeight) ul.scrollTop = btn.offsetTop + btn.offsetHeight - ul.clientHeight + 12
+  }, [page, pinned])
+  useLayoutEffect(arrivePage, [page])
 
   // Mũi tên lên/xuống chuyển giữa các mục (vòng tròn), như bản gốc
   function onKeyDown(i: number, e: KeyboardEvent<HTMLButtonElement>) {
@@ -121,13 +141,31 @@ export default function CustomerRail<P extends string>({
   // Hành động của 1 mục: có màn → chuyển màn; popup → hộp thoại; chưa có → "Sắp ra mắt"
   const actionOf = (item: RailItem<P>, current: boolean) =>
     item.page
-      ? { onClick: () => !current && onNavigate(item.page as P) }
+      ? {
+          onClick: (e: MouseEvent<HTMLButtonElement>) => {
+            if (current) return
+            if (pinned && hlRef.current) slideTo('rail', hlRef.current, e.currentTarget.offsetTop, 'Y')
+            tapMenu(e.currentTarget)
+            onNavigate(item.page as P)
+          },
+        }
       : item.popup
         ? { onClick: () => onComingSoon(item.label), 'aria-haspopup': 'dialog' as const }
         : COMING_SOON
 
   return (
-    <div className={`u040${wide ? ' is-wide' : ''}`}>
+    <div className={`u040${wide ? ' is-wide' : ''}${pinned ? ' is-pinned' : ''}`}>
+      <button
+        type="button"
+        className="u040-pin"
+        aria-label={folded ? 'Mở rộng menu' : 'Thu gọn menu'}
+        onClick={() => {
+          localStorage.setItem('menuFolded', folded ? '0' : '1')
+          setFolded(!folded)
+        }}
+      >
+        <Icon name={folded ? 'chevron_right' : 'chevron_left'} size={18} />
+      </button>
       <nav
         ref={navRef}
         className="u040-rail"
@@ -161,9 +199,10 @@ export default function CustomerRail<P extends string>({
           </span>
         </div>
         {groups ? (
-          <ul className="u040-nav is-grouped">
+          <ul ref={groupNavRef} className="u040-nav is-grouped" onScroll={(e) => (lastScroll = e.currentTarget.scrollTop)}>
+            <li ref={hlRef} className="u040-hl" role="presentation" />
             {groups.map((g, gi) => {
-              const open = wide && openGroup === g.title
+              const open = pinned || (wide && openGroup === g.title)
               const holdsActive = g.title === activeGroup
               const listId = 'u040-g-' + gi
               return (
@@ -177,7 +216,7 @@ export default function CustomerRail<P extends string>({
                     onKeyDown={(e) => onKeyDown(-1, e)}
                     onClick={() => toggleGroup(g.title)}
                   >
-                    <span className="u040-ic" aria-hidden="true">
+                    <span className="u040-ic" data-pop aria-hidden="true">
                       <Icon name={g.icon} size={22} filled={holdsActive} />
                     </span>
                     <span className="u040-lb">{g.title}</span>
@@ -200,7 +239,7 @@ export default function CustomerRail<P extends string>({
                               onKeyDown={(e) => onKeyDown(-1, e)}
                               {...actionOf(item, current)}
                             >
-                              <span className="u040-ic" aria-hidden="true">
+                              <span className="u040-ic" data-pop aria-hidden="true">
                                 <Icon name={item.icon} size={19} filled={current} />
                               </span>
                               <span className="u040-lb">{item.label}</span>
@@ -221,7 +260,16 @@ export default function CustomerRail<P extends string>({
               const current = item.page === page
               const target = item.page
               const action = target
-                ? { onClick: () => !current && onNavigate(target) }
+                ? {
+                    onClick: (e: MouseEvent<HTMLButtonElement>) => {
+                      if (current) return
+                      // Vệt sáng chạy ngay khi bấm, không đợi màn mới tải xong
+                      const li = e.currentTarget.parentElement
+                      if (hlRef.current && li) slideTo('rail', hlRef.current, li.offsetTop, 'Y')
+                      tapMenu(e.currentTarget)
+                      onNavigate(target)
+                    },
+                  }
                 : item.popup
                   ? { onClick: () => onComingSoon(item.label), 'aria-haspopup': 'dialog' as const }
                   : COMING_SOON
@@ -244,7 +292,7 @@ export default function CustomerRail<P extends string>({
                     onKeyDown={(e) => onKeyDown(i, e)}
                     {...action}
                   >
-                    <span className="u040-ic" aria-hidden="true">
+                    <span className="u040-ic" data-pop aria-hidden="true">
                       <Icon name={item.icon} size={22} filled={current} />
                     </span>
                     <span className="u040-lb">{item.label}</span>

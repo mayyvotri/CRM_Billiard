@@ -156,7 +156,7 @@ describe('RewardShop (M13: GET /rewards, POST /rewards/{id}/redeem, GET /me/rede
   it('thẻ hội viên: tên, hạng, mã, số dư thật; "Đã đổi tháng này"; số quà chờ nhận; menu đang chọn', async () => {
     setup()
     expect(screen.getByRole('status', { name: 'Đang tải đổi quà' })).toBeInTheDocument()
-    expect(await screen.findByRole('heading', { level: 1, name: 'Nguyễn Văn Minh' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Nguyễn Văn Minh' })).toBeInTheDocument()
     const hero = screen.getByRole('region', { name: 'Thẻ hội viên' })
     expect(hero).toHaveTextContent('Member')
     expect(hero).toHaveTextContent('Mã TV: KH000001')

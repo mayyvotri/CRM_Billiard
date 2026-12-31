@@ -1,4 +1,5 @@
 import * as attendanceService from '../services/attendance.service.js';
+import * as penaltyService from '../services/penalty.service.js';
 import { clientIp } from '../utils/clientIp.js';
 import { sendSuccess } from '../utils/response.js';
 
@@ -21,7 +22,33 @@ export async function myMonth(req, res) {
   return sendSuccess(res, await attendanceService.getMyMonth(req.user, req.validated.query));
 }
 export async function dayBoard(req, res) {
-  return sendSuccess(res, await attendanceService.getDayBoard(req.validated.query));
+  return sendSuccess(res, await attendanceService.getDayBoard(req.validated.query, new Date(), req.user));
+}
+// Bỏ ca
+export async function endForWalkout(req, res) {
+  return sendSuccess(res, await attendanceService.endForWalkout(req.validated.params.id, req.validated.body, ctx(req)));
+}
+export async function walkouts(req, res) {
+  return sendSuccess(res, await attendanceService.listWalkouts(req.validated.query, req.user));
+}
+export async function reviewWalkout(req, res) {
+  return sendSuccess(res, await attendanceService.reviewWalkout(req.validated.params.id, req.validated.body, ctx(req)));
+}
+// Phạt nhân viên
+export async function penalties(req, res) {
+  return sendSuccess(res, await penaltyService.listPenalties(req.validated.query, req.user));
+}
+export async function createPenalty(req, res) {
+  return sendSuccess(res, await penaltyService.createPenalty(req.validated.body, ctx(req)), { status: 201 });
+}
+export async function updatePenalty(req, res) {
+  return sendSuccess(res, await penaltyService.updatePenalty(req.validated.params.id, req.validated.body, ctx(req)));
+}
+export async function cancelPenalty(req, res) {
+  return sendSuccess(res, await penaltyService.cancelPenalty(req.validated.params.id, ctx(req)));
+}
+export async function undoWalkout(req, res) {
+  return sendSuccess(res, await attendanceService.undoWalkout(req.validated.params.id, ctx(req)));
 }
 export async function createCorrection(req, res) {
   return sendSuccess(res, await attendanceService.createCorrection(req.user, req.validated.body), { status: 201 });

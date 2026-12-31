@@ -107,8 +107,8 @@ export function SwapArea({ onLogout, onChanged, children }: { onLogout: () => vo
       <Notice text={notice} />
       <Banner msg={options.error ?? swaps.error} />
       {open.length > 0 && (
-        <section aria-label="Yêu cầu đổi ca" className="rounded-xl bg-surface-container-low px-space-md">
-          <ul className="divide-y divide-surface-container">
+        <section aria-label="Yêu cầu đổi ca">
+          <ul className="grid gap-space-sm lg:grid-cols-2 2xl:grid-cols-3 [&>li]:rounded-2xl [&>li]:bg-white/[0.07] [&>li]:p-space-md">
             {open.map((s) => (
               <MySwapRow key={s.id} s={s} onDone={done} onLogout={onLogout} />
             ))}
@@ -316,7 +316,7 @@ export function SwapReview({ onLogout, onPending, onChanged }: { onLogout: () =>
 
 const swapTitle = (s: Swap) => `${nameOf(s.requester)} ${s.targetShift ? 'đổi ca với' : 'nhường ca cho'} ${nameOf(s.target)}`
 
-function SwapDetail({ s, onClose, onDone, onLogout }: { s: Swap; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
+export function SwapDetail({ s, onClose, onDone, onLogout }: { s: Swap; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
   const { busy, error, setError, run } = useAction(onLogout)
   const [rejecting, setRejecting] = useState(false)
   const [note, setNote] = useState('')
@@ -448,7 +448,7 @@ export function DoubleReview({ onLogout, onPending, onChanged }: { onLogout: () 
   )
 }
 
-function DoubleDetail({ r, onClose, onDone, onLogout }: { r: DoubleRequest; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
+export function DoubleDetail({ r, onClose, onDone, onLogout }: { r: DoubleRequest; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
   const { busy, error, setError, run } = useAction(onLogout)
   const [rejecting, setRejecting] = useState(false)
   const [note, setNote] = useState('')

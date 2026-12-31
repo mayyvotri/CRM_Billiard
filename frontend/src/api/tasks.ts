@@ -32,13 +32,17 @@ export type TaskItem = {
   turned?: boolean // vốn là việc thưởng, quá hạn trên bảng nên thành bắt buộc
   closedAt: string | null
 }
-/** Lịch tuần: mỗi việc nằm ở 1 ô (ngày + ca mẫu, null = cả ngày) */
+/** Lịch tuần: mỗi việc nằm ở 1 ô (ngày + ca mẫu; null chỉ khi quán chưa có ca nào) */
 export type TaskSlot = { date: string; shiftTemplateId: string | null }
-/** Khu vực chọn lúc xếp: null = cả ca; bỏ trống = theo nhiệm vụ / giữ khu vực đang có */
-export type TaskPlace = TaskSlot & { positionId?: string | null }
+/** Giao việc: ô + nhân viên trong lịch làm của ca đó */
+export type TaskPlace = { date: string; shiftTemplateId: string; userIds: string[] }
 export type ListedTask = TaskItem & { templateId: string }
-export type WeekTask = TaskItem & { templateId: string; place: TaskSlot }
-export type TaskWeek = { weekStart: string; today: string; lastDate: string; shifts: { id: string; name: string; startTime: string; endTime: string | null }[]; tasks: WeekTask[]; unassigned: ListedTask[]; board: ListedTask[]; planned: Record<string, number> } // unassigned: việc thưởng quá hạn chờ phân · board: việc thưởng đang trên bảng · planned: nhiệm vụ → số lần đã xếp trong tuần
+/** Được giao mà hết ca chưa làm, không tính chỉ tiêu: absent = không vào ca, còn lại = thiếu người làm cùng */
+export type TaskDropped = { id: string; fullName: string | null; shiftName: string | null; shiftDate: string; absent: boolean }
+export type WeekTask = TaskItem & { templateId: string; place: TaskSlot; dropped?: TaskDropped[]; preview?: boolean; nobody?: boolean } // preview: việc mặc định của ngày chưa tới, chỉ xem trước · nobody: chưa có người thực hiện
+/** Người làm 1 ca của 1 ngày; ca trống thì không có dòng */
+export type TaskRoster = { date: string; shiftTemplateId: string; staff: { id: string; fullName: string | null; positionIds: string[] }[] }
+export type TaskWeek = { weekStart: string; today: string; lastDate: string; shifts: { id: string; name: string; startTime: string; endTime: string | null }[]; roster: TaskRoster[]; tasks: WeekTask[]; unassigned: ListedTask[]; board: ListedTask[] } // unassigned: việc thưởng quá hạn chờ giao · board: việc thưởng đang trên bảng
 /** myShifts: các ca của tôi dùng để nhận việc này được */
 export type MyTask = TaskItem & { myShifts: TaskShift[] }
 export type MyTasks = { mine: MyTask[]; mandatory: MyTask[]; available: MyTask[]; done: TaskItem[]; bonus: { month: string; amount: number; pending: number }; stats: TaskStat; rules: { maxPerDay: number; reportGraceHours: number } }
@@ -47,10 +51,12 @@ export type TaskStat = { done: number; missed: number; excused: number; rate: nu
 /** 1 kết quả trong ngày; userId null = việc bắt buộc hết hạn mà chưa xong (date = hạn) */
 export type TaskResult = { taskId: string; userId: string | null; date: string; name: string; shiftName: string | null; mandatory: boolean; state: 'DONE' | 'MISSED' | 'EXCUSED'; percent: number | null }
 export type TaskStats = { month: string; rows: (TaskStat & { id: string; fullName: string | null; bonus: number })[]; shifts: { name: string; done: number; missed: number; excused: number }[]; nobody: number; items: TaskResult[] }
-export type TaskTemplateInput = { name: string; description: string | null; mandatory: boolean; repeat: TaskRepeat; date: string | null; reward: number; needed: number; positionId: string | null; shiftTemplateId: string | null; times: number } // times: số lần phải xếp mỗi tuần (bắt buộc, theo lịch tuần)
-export type TaskTemplate = TaskTemplateInput & { id: string; plannedThisWeek?: number; positionName: string | null; shiftTemplateName: string | null }
+export type TaskTemplateInput = { name: string; description: string | null; mandatory: boolean; repeat: TaskRepeat; date: string | null; reward: number; needed: number; positionId: string | null; shiftTemplateId: string | null; shiftTemplateIds: string[] } // shiftTemplateIds: các ca của nhiệm vụ mặc định, rỗng = mọi ca
+/** Nhiệm vụ quản lý giao: TODO chưa giao / lần trước chưa xong, DOING đang giao, DONE đã xong; null = loại khác */
+export type TaskProgress = { state: 'TODO' | 'DOING' | 'DONE'; date: string | null }
+export type TaskTemplate = TaskTemplateInput & { id: string; progress?: TaskProgress | null; positionName: string | null; shiftTemplateName: string | null }
 export type TaskSettings = { maxPerDay: number; excludedIds: string[]; boardDays: number }
-export type TaskBoard = { open: TaskItem[]; closed: TaskItem[]; templates: TaskTemplate[]; settings: TaskSettings; staff: { id: string; fullName: string | null }[]; positions: Named[]; shiftTemplates: Named[]; unassigned?: number; rules: { mandatoryAfterDays: number } } // unassigned: số nhiệm vụ bắt buộc tuần này chưa phân
+export type TaskBoard = { open: TaskItem[]; closed: TaskItem[]; templates: TaskTemplate[]; settings: TaskSettings; staff: { id: string; fullName: string | null }[]; positions: Named[]; shiftTemplates: Named[]; unassigned?: number; rules: { mandatoryAfterDays: number } } // unassigned: số nhiệm vụ cần quản lý giao
 export type Candidates = (TaskShift & { staff: { id: string; fullName: string | null }[] })[]
 
 const call = async <T>(path: string, method?: 'POST' | 'PUT' | 'DELETE', body?: unknown) => (await apiRequest<T>(`/tasks${path}`, { method, body })).body.data

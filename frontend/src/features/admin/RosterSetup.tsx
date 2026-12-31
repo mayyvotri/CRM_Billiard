@@ -60,17 +60,12 @@ export default function RosterSetup({ user, onLogout, onNavigate }: Props) {
 
   return (
     // Không có mục riêng trong menu (30/12/2026): mở từ nút góc phải "Xếp lịch tuần", nên menu sáng ở mục đó
-    <AdminLayout page="rosterWeek" user={user} onNavigate={onNavigate} onLogout={onLogout}>
+    <AdminLayout page="rosterWeek" title="Thiết lập ca" note="Vị trí, giờ từng ca và số người cần theo từng thứ" user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
         <div>
-          <button type="button" onClick={() => onNavigate('rosterWeek')} className="mb-space-sm flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-3 py-1.5 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
+          <button type="button" onClick={() => onNavigate('rosterWeek')} className="on-photo flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-3 py-1.5 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
             <Icon name="arrow_back" size={18} /> Về Xếp lịch tuần
           </button>
-          <h1 className="text-headline-lg tracking-tight text-on-surface">Thiết lập ca</h1>
-          <p className="mt-1 max-w-3xl text-body-sm text-on-surface-variant">
-            Đặt vị trí làm việc, giờ từng ca và số người cần cho mỗi ca theo từng thứ. Lịch từng tuần (nhân viên đăng ký khi bạn mở, chỗ còn trống bạn xếp) tạo chỗ theo
-            thiết lập này.
-          </p>
         </div>
         <Banner msg={error} />
         {msg && (

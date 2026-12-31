@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import type { FormEvent } from 'react'
-import { approveAttendanceRequest, createCorrection, getAttendanceRequests, rejectAttendanceRequest } from '../../api/attendance'
-import type { Attendance, AttendanceRequest } from '../../api/attendance'
+import type { FormEvent, ReactNode } from 'react'
+import { approveAttendanceRequest, createCorrection, endForWalkout, getAttendanceRequests, getWalkouts, rejectAttendanceRequest, reviewWalkout, undoWalkout } from '../../api/attendance'
+import type { Attendance, AttendanceRequest, DayRow, Walkout } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
@@ -9,11 +9,12 @@ import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { Banner, CancelBtn, FieldError, Modal, ReviewCard } from '../admin/adminUi'
 import { genericError } from '../admin/adminUiUtils'
 import { fmtTime, vnDateKey } from '../customer/format'
-import { dayMonth, fmtDuration, fmtOvertime, fmtRange, vnToIso, weekdayOf } from './workFormat'
+import { addDays, dayMonth, fmtDuration, fmtOvertime, fmtRange, penaltyLabel, vnToIso, weekdayOf } from './workFormat'
 
 // Sửa công & tăng ca (22/12/2026):
 // - CorrectionDialog: nhân viên quên chấm tan ca → khai giờ về thật + lý do, chờ chủ quán duyệt.
 // - AttendanceReview: khối "Duyệt công" ở màn Lịch & Chấm công của chủ quán (đơn sửa công + tăng ca đang chờ): mỗi đơn 1 card, bấm vào mở chi tiết.
+// - WalkoutDialog + WalkoutReview (31/12/2026): cho nhân viên bỏ ca ra ca kèm phạt, và danh sách bỏ ca trong tháng để đánh giá.
 
 const inputCls = 'w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none'
 const vnClock = (iso: string) => new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(11, 16)
@@ -104,7 +105,7 @@ function describe(r: AttendanceRequest) {
   if (r.type === 'CORRECTION') {
     return { title: 'Sửa công (quên tan ca)', when, detail: `Vào ${a ? fmtTime(a.checkInAt) : '–'} · Xin ghi giờ về ${r.requestedCheckOutAt ? fmtTime(r.requestedCheckOutAt) : '–'}` }
   }
-  return { title: `Tăng ca ${fmtOvertime(r.minutes)}`, when, detail: `Vào ${a ? fmtTime(a.checkInAt) : '–'} · Ra ${a?.checkOutAt ? fmtTime(a.checkOutAt) : '–'} · Đã tính ${a ? fmtDuration(a.workedMinutes) : '–'} trong ca` }
+  return { title: `Tăng ca ${fmtOvertime(r.minutes)}`, when, detail: `Vào ${a ? fmtTime(a.checkInAt) : '–'} · Ra ${a?.checkOutAt ? fmtTime(a.checkOutAt) : '–'} · Đã tính ${a ? fmtDuration(a.workedMinutes) : '–'} trong ca${a?.relievedAt ? ` · Có người vào thay lúc ${fmtTime(a.relievedAt)}` : ''}` }
 }
 
 // meId: người đang xem (quản lý) → đơn của chính mình không có nút duyệt (máy chủ cũng chặn)
@@ -132,7 +133,7 @@ export function AttendanceReview({ meId, onLogout, onPending, onChanged }: Revie
             </span>
           )}
         </div>
-        <p className="text-caption text-on-surface-variant">Giờ công chỉ tính trong khung ca (tới giờ kết thúc + 15 phút). Tăng ca, sửa công và vào ca đột xuất chỉ được tính khi chủ quán hoặc quản lý duyệt.</p>
+        <p className="text-caption text-on-surface-variant">Giờ công chỉ tính trong khung ca (tới giờ kết thúc, hoặc lúc có người vào thay, cộng 15 phút). Ở lại thêm có lý do, sửa công và vào ca đột xuất chỉ được tính khi chủ quán hoặc quản lý duyệt.</p>
         <Banner msg={error} />
         {notice && (
           <p role="status" className="rounded-xl bg-emerald-500/15 px-space-md py-2 text-body-sm text-on-surface">
@@ -257,6 +258,272 @@ function RequestDetail({ r, mine, onClose, onDone, onLogout }: { r: AttendanceRe
         <p role="alert" className="text-caption text-error">
           {err}
         </p>
+      )}
+    </Modal>
+  )
+}
+
+// ---------------- Bỏ ca (31/12/2026) ----------------
+
+/** Gửi 1 thao tác trong hộp thoại: khoá nút, hiện lỗi, hết phiên thì đăng xuất */
+function useSend(onLogout: () => void) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  async function send(fn: () => Promise<unknown>, onOk: () => void) {
+    setBusy(true)
+    setError(null)
+    try {
+      await fn()
+      onOk()
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'UNAUTHENTICATED') {
+        clearTokens()
+        onLogout()
+        return
+      }
+      setError(genericError(err))
+      setBusy(false)
+    }
+  }
+  return { busy, error, send }
+}
+const parseMoney = (s: string) => (/^\d+$/.test(s.trim()) ? Number(s) : null)
+/** Giờ HH:mm đầu tiên kể từ lúc vào ca (ca khuya qua 0h thì là ngày hôm sau). Màn hình chỉ chọn tới phút nên cho lệch dưới 1 phút. */
+function afterCheckIn(checkInAt: string, time: string) {
+  const day = vnDateKey(checkInAt)
+  const iso = vnToIso(day, time)
+  return Date.parse(iso) > Date.parse(checkInAt) - 60_000 ? iso : vnToIso(addDays(day, 1), time)
+}
+
+/** Nhân viên bỏ ca → cho ra ca từ lúc rời đi, phạt ngay hoặc đánh dấu để cuối tháng đánh giá. */
+export function WalkoutDialog({ row, onClose, onDone, onLogout }: { row: DayRow; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
+  const name = row.staff.fullName ?? 'Nhân viên'
+  const working = row.status === 'WORKING'
+  const [start] = useState(() => (working ? vnClock(new Date().toISOString()) : ''))
+  const [time, setTime] = useState(start)
+  const [reason, setReason] = useState('')
+  const [now, setNow] = useState(false) // phạt ngay
+  const [money, setMoney] = useState('')
+  const [errors, setErrors] = useState<{ time?: string; reason?: string; money?: string }>({})
+  const { busy, error, send } = useSend(onLogout)
+
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    const next: typeof errors = {}
+    // Giữ nguyên giờ mặc định = bây giờ: để máy chủ lấy giờ của nó
+    const leftAt = working && time === start ? undefined : /^\d{2}:\d{2}$/.test(time) ? afterCheckIn(row.checkInAt!, time) : null
+    if (leftAt === null) next.time = 'Chọn giờ nhân viên rời đi.'
+    else if (leftAt && Date.parse(leftAt) > Date.now()) next.time = `Giờ rời đi phải từ lúc vào ca (${fmtTime(row.checkInAt!)}) tới bây giờ.`
+    if (reason.trim().length < 3) next.reason = 'Ghi lý do (tối thiểu 3 ký tự).'
+    const penalty = now ? parseMoney(money) : null
+    if (now && !penalty) next.money = 'Nhập số tiền phạt (số nguyên, lớn hơn 0).'
+    setErrors(next)
+    if (Object.keys(next).length) return
+    void send(
+      () => endForWalkout(row.attendanceId!, { ...(leftAt ? { leftAt } : {}), reason: reason.trim(), penalty }),
+      () => onDone(`Đã cho ${name} ra ca. ${penalty === null ? 'Cuối tháng đánh giá mức phạt ở Quản lý chấm công, mục "Bỏ ca".' : `${penaltyLabel(penalty)}, tự trừ vào lương tháng.`}`),
+    )
+  }
+  const choice = (value: boolean, title: string, hint: string) => (
+    <label className={`flex cursor-pointer items-start gap-space-sm rounded-xl p-space-sm ring-1 ${now === value ? 'ring-2 ring-primary' : 'ring-surface-container-highest'}`}>
+      <input type="radio" name="walkout-penalty" checked={now === value} onChange={() => setNow(value)} className="mt-1 h-4 w-4" />
+      <span className="text-body-sm text-on-surface">
+        {title}
+        <span className="block text-caption text-on-surface-variant">{hint}</span>
+      </span>
+    </label>
+  )
+  return (
+    <Modal
+      title={`Cho ${name} ra ca`}
+      subtitle={[row.shiftName, row.area, `vào ${fmtTime(row.checkInAt!)}`].filter(Boolean).join(' · ')}
+      icon="person_off"
+      iconCls="bg-error-container text-on-error-container"
+      onClose={onClose}
+      onSubmit={submit}
+      footer={
+        <>
+          <CancelBtn onClose={onClose} />
+          <button type="submit" disabled={busy} className="cursor-pointer rounded-lg bg-error px-4 py-2 text-body-sm font-semibold text-on-error disabled:cursor-wait disabled:opacity-60">
+            {busy ? 'Đang lưu…' : 'Cho ra ca'}
+          </button>
+        </>
+      }
+    >
+      <Banner msg={error} />
+      <p className="text-body-sm text-on-surface-variant">Dùng khi nhân viên bỏ ca. Giờ công chỉ tính tới lúc rời đi; nhân viên và chủ quán nhận được thông báo.</p>
+      <label className="block space-y-1 text-body-sm font-semibold text-on-surface">
+        Rời đi lúc
+        <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-describedby="walkout-time-err" className={inputCls} />
+      </label>
+      <FieldError id="walkout-time-err" msg={errors.time} />
+      <label className="block space-y-1 text-body-sm font-semibold text-on-surface">
+        Lý do
+        <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={300} placeholder="Vd: không có ở quán từ 19:00, gọi không nghe máy" aria-describedby="walkout-reason-err" className={inputCls} />
+      </label>
+      <FieldError id="walkout-reason-err" msg={errors.reason} />
+      <fieldset className="space-y-space-xs">
+        <legend className="mb-1 text-body-sm font-semibold text-on-surface">Mức phạt</legend>
+        {choice(false, 'Đánh dấu, cuối tháng đánh giá', 'Chưa trừ tiền. Nằm trong danh sách "Bỏ ca" để xem lại.')}
+        {choice(true, 'Phạt ngay', 'Tự trừ vào cột PHẠT của bảng lương, vẫn sửa được tới khi chốt lương.')}
+      </fieldset>
+      {now && (
+        <label className="block space-y-1 text-body-sm font-semibold text-on-surface">
+          Tiền phạt (đ)
+          <input type="number" inputMode="numeric" min={0} step={1000} value={money} onChange={(e) => setMoney(e.target.value)} aria-describedby="walkout-money-err" className={inputCls} />
+        </label>
+      )}
+      <FieldError id="walkout-money-err" msg={errors.money} />
+    </Modal>
+  )
+}
+
+const pill = (text: string, warn = false) => <span className={`rounded-full px-2 py-0.5 text-caption font-semibold ${warn ? 'bg-tertiary-fixed text-on-tertiary-fixed-variant' : 'bg-surface-container-high text-on-surface'}`}>{text}</span>
+
+/** Danh sách bỏ ca trong tháng (nằm trong tab "Phạt", Penalties.tsx giữ tháng đang xem): chưa đánh giá lên trước, kèm số lần của từng người. onPending: số lần chưa đánh giá của tháng này. */
+export function WalkoutReview({ month, onLogout, onPending }: { month?: string; onLogout: () => void; onPending?: (n: number) => void }) {
+  const { data, error, reload } = useLoad(`walkouts-${month ?? 'now'}`, (s) => getWalkouts(month, s), onLogout)
+  useSocketEvent('attendance:changed', reload)
+  useEffect(() => {
+    if (data && month === undefined) onPending?.(data.pending)
+  }, [data, month, onPending])
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const items = data?.items ?? []
+  const opened = items.find((x) => x.id === openId)
+  const times = new Map<string, number>()
+  for (const x of items) times.set(x.staff.id, (times.get(x.staff.id) ?? 0) + 1)
+  return (
+    <>
+      <section aria-label="Bỏ ca" className="space-y-space-sm rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-space-sm">
+          <h2 className="flex items-center gap-space-sm text-headline-sm text-on-surface">
+            Bỏ ca {data && pill(data.pending ? `${data.pending} chưa đánh giá` : 'Đã đánh giá hết', data.pending > 0)}
+          </h2>
+        </div>
+        <p className="text-caption text-on-surface-variant">Bấm vào từng lần để đặt mức phạt.</p>
+        <Banner msg={error} />
+        {notice && (
+          <p role="status" className="rounded-xl bg-emerald-500/15 px-space-md py-2 text-body-sm text-on-surface">
+            {notice}
+          </p>
+        )}
+        {!data && !error && <p className="text-body-sm text-on-surface-variant">Đang tải…</p>}
+        {data && items.length === 0 && <p className="rounded-xl bg-surface-container-low p-space-md text-center text-body-sm text-on-surface-variant">Tháng này không có ai bỏ ca.</p>}
+        <ul className="grid gap-space-sm sm:grid-cols-2 xl:grid-cols-3">
+          {items.map((x) => (
+            <ReviewCard
+              key={x.id}
+              name={x.staff.fullName ?? 'Nhân viên'}
+              label={`Xem chi tiết: Bỏ ca của ${x.staff.fullName ?? 'Nhân viên'} ngày ${dayMonth(x.workDate)}`}
+              lines={[`${weekdayOf(x.workDate)}, ${dayMonth(x.workDate)} · ${x.shiftName ?? 'Ngoài lịch'}`, `Rời đi ${x.leftAt ? fmtTime(x.leftAt) : '–'} · ${x.reason}`]}
+              tags={
+                <>
+                  {pill(penaltyLabel(x.penalty), x.penalty === null)}
+                  {times.get(x.staff.id)! > 1 && pill(`${times.get(x.staff.id)} lần trong tháng`)}
+                </>
+              }
+              onOpen={() => {
+                setNotice(null)
+                setOpenId(x.id)
+              }}
+            />
+          ))}
+        </ul>
+      </section>
+      {opened && (
+        <WalkoutDetail
+          key={opened.id}
+          x={opened}
+          times={times.get(opened.staff.id) ?? 1}
+          onLogout={onLogout}
+          onClose={() => setOpenId(null)}
+          onDone={(text) => {
+            setNotice(text)
+            setOpenId(null)
+            reload()
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+function WalkoutDetail({ x, times, onClose, onDone, onLogout }: { x: Walkout; times: number; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
+  const name = x.staff.fullName ?? 'Nhân viên'
+  const [money, setMoney] = useState(x.penalty === null ? '' : String(x.penalty))
+  const [note, setNote] = useState(x.note)
+  const [undoing, setUndoing] = useState(false)
+  const [bad, setBad] = useState<string | undefined>()
+  const { busy, error, send } = useSend(onLogout)
+  const line = (label: string, value: ReactNode) => (
+    <p className="text-body-sm text-on-surface">
+      <span className="text-on-surface-variant">{label}:</span> {value}
+    </p>
+  )
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    if (!x.canEdit || busy) return
+    const penalty = parseMoney(money)
+    if (penalty === null) return setBad('Nhập số tiền phạt, 0 nếu không phạt.')
+    setBad(undefined)
+    void send(() => reviewWalkout(x.id, { penalty, note: note.trim() }), () => onDone(`Đã đánh giá lần bỏ ca của ${name}: ${penaltyLabel(penalty).toLowerCase()}.`))
+  }
+  return (
+    <Modal
+      title={`Bỏ ca của ${name}`}
+      subtitle={`${weekdayOf(x.workDate)}, ${dayMonth(x.workDate)} · ${x.shiftName ?? 'Ngoài lịch'} ${x.plannedStartAt ? fmtRange(x.plannedStartAt, x.plannedEndAt) : ''}`}
+      icon="person_off"
+      iconCls="bg-error-container text-on-error-container"
+      onClose={onClose}
+      onSubmit={submit}
+      footer={
+        <>
+          <CancelBtn onClose={onClose} label="Đóng" />
+          {x.canEdit && (
+            <button type="submit" disabled={busy} className="cursor-pointer rounded-lg bg-primary px-4 py-2 text-body-sm font-semibold text-on-primary disabled:cursor-wait disabled:opacity-60">
+              Lưu đánh giá
+            </button>
+          )}
+        </>
+      }
+    >
+      <Banner msg={error} />
+      <div className="space-y-space-xs">
+        {line('Vào ca', fmtTime(x.checkInAt))}
+        {line('Rời đi', `${x.leftAt ? fmtTime(x.leftAt) : '–'}${x.earlyMinutes ? ` (sớm ${fmtOvertime(x.earlyMinutes)})` : ''}`)}
+        {line('Giờ công tính', fmtDuration(x.workedMinutes))}
+        {line('Lý do', x.reason)}
+        {line('Người ghi', `${x.markedBy ?? '–'}, ${fmtTime(x.markedAt)} ${dayMonth(vnDateKey(x.markedAt))}`)}
+        {x.reviewedAt && line('Đánh giá', `${penaltyLabel(x.penalty)}, bởi ${x.reviewedBy ?? '–'}`)}
+        {line('Số lần bỏ ca trong tháng', times)}
+      </div>
+      {x.canEdit ? (
+        <>
+          <label className="block space-y-1 text-body-sm font-semibold text-on-surface">
+            Tiền phạt (đ), 0 = không phạt
+            <input type="number" inputMode="numeric" min={0} step={1000} value={money} onChange={(e) => setMoney(e.target.value)} aria-describedby="walkout-review-err" className={inputCls} />
+          </label>
+          <FieldError id="walkout-review-err" msg={bad} />
+          <label className="block space-y-1 text-body-sm font-semibold text-on-surface">
+            Ghi chú
+            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Vd: đã nhắc nhở lần 2" className={inputCls} />
+          </label>
+          {undoing ? (
+            <div className="space-y-space-xs rounded-xl bg-surface-container-low p-space-sm">
+              <p className="text-body-sm text-on-surface">Bỏ ghi nhận này? Nhân viên trở lại "Đang làm", nếu ca đã quá 16 giờ thì thành "Quên tan ca".</p>
+              <button type="button" disabled={busy} onClick={() => void send(() => undoWalkout(x.id), () => onDone(`Đã bỏ ghi nhận bỏ ca của ${name}.`))} className="cursor-pointer rounded-lg bg-error px-3 py-1.5 text-body-sm font-semibold text-on-error disabled:opacity-60">
+                Xác nhận bỏ
+              </button>
+            </div>
+          ) : (
+            <button type="button" onClick={() => setUndoing(true)} className="cursor-pointer text-body-sm font-semibold text-primary hover:underline">
+              Đánh dấu nhầm?
+            </button>
+          )}
+        </>
+      ) : (
+        <p className="text-caption text-on-surface-variant">Bạn chỉ xem được lần này.</p>
       )}
     </Modal>
   )

@@ -48,7 +48,9 @@ const Urgent = () => <span className={`${pill} ${bad}`}>Báo gấp</span>
 
 // ---------------- Nhân viên ----------------
 
-export function LatePanel({ onLogout }: { onLogout: () => void }) {
+/** limit: chỉ hiện chừng này đơn, còn lại bấm "Xem thêm" (Dashboard) */
+export function LatePanel({ onLogout, limit }: { onLogout: () => void; limit?: number }) {
+  const [showAll, setShowAll] = useState(false)
   const { data, error, reload } = useLoad('myLate', getMyLate, onLogout)
   useSocketEvent('roster:changed', reload)
   const [asking, setAsking] = useState(false)
@@ -58,6 +60,7 @@ export function LatePanel({ onLogout }: { onLogout: () => void }) {
   // Đơn đang theo dõi + 2 đơn đã xong gần nhất
   const live = data.items.filter((r) => (r.status === 'PENDING' || r.status === 'APPROVED') && !r.arrivedAt && Date.parse(r.arriveAt) > dayAgo)
   const old = data.items.filter((r) => !live.includes(r)).slice(0, 2)
+  const rows = [...live, ...old]
   if (!data.shifts.length && !live.length && !data.support.length && !notice) return null
   const done = (text: string) => {
     setNotice(text)
@@ -89,10 +92,15 @@ export function LatePanel({ onLogout }: { onLogout: () => void }) {
       ))}
       {!live.length && !old.length && !data.support.length && <p className="text-body-sm text-on-surface-variant">Có việc bận thì gửi đơn trước giờ vào ca ít nhất {data.rules.noticeHours} tiếng để quản lý kịp xếp người.</p>}
       <ul className="divide-y divide-surface-container">
-        {[...live, ...old].map((r) => (
+        {rows.slice(0, showAll ? undefined : limit).map((r) => (
           <MyLateRow key={r.id} r={r} live={live.includes(r)} onDone={done} onLogout={onLogout} />
         ))}
       </ul>
+      {!!limit && !showAll && rows.length > limit && (
+        <button type="button" onClick={() => setShowAll(true)} className="cursor-pointer text-body-sm font-semibold text-primary hover:underline">
+          Xem thêm {rows.length - limit} đơn
+        </button>
+      )}
       {asking && <LateDialog data={data} onClose={() => setAsking(false)} onDone={done} onLogout={onLogout} />}
     </section>
   )
@@ -119,7 +127,7 @@ function MyLateRow({ r, live, onDone, onLogout }: { r: LateRequest; live: boolea
       {r.reviewNote && <p className="text-caption text-on-surface">Ghi chú: {r.reviewNote}</p>}
       <Banner msg={error} />
       {canCancel && (
-        <button type="button" disabled={busy} onClick={() => void run(() => cancelLate(r.id), () => onDone('Đã rút đơn. Bạn đi làm đúng giờ như lịch.'))} className={plain}>
+        <button type="button" disabled={busy} onClick={() => void run(() => cancelLate(r.id), () => onDone('Đã rút đơn. Bạn đi làm đúng giờ như lịch.'))} className="min-h-9 cursor-pointer text-caption font-semibold text-primary underline-offset-2 hover:underline disabled:opacity-60">
           Rút đơn, đến đúng giờ
         </button>
       )}
@@ -201,7 +209,8 @@ function LateDialog({ data, onClose, onDone, onLogout }: { data: MyLate; onClose
 
 // ---------------- Quản lý / chủ quán ----------------
 
-const needsAction = (r: LateRequest) => !r.mine && (r.status === 'PENDING' || (!r.cover && !r.settled))
+// eslint-disable-next-line react/only-export-components
+export const needsAction = (r: LateRequest) => !r.mine && (r.status === 'PENDING' || (!r.cover && !r.settled))
 
 // Không có đơn nào thì không hiện gì. onPending: báo số đơn còn phải xử lý
 export function LateReview({ onLogout, onPending }: { onLogout: () => void; onPending?: (n: number) => void }) {
@@ -285,7 +294,7 @@ const ASK: Record<Ask, { label: string; confirm: string }> = {
 }
 
 // Chi tiết 1 đơn. Xử lý xong thì đóng; riêng "Duyệt" giữ mở để chọn luôn người ở lại
-function LateDetail({ r, onClose, onDone, onLogout }: { r: LateReviewItem; onClose: () => void; onDone: (text: string, keepOpen?: boolean) => void; onLogout: () => void }) {
+export function LateDetail({ r, onClose, onDone, onLogout }: { r: LateReviewItem; onClose: () => void; onDone: (text: string, keepOpen?: boolean) => void; onLogout: () => void }) {
   const { busy, error, setError, run } = useAction(onLogout)
   const [picked, setPicked] = useState('')
   const [changing, setChanging] = useState(false)

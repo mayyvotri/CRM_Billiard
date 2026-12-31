@@ -144,6 +144,59 @@ describe('Dashboard Nhân viên', () => {
     expect(within(hero).queryByRole('button')).not.toBeInTheDocument()
   })
 
+  it('vào ca: phải chọn thay ai hoặc "Không thay ai"; người đó vừa tan ca → báo lỗi, tải lại danh sách', async () => {
+    const opt = (attendanceId: string, fullName: string) => ({ attendanceId, fullName, shiftName: 'Ca sáng', area: 'Quầy', plannedEndAt: '2026-12-21T09:00:00.000Z' })
+    today = { reliefOptions: [opt('b1', 'Nhân viên 1'), opt('b2', 'Võ Phát')] }
+    const sent: unknown[] = []
+    server.use(
+      http.post('/api/v1/attendance/clock', async ({ request }) => {
+        sent.push(await request.json())
+        if (sent.length > 1) return ok(record({ status: 'OPEN', checkOutAt: null }))
+        today = { reliefOptions: [opt('b2', 'Võ Phát')] }
+        return HttpResponse.json({ success: false, error: { code: 'INVALID_STATE', message: 'Người này vừa tan ca', details: [{ reason: 'RELIEF_GONE' }] } }, { status: 409 })
+      }),
+    )
+    const { user } = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Vào ca' }))
+    const dlg = screen.getByRole('dialog', { name: 'Vào ca' })
+    await user.click(within(dlg).getByRole('button', { name: 'Xác nhận vào ca' }))
+    expect(within(dlg).getByText(/Chọn người bạn vào thay/)).toBeInTheDocument()
+    expect(sent).toEqual([])
+    const first = within(dlg).getByRole('radio', { name: /Nhân viên 1/ })
+    expect(first.closest('label')).toHaveTextContent('Ca sáng · Quầy · hết ca 16:00')
+    await user.click(first)
+    await user.click(within(dlg).getByRole('button', { name: 'Xác nhận vào ca' }))
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('Người này vừa tan ca')
+    await waitFor(() => expect(within(dlg).queryByRole('radio', { name: /Nhân viên 1/ })).not.toBeInTheDocument())
+    await user.click(within(dlg).getByRole('radio', { name: 'Không thay ai' }))
+    await user.click(within(dlg).getByRole('button', { name: 'Thử lại' }))
+    expect(await screen.findByText(/Đã vào ca lúc/)).toBeInTheDocument()
+    expect(sent).toEqual([{ action: 'IN', relieves: 'b1' }, { action: 'IN' }])
+  })
+
+  it('tan ca trễ hơn giờ tính công: ghi lý do thì gửi quản lý; còn trong giờ thì không hỏi', async () => {
+    const until = new Date(Date.now() - 40 * 60_000).toISOString()
+    current = record({ status: 'OPEN', checkOutAt: null, payUntil: until, relievedAt: until })
+    today = { relievedBy: 'Nhân viên 2' }
+    let sent: unknown
+    server.use(http.post('/api/v1/attendance/clock', async ({ request }) => ((sent = await request.json()), ok(record({ overtimeMinutes: 40, payUntil: until, flags: ['OVERTIME_PENDING'] })))))
+    const { user } = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Tan ca' }))
+    expect(screen.getByRole('region', { name: 'Chấm công hôm nay' })).toHaveTextContent('Nhân viên 2 đã vào thay bạn')
+    const dlg = screen.getByRole('dialog', { name: 'Tan ca' })
+    expect(dlg).toHaveTextContent('Để trống: không tính phần đó.')
+    await user.type(within(dlg).getByLabelText(/Ở lại trễ hơn vì sao/), 'Khách đông')
+    await user.click(within(dlg).getByRole('button', { name: 'Xác nhận tan ca' }))
+    expect(await screen.findByText(/Đã gửi quản lý duyệt thêm 40 phút ở lại/)).toBeInTheDocument()
+    expect(sent).toEqual({ action: 'OUT', reason: 'Khách đông' })
+    cleanup()
+    current = record({ status: 'OPEN', checkOutAt: null, payUntil: new Date(Date.now() + 3_600_000).toISOString() })
+    today = {}
+    const again = renderPage()
+    await again.user.click(await screen.findByRole('button', { name: 'Tan ca' }))
+    expect(screen.queryByLabelText(/Ở lại trễ hơn/)).not.toBeInTheDocument()
+  })
+
   it('không có ca nhưng đang làm → vẫn tan ca được', async () => {
     today = { canCheckIn: false }
     current = record({ status: 'OPEN', checkOutAt: null })

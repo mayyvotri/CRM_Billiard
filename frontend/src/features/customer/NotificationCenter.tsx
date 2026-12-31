@@ -97,12 +97,13 @@ export default function NotificationCenter({ onLogout, onNavigate }: Props) {
 
   // Gõ tìm kiếm → chờ 300ms rồi mới gọi API
   useEffect(() => {
+    if (searchText.trim() === q) return
     const timer = setTimeout(() => {
       setQ(searchText.trim())
       setPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [searchText])
+  }, [searchText, q])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -183,34 +184,6 @@ export default function NotificationCenter({ onLogout, onNavigate }: Props) {
         </div>
       )}
 
-      {/* Tiêu đề */}
-      <div className="mb-space-lg flex flex-col gap-space-xs">
-        <div className="flex items-center gap-2 text-caption text-on-surface-variant">
-          <button type="button" onClick={() => onNavigate('home')} className="cursor-pointer hover:text-primary">
-            Trang chủ
-          </button>
-          <Icon name="chevron_right" size={14} />
-          <span className="font-semibold text-primary">Trung tâm thông báo</span>
-        </div>
-        <div className="flex flex-col justify-between gap-space-md pt-1 md:flex-row md:items-end">
-          <div>
-            <h1 className="text-headline-xl-mobile text-on-surface md:text-headline-lg md:font-bold">Trung Tâm Thông Báo</h1>
-            <p className="mt-1 max-w-3xl text-body-sm text-on-surface-variant">
-              Theo dõi biến động điểm thưởng, voucher, quà tặng và chương trình ưu đãi của bạn tại Điểm Hẹn.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => act(markAllNotificationsRead)}
-            disabled={!counts || counts.unread === 0}
-            className="flex h-10 shrink-0 cursor-pointer items-center gap-space-xs self-start rounded-lg bg-surface-container-lowest px-space-md text-body-sm-medium text-on-surface shadow-sm transition-all hover:bg-surface-container disabled:cursor-not-allowed disabled:opacity-50 md:self-auto"
-          >
-            <Icon name="done_all" size={18} className="text-outline" />
-            Đọc tất cả
-          </button>
-        </div>
-      </div>
-
       {actionError && (
         <div role="alert" className="animate-slide-down mb-space-md rounded-xl bg-error-container px-space-md py-space-sm text-body-sm text-on-error-container">
           {actionError}
@@ -219,6 +192,7 @@ export default function NotificationCenter({ onLogout, onNavigate }: Props) {
 
       {/* Bộ lọc */}
       <div className="mb-space-lg flex flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
+        <div className="flex flex-col justify-between gap-space-sm sm:flex-row sm:items-center">
         <div role="tablist" aria-label="Trạng thái thông báo" className="flex w-full items-center gap-1 overflow-x-auto rounded-xl bg-surface-container-low p-1 sm:w-fit">
           {TABS.map((t) => {
             const active = tab === t.value
@@ -249,6 +223,16 @@ export default function NotificationCenter({ onLogout, onNavigate }: Props) {
               </button>
             )
           })}
+        </div>
+          <button
+            type="button"
+            onClick={() => act(markAllNotificationsRead)}
+            disabled={!counts || counts.unread === 0}
+            className="flex h-10 shrink-0 cursor-pointer items-center gap-space-xs self-start rounded-lg bg-surface-container-low px-space-md text-body-sm-medium text-on-surface shadow-sm transition-all hover:bg-surface-container disabled:cursor-not-allowed disabled:opacity-50 md:self-auto"
+          >
+            <Icon name="done_all" size={18} className="text-outline" />
+            Đọc tất cả
+          </button>
         </div>
 
         <div role="group" aria-label="Nhóm thông báo" className="flex items-center gap-2 overflow-x-auto pb-1">

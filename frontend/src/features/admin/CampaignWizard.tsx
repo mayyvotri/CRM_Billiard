@@ -380,12 +380,11 @@ export default function CampaignWizard({ user, campaignId = null, onLogout, onNa
   }
 
   return (
-    <AdminLayout page="campaigns" user={user} onNavigate={onNavigate} onLogout={logout}>
+    <AdminLayout page="campaigns" user={user} title={title} note="Voucher & Chiến dịch" onNavigate={onNavigate} onLogout={logout}>
       <div className="flex w-full flex-col space-y-space-lg pb-space-xl">
         {/* Tiêu đề */}
-        <div className="flex flex-col justify-between gap-space-sm md:flex-row md:items-center">
-          <div>
-            <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 text-caption text-on-surface-variant">
+        <div className="flex flex-wrap items-center justify-between gap-space-sm">
+<nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 on-photo text-caption text-on-surface-variant">
               <span>Loyalty &amp; Ưu đãi</span>
               <Icon name="chevron_right" size={14} />
               <button type="button" onClick={() => onNavigate('campaigns')} className="cursor-pointer hover:text-primary">
@@ -394,16 +393,9 @@ export default function CampaignWizard({ user, campaignId = null, onLogout, onNa
               <Icon name="chevron_right" size={14} />
               <span className="text-label-badge text-on-surface">{editingPublished ? 'Chỉnh sửa chiến dịch' : 'Tạo chiến dịch mới'}</span>
             </nav>
-            <div className="mt-1 flex flex-wrap items-center gap-3">
-              <h1 className="text-headline-lg font-bold tracking-tight text-primary">{title}</h1>
-              <span className="flex items-center gap-1 rounded-full bg-surface-container-high px-2.5 py-0.5 text-label-badge text-tertiary">
-                <span className="h-1.5 w-1.5 rounded-full bg-tertiary" /> UC-40 / UC-41 / UC-42
-              </span>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+<div className="flex flex-wrap items-center gap-2">
             {!editingPublished && (
-              <span role="status" className="flex items-center gap-1 text-caption text-outline">
+              <span role="status" className="flex items-center gap-1 on-photo text-caption text-on-surface">
                 <Icon name={saving ? 'sync' : 'cloud_done'} size={16} className="text-primary-container" />
                 {saving ? 'Đang lưu nháp...' : savedAt ? `Tự động lưu nháp ${clock(savedAt)}` : 'Chưa lưu nháp'}
               </span>
@@ -412,7 +404,7 @@ export default function CampaignWizard({ user, campaignId = null, onLogout, onNa
               <Icon name="history" size={18} /> Lịch sử bản nháp
             </button>
           </div>
-        </div>
+</div>
 
         {campaign?.audience === 'CUSTOMER_LIST' && (
           <div role="note" className="flex items-center gap-2 rounded-xl bg-tertiary-fixed/50 p-3 text-body-sm text-on-tertiary-fixed-variant">
@@ -449,7 +441,7 @@ export default function CampaignWizard({ user, campaignId = null, onLogout, onNa
 
         <div className="grid grid-cols-1 items-start gap-space-lg lg:grid-cols-12">
           {/* Cột 1: stepper */}
-          <nav aria-label="Các bước" className="rounded-xl bg-surface-container-lowest p-space-lg shadow-sm lg:sticky lg:top-20 lg:col-span-3">
+          <nav aria-label="Các bước" className="g31-solid rounded-xl bg-surface-container-lowest p-space-lg shadow-sm lg:sticky lg:top-20 lg:col-span-3">
             <div className="flex items-center justify-between pb-space-md">
               <span className="text-label-badge tracking-wider text-outline uppercase">Tiến độ thiết lập</span>
               <span data-testid="progress" className="rounded-full bg-primary-fixed/40 px-2 py-0.5 text-label-badge font-bold text-primary-container">
@@ -470,7 +462,7 @@ export default function CampaignWizard({ user, campaignId = null, onLogout, onNa
                     >
                       <span
                         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
-                          done ? 'bg-primary-container text-on-primary' : current ? 'bg-gradient-to-br from-tertiary-container to-primary-container text-on-primary shadow-md' : 'bg-surface-container-highest text-outline'
+                          done ? 'bg-primary-container text-on-primary' : current ? 'bg-gradient-to-br from-[#b5502f] to-[#e8704a] text-on-primary shadow-md' : 'bg-surface-container-highest text-outline'
                         }`}
                       >
                         <Icon name={done ? 'check' : ['info', 'confirmation_number', 'schedule', 'sports_score'][i]} size={18} />
@@ -513,7 +505,7 @@ export default function CampaignWizard({ user, campaignId = null, onLogout, onNa
                     </button>
                   )}
                   {step < 3 ? (
-                    <button type="button" onClick={next} className="flex cursor-pointer items-center gap-2 rounded-lg bg-gradient-to-r from-primary-container via-tertiary-container to-primary px-5 py-2.5 text-body-semibold text-on-primary shadow-md">
+                    <button type="button" onClick={next} className="flex cursor-pointer items-center gap-2 rounded-lg bg-gradient-to-r from-[#f08a63] to-[#e8704a] px-5 py-2.5 text-body-semibold text-on-primary shadow-md">
                       Tiếp tục: {STEPS[step + 1].title} <Icon name="arrow_forward" size={18} />
                     </button>
                   ) : (
@@ -521,7 +513,7 @@ export default function CampaignWizard({ user, campaignId = null, onLogout, onNa
                       type="button"
                       onClick={finish}
                       disabled={publishing || (editingPublished && !campaign?.canEdit)}
-                      className="flex cursor-pointer items-center gap-2 rounded-lg bg-gradient-to-r from-primary-container via-tertiary-container to-primary px-5 py-2.5 text-body-semibold text-on-primary shadow-md disabled:opacity-60"
+                      className="flex cursor-pointer items-center gap-2 rounded-lg bg-gradient-to-r from-[#f08a63] to-[#e8704a] px-5 py-2.5 text-body-semibold text-on-primary shadow-md disabled:opacity-60"
                     >
                       <Icon name={editingPublished ? 'save' : 'campaign'} size={18} /> {publishing ? 'Đang xử lý...' : editingPublished ? 'Lưu thay đổi' : 'Công bố chiến dịch'}
                     </button>
@@ -868,7 +860,7 @@ function Preview({ form, tpl }: { form: Form; tpl: ManagedTemplate | null }) {
       <p className="text-caption text-outline">Mô phỏng thẻ ưu đãi hiển thị trên màn Săn voucher của app hội viên.</p>
       <div className="space-y-3 rounded-2xl bg-surface-container-low p-3 shadow-inner">
         <div className="overflow-hidden rounded-xl bg-surface-container-lowest shadow-sm">
-          <div className="relative flex h-28 flex-col justify-end bg-gradient-to-br from-primary-container via-surface-tint to-primary p-3 text-on-primary">
+          <div className="relative flex h-28 flex-col justify-end bg-gradient-to-br from-[#a84a2a] to-[#451b10] p-3 text-on-primary">
             {form.flashEnabled && <span className="absolute top-2 right-2 rounded bg-secondary-container px-2 py-0.5 text-label-badge text-on-secondary-container uppercase">Flash Drop</span>}
             <span className="text-label-badge tracking-wider text-secondary-fixed uppercase">{form.claimMode === 'POINTS' ? 'Đổi điểm' : 'Nhận miễn phí'}</span>
             <span data-testid="preview-name" className="text-body-sm-medium leading-tight font-bold">

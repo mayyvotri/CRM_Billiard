@@ -1,7 +1,7 @@
 import { API_BASE, ApiError, apiRequest, freshAccessToken } from './client'
 
 // Lương theo giờ (Đợt 5) – docs-api/payroll.yaml. Tiền = số nguyên VND.
-export type Wage = { effectiveFrom: string; hourlyRate: number; overtimeRate?: number | null; nightShift: boolean } // overtimeRate null = tăng ca tính như giờ thường
+export type Wage = { effectiveFrom: string; hourlyRate: number; overtimeRate?: number | null; nightShift: boolean } // overtimeRate null = theo mức tăng ca chung
 export type WageInput = { hourlyRate: number; overtimeRate: number | null; nightShift: boolean; effectiveFrom: string }
 export type StoreRates = { effectiveFrom: string; eveningRate: number | null; nightStart: string; nightEnd: string }
 export type PayWarning = 'NO_WAGE' | 'NO_STORE_RATE'
@@ -9,6 +9,12 @@ export type PayPending = { open: number; missingOut: number; overtimePending: nu
 export type PaySummary = { minutes: number; dayMinutes: number; nightMinutes: number; amount: number; days: number }
 /** Thưởng nhiệm vụ: amount đã duyệt, pending chờ duyệt. Thiếu khi máy chủ còn bản cũ */
 export type PayBonus = { amount: number; pending: number }
+/** Bỏ ca: penalty = tiền phạt đã định, pending = số lần chưa đánh giá. Thiếu ở tháng chốt trước 31/12/2026 */
+export type PayWalkout = { count: number; pending: number; penalty: number }
+/** Phạt nhân viên (không gồm bỏ ca). Thiếu ở tháng chốt trước 31/12/2026 */
+export type PayFines = { count: number; amount: number }
+/** Từng khoản phạt kèm lý do; amount null = bỏ ca chưa định mức phạt */
+export type PenaltyItem = { id: string; kind: 'FINE' | 'WALKOUT'; date: string; amount: number | null; reason: string; by: string | null }
 export type PayItem = {
   id: string
   workDate: string
@@ -37,10 +43,14 @@ export type PayEntry = { bonusExtra: number; penalty: number; shortage: number; 
 export type PayMonth = {
   month: string
   wage: Wage | null
+  overtimeRate?: number | null // mức tăng ca đang áp dụng (riêng hoặc chung); thiếu ở tháng chốt trước 31/12/2026
   upcomingWage: Wage | null
   store: StoreRates | null
   summary: PaySummary // chỉ tiền giờ công; tổng nhận = summary.amount + bonus.amount
   bonus?: PayBonus & { items: { id: string; name: string; workDate: string; percent?: number; amount: number }[] }
+  walkout?: PayWalkout
+  fines?: PayFines
+  penaltyItems?: PenaltyItem[]
   pending: PayPending
   warnings: PayWarning[]
   items: PayItem[]
@@ -60,6 +70,8 @@ export type PayrollRow = {
   upcomingWage: Wage | null
   summary: PaySummary
   bonus?: PayBonus
+  walkout?: PayWalkout // đã nằm trong pay.penalty
+  fines?: PayFines // đã nằm trong pay.penalty
   pending: PayPending
   warnings: PayWarning[]
   entry: PayEntry
@@ -67,13 +79,16 @@ export type PayrollRow = {
   canEdit: boolean
   canEditWage: boolean
 }
+/** Mức tăng ca chung cho mọi nhân viên; rate null = tính như giờ thường */
+export type DefaultOvertime = { effectiveFrom: string; rate: number | null }
 export type Payroll = {
   month: string
+  overtime?: { current: DefaultOvertime | null; upcoming: DefaultOvertime | null }
   store: { current: StoreRates | null; upcoming: StoreRates | null; defaults: { nightStart: string; nightEnd: string } }
   // lock: CLOSED đã chốt · DEADLINE quá hạn nhập (quản lý); deadline = ngày cuối quản lý còn nhập được
   sheet: { lock: 'CLOSED' | 'DEADLINE' | null; closedAt: string | null; closeDay: number | null; deadline: string | null; monthOver: boolean }
   rows: PayrollRow[]
-  totals: { pay: PayColumns; staff: number; minutes: number; amount: number; bonus?: number; noWage: number; pending: number }
+  totals: { pay: PayColumns; staff: number; minutes: number; amount: number; bonus?: number; noWage: number; pending: number; walkoutPending?: number }
 }
 
 const q = (month?: string) => (month ? `?month=${month}` : '')
@@ -94,6 +109,10 @@ export async function setStaffWage(userId: string, body: WageInput) {
 }
 export async function setStoreRates(body: { eveningRate: number; nightStart: string; nightEnd: string; effectiveFrom: string }) {
   return (await apiRequest<Payroll>('/payroll/store-rates', { method: 'PUT', body })).body.data
+}
+// Chủ quán + quản lý. 409 PAYROLL_CLOSED / PAYROLL_DEADLINE
+export async function setDefaultOvertime(body: DefaultOvertime) {
+  return (await apiRequest<Payroll>('/payroll/default-overtime', { method: 'PUT', body })).body.data
 }
 // 409 PAYROLL_CLOSED / PAYROLL_DEADLINE, 403 MANAGER_PAY
 export async function setPayEntry(userId: string, body: PayEntry & { month: string }) {

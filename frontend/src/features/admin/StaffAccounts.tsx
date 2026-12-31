@@ -3,12 +3,17 @@ import type { ReactNode } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
 import { STAFF_TYPE_LABEL, exportUsers, listUsers, updateSecurityPolicy } from '../../api/users'
 import type { ListUsersMeta, ListUsersQuery, StaffPresence, StaffTemplate, StaffUser } from '../../api/users'
+import { getPayroll, setStaffWage } from '../../api/payroll'
+import type { PayrollRow } from '../../api/payroll'
 import { Icon } from '../../components/Icon'
+import { useLoad } from '../../hooks/useLoad'
 import { fmtPhone, fmtRelative } from '../customer/format'
+import { dayMonth, fmtVnd } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
 import { Banner, CancelBtn, Modal } from './adminUi'
 import { genericError } from './adminUiUtils'
+import { WageDialog } from './PayrollTable'
 import {
   LockDialog,
   ResetPasswordDialog,
@@ -22,6 +27,7 @@ import type { DrawerResult } from './StaffAccountDialogs'
 // Màn M32 "Quản Lý Tài Khoản Nhân Viên & Phân Quyền Vận Hành" – bản v2.4
 // (Stitch projects/2005663056981468792/screens/109d38d0e6da4096a02049552d818dc5), UC-08 / UC-09. Chỉ Boss (user.manage).
 // Bỏ so với Stitch: khối "Trạng thái sàn đấu" (chưa có API bàn), "Bộ lọc nâng cao" (API chưa có thêm bộ lọc).
+// 31/12/2026: cột "Mức lương" + nút Đặt lương từng người (chủ quán, quản lý được xem bảng lương); không có quyền lương thì ẩn cột.
 // KPI "+N thử việc tháng này" → "+N nhân sự mới tháng này" (đúng ý nghĩa meta.summary.newThisMonth).
 
 const PAGE_SIZE = 10
@@ -77,6 +83,7 @@ type ListResult = { key: string; items: StaffUser[]; meta: ListUsersMeta | null;
 type Dialog =
   | { kind: 'create' }
   | { kind: 'edit'; user: StaffUser }
+  | { kind: 'wage'; row: PayrollRow }
   | { kind: 'lock'; user: StaffUser }
   | { kind: 'unlock'; user: StaffUser }
   | { kind: 'reset'; user: StaffUser }
@@ -99,18 +106,21 @@ export default function StaffAccounts({ user, onLogout, onNavigate = () => {} }:
   const [toast, setToast] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  const wages = useLoad('staff-wages', (s) => getPayroll(undefined, s), onLogout)
+  const wageOf = new Map(wages.data?.rows.map((r) => [r.id, r]))
 
   const query: ListUsersQuery = { page, limit: PAGE_SIZE, q: q || undefined, template, status }
   const key = JSON.stringify({ ...query, reload })
 
   // Gõ tìm kiếm: debounce rồi về trang 1
   useEffect(() => {
+    if (searchText.trim() === q) return // chữ tìm không đổi → giữ nguyên trang đang xem
     const t = setTimeout(() => {
       setQ(searchText.trim())
       setPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(t)
-  }, [searchText])
+  }, [searchText, q])
 
   const logoutRef = useRef(onLogout)
   useEffect(() => {
@@ -153,6 +163,7 @@ export default function StaffAccounts({ user, onLogout, onNavigate = () => {} }:
 
   function handleSaved(r: DrawerResult) {
     setReload((n) => n + 1)
+    wages.reload()
     if (r.kind === 'created') {
       setToast(`Đã tạo tài khoản nhân viên ${r.user.fullName} (#${r.user.employeeCode}).`)
       setDialog({ kind: 'password', user: r.user, tempPassword: r.tempPassword, credentialsSent: r.credentialsSent, title: 'Đã tạo tài khoản nhân viên' })
@@ -184,26 +195,10 @@ export default function StaffAccounts({ user, onLogout, onNavigate = () => {} }:
   }
 
   return (
-    <AdminLayout page="staff" user={user} onNavigate={onNavigate} onLogout={onLogout}>
+    <AdminLayout page="staff" title="Tài khoản nhân viên" note={limited ? 'Tạo, sửa, khoá tài khoản và cấp mật khẩu tạm' : 'Nhân sự, quyền hạn và trạng thái đăng nhập'} user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="mx-auto flex w-full max-w-[1440px] flex-col">
-        {/* Breadcrumb + tiêu đề */}
-        <div className="mb-space-lg flex flex-col gap-space-sm">
-          <nav aria-label="Đường dẫn" className="flex items-center gap-2 text-caption text-on-surface-variant">
-            <span>Hệ thống</span>
-            <Icon name="chevron_right" size={14} />
-            <span>Quản trị nhân sự</span>
-            <Icon name="chevron_right" size={14} />
-            <span className="text-body-sm font-semibold text-primary">Tài khoản nhân viên (UC-08, UC-09)</span>
-          </nav>
-          <div className="flex flex-wrap items-center justify-between gap-space-md">
-            <div>
-              <h1 className="text-headline-xl font-bold tracking-tight text-on-surface">Quản Lý Tài Khoản Nhân Viên &amp; Phân Quyền Vận Hành</h1>
-              <p className="mt-1 text-body-sm text-on-surface-variant">
-                {limited
-                  ? 'Tạo, sửa, khoá tài khoản nhân viên và cấp mật khẩu tạm. Tài khoản chủ quán và quản lý do chủ quán quản lý.'
-                  : 'Quản lý danh sách nhân sự câu lạc bộ, cấp phát quyền hạn theo vai trò (Boss/Staff/Quản lý sảnh) và giám sát trạng thái đăng nhập hệ thống.'}
-              </p>
-            </div>
+        <div className="mb-space-md">
+          <div className="flex flex-wrap items-center justify-end gap-space-md">
             <div className="flex flex-wrap items-center gap-space-sm">
               <button
                 type="button"
@@ -374,26 +369,27 @@ export default function StaffAccounts({ user, onLogout, onNavigate = () => {} }:
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left">
                 <thead>
-                  <tr className="bg-surface-container-low/70 text-caption font-semibold tracking-wider text-on-surface-variant uppercase">
-                    <th className="px-space-md py-3.5">Nhân viên</th>
-                    <th className="px-space-md py-3.5">Mã NV</th>
-                    <th className="px-space-md py-3.5">Số điện thoại</th>
-                    <th className="px-space-md py-3.5">Vai trò hệ thống</th>
-                    <th className="px-space-md py-3.5">Trạng thái</th>
-                    <th className="px-space-md py-3.5">Đăng nhập gần nhất</th>
-                    <th className="px-space-md py-3.5 text-right">Thao tác</th>
+                  <tr className="bg-surface-container-low/70 text-caption font-semibold whitespace-nowrap text-on-surface-variant">
+                    <th className="px-3 py-3.5">Nhân viên</th>
+                    <th className="px-3 py-3.5">Mã NV</th>
+                    <th className="px-3 py-3.5">Số điện thoại</th>
+                    <th className="px-3 py-3.5">Vai trò hệ thống</th>
+                    {wages.data && <th className="px-3 py-3.5">Mức lương</th>}
+                    <th className="px-3 py-3.5">Trạng thái</th>
+                    <th className="px-3 py-3.5">Đăng nhập gần nhất</th>
+                    <th className="px-3 py-3.5 text-right">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-surface-container-low text-body-sm">
                   {loading && items.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="px-space-md py-space-lg text-center text-on-surface-variant">
+                      <td colSpan={8} className="px-3 py-space-lg text-center text-on-surface-variant">
                         Đang tải danh sách nhân viên...
                       </td>
                     </tr>
                   )}
                   {items.map((u) => (
-                    <StaffRow key={u.id} u={u} now={list?.at ?? 0} onOpen={setDialog} />
+                    <StaffRow key={u.id} u={u} showWage={!!wages.data} pay={wageOf.get(u.id)} commonOvertime={wages.data?.overtime?.current?.rate ?? null} now={list?.at ?? 0} onOpen={setDialog} />
                   ))}
                 </tbody>
               </table>
@@ -433,7 +429,24 @@ export default function StaffAccounts({ user, onLogout, onNavigate = () => {} }:
       </div>
 
       {(dialog?.kind === 'create' || dialog?.kind === 'edit') && (
-        <StaffDrawer mode={dialog.kind === 'edit' ? { kind: 'edit', user: dialog.user } : { kind: 'create' }} onClose={() => setDialog(null)} onSaved={handleSaved} limited={limited} />
+        <StaffDrawer mode={dialog.kind === 'edit' ? { kind: 'edit', user: dialog.user } : { kind: 'create' }} onClose={() => (setDialog(null), wages.reload())} onSaved={handleSaved} limited={limited} />
+      )}
+      {dialog?.kind === 'wage' && (
+        <WageDialog
+          row={dialog.row}
+          onClose={() => setDialog(null)}
+          onSave={async (body) => {
+            try {
+              await setStaffWage(dialog.row.id, body)
+              setDialog(null)
+              setToast(`Đã đặt lương ${dialog.row.fullName ?? 'nhân viên'}: ${fmtVnd(body.hourlyRate)}/giờ, áp dụng từ ${dayMonth(body.effectiveFrom)}.`)
+              wages.reload()
+              return null
+            } catch (err) {
+              return genericError(err, 'Lương của quản lý do chủ quán đặt.')
+            }
+          }}
+        />
       )}
       {dialog?.kind === 'lock' && <LockDialog user={dialog.user} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'unlock' && <UnlockDialog user={dialog.user} onClose={() => setDialog(null)} onDone={done} />}
@@ -462,7 +475,7 @@ function Kpi({ label, value, unit, icon, iconCls, valueCls = 'text-on-surface', 
   return (
     <section aria-label={label} className="card-hover flex items-center justify-between rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
       <div className="flex flex-col gap-1">
-        <span className="text-caption font-medium tracking-wider text-on-surface-variant uppercase">{label}</span>
+        <span className="text-body-sm font-medium text-on-surface">{label}</span>
         <div className="flex items-baseline gap-2">
           <span className={`text-kpi-number ${valueCls}`}>{value}</span>
           <span className="text-caption text-on-surface-variant">{unit}</span>
@@ -507,7 +520,8 @@ function PageBtn({ disabled, onClick, children }: { disabled: boolean; onClick: 
   )
 }
 
-function StaffRow({ u, now, onOpen }: { u: StaffUser; now: number; onOpen: (d: Dialog) => void }) {
+type RowProps = { u: StaffUser; now: number; showWage: boolean; pay?: PayrollRow; commonOvertime: number | null; onOpen: (d: Dialog) => void }
+function StaffRow({ u, now, showWage, pay, commonOvertime, onOpen }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const locked = u.presence === 'LOCKED'
@@ -533,47 +547,74 @@ function StaffRow({ u, now, onOpen }: { u: StaffUser; now: number; onOpen: (d: D
 
   return (
     <tr className={`transition-colors hover:bg-surface-container-low/40 ${u.isSelf ? 'bg-primary-container/5' : ''} ${locked ? 'opacity-80' : ''}`}>
-      <td className="px-space-md py-3">
+      <td className="px-3 py-3">
         <div className="flex items-center gap-3">
           <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-body-sm font-semibold shadow-sm ${locked ? 'bg-surface-container-high text-on-surface-variant' : AVATAR_BG[u.template]}`}>
             {initials(u.fullName)}
           </div>
           <div className="flex min-w-0 flex-col">
-            <div className="flex items-center gap-2">
-              <span className="truncate text-body-semibold text-on-surface">{u.fullName}</span>
+            <div className="flex max-w-48 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="whitespace-nowrap text-body-semibold text-on-surface">{u.fullName}</span>
               {u.isSelf && <span className="rounded-full bg-primary-container px-2 py-0.5 text-[10px] font-bold tracking-wide text-on-primary">BẠN</span>}
               {locked && <span className="rounded-full bg-error-container px-2 py-0.5 text-[10px] font-bold tracking-wide text-on-error-container">KHÓA</span>}
               {u.mustChangePassword && !locked && (
-                <span className="rounded-full bg-secondary-container/30 px-2 py-0.5 text-[10px] font-bold tracking-wide text-on-secondary-container">MẬT KHẨU TẠM</span>
+                <span className="rounded-full bg-secondary-container/30 px-2 py-0.5 text-[10px] font-bold tracking-wide whitespace-nowrap text-on-secondary-container">MẬT KHẨU TẠM</span>
               )}
             </div>
             <span className="truncate text-caption text-on-surface-variant">{u.email ?? 'Chưa có email'}</span>
           </div>
         </div>
       </td>
-      <td className="px-space-md py-3 font-mono text-caption font-semibold text-on-surface-variant">{u.employeeCode ? `#${u.employeeCode}` : '—'}</td>
-      <td className="px-space-md py-3 font-medium text-on-surface">{u.phone ? fmtPhone(u.phone) : '—'}</td>
-      <td className="px-space-md py-3">
-        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-caption font-bold ${role.cls}`}>
+      <td className="px-3 py-3 text-caption font-semibold whitespace-nowrap text-on-surface-variant">{u.employeeCode ? `#${u.employeeCode}` : '—'}</td>
+      <td className="px-3 py-3 font-medium whitespace-nowrap text-on-surface">{u.phone ? fmtPhone(u.phone) : '—'}</td>
+      <td className="px-3 py-3">
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold whitespace-nowrap ${role.cls}`}>
           <Icon name={role.icon} size={14} />
           {role.label}
         </span>
         {u.position && <span className="mt-1 block text-caption text-on-surface-variant">{u.position}</span>}
         {u.staffType === 'COUNTER' && (
-          <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-tertiary-container/15 px-2 py-0.5 text-caption font-medium text-tertiary">
+          <span className="mt-1 inline-flex items-center gap-1 rounded-full whitespace-nowrap bg-tertiary-container/15 px-2 py-0.5 text-caption font-medium text-tertiary">
             <Icon name="point_of_sale" size={12} />
             {STAFF_TYPE_LABEL[u.staffType]}
           </span>
         )}
       </td>
-      <td className="px-space-md py-3">
-        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-caption ${presence.cls}`}>
+      {showWage && (
+        <td className="px-3 py-3 whitespace-nowrap">
+          {pay ? (
+            <div className="flex flex-col items-start gap-1">
+              <span className={pay.wage ? 'font-semibold text-on-surface' : 'font-semibold text-error'}>{pay.wage ? `${fmtVnd(pay.wage.hourlyRate)}/giờ` : 'Chưa đặt lương'}</span>
+              {pay.wage && (
+                <span className="max-w-36 text-caption whitespace-normal text-on-surface-variant">
+                  Tăng ca {pay.wage.overtimeRate ? `${fmtVnd(pay.wage.overtimeRate)} (riêng)` : commonOvertime ? `${fmtVnd(commonOvertime)} (chung)` : 'như giờ thường'}
+                  {pay.wage.nightShift && ' · khuya'}
+                </span>
+              )}
+              {pay.upcomingWage && (
+                <span className="text-caption text-on-surface-variant">
+                  Từ {dayMonth(pay.upcomingWage.effectiveFrom)}: {fmtVnd(pay.upcomingWage.hourlyRate)}/giờ
+                </span>
+              )}
+              {pay.canEditWage && (
+                <button type="button" aria-label={`Đặt lương ${u.fullName}`} onClick={() => onOpen({ kind: 'wage', row: pay })} className="flex cursor-pointer items-center gap-1 rounded-lg bg-surface-container px-2.5 py-1 text-caption font-semibold text-on-surface hover:bg-surface-container-high">
+                  <Icon name="payments" size={14} /> {pay.wage ? 'Đổi lương' : 'Đặt lương'}
+                </button>
+              )}
+            </div>
+          ) : (
+            <span className="text-on-surface-variant">—</span>
+          )}
+        </td>
+      )}
+      <td className="px-3 py-3">
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-caption whitespace-nowrap ${presence.cls}`}>
           <span className={`h-2 w-2 rounded-full ${presence.dot}`} />
           {presence.label}
         </span>
       </td>
-      <td className="px-space-md py-3">
-        <div className="flex flex-col">
+      <td className="px-3 py-3">
+        <div className="flex max-w-36 flex-col">
           <span className="font-medium text-on-surface">{u.lastLoginAt ? fmtRelative(u.lastLoginAt, now) : 'Chưa đăng nhập'}</span>
           <span className="text-caption text-on-surface-variant">
             {locked
@@ -584,14 +625,14 @@ function StaffRow({ u, now, onOpen }: { u: StaffUser; now: number; onOpen: (d: D
           </span>
         </div>
       </td>
-      <td className="px-space-md py-3 text-right">
+      <td className="px-3 py-3 text-right">
         <div className="inline-flex items-center gap-1">
           {locked && !u.isSelf && (
             <button
               type="button"
               onClick={() => onOpen({ kind: 'unlock', user: u })}
               aria-label={`Mở khóa ${u.fullName}`}
-              className="cursor-pointer rounded bg-surface-container px-2.5 py-1 text-caption font-semibold text-primary hover:bg-surface-container-high"
+              className="cursor-pointer rounded-lg bg-surface-container px-2.5 py-1 text-caption font-semibold whitespace-nowrap text-primary hover:bg-surface-container-high"
             >
               Mở khóa
             </button>

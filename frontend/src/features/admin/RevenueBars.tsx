@@ -14,7 +14,7 @@ export default function RevenueBars({ data, label }: { data: MonthlyStat[]; labe
   const max = Math.max(...data.map((d) => d.revenue), 0)
   return (
     <figure aria-label={label} className="m-0">
-      <div className="relative flex h-44 items-end gap-[2px] border-b border-surface-container-highest">
+      <div className="relative flex h-52 items-end pt-6 gap-[2px] border-b border-surface-container-highest">
         {max > 0 && <span className="pointer-events-none absolute top-0 left-0 text-caption text-on-surface-variant">{short(max)} đ</span>}
         {data.map((d, i) => {
           const h = max ? Math.max((d.revenue / max) * 100, d.revenue ? 2 : 0) : 0
@@ -30,8 +30,8 @@ export default function RevenueBars({ data, label }: { data: MonthlyStat[]; labe
               className="relative flex h-full flex-1 cursor-default items-end justify-center outline-none focus-visible:bg-surface-container-low"
             >
               <div
-                className={`w-full max-w-10 rounded-t-[4px] transition-colors ${hover === i ? 'bg-primary' : 'bg-primary-container'}`}
-                style={{ height: `${h}%` }}
+                className={`w-full max-w-14 g31-up rounded-t-[4px] bg-[#e8704a] transition-opacity ${hover === i || (hover === null && i === data.length - 1) ? '' : 'opacity-60'}`}
+                style={{ height: `${h}%`, animationDelay: `${i * 60}ms` }}
               />
               {hover === i && (
                 <div role="tooltip" className="pointer-events-none absolute bottom-full z-10 mb-1 rounded-lg bg-inverse-surface px-2.5 py-1.5 text-caption whitespace-nowrap text-inverse-on-surface shadow-lg">
@@ -46,7 +46,8 @@ export default function RevenueBars({ data, label }: { data: MonthlyStat[]; labe
       <div className="mt-1 flex gap-[2px]">
         {data.map((d) => (
           <span key={d.month} className="flex-1 text-center text-caption text-on-surface-variant">
-            {monthLabel(d.month)}
+            {monthLabel(d.month).split('/')[0]}
+            <span className="hidden sm:inline">/{monthLabel(d.month).split('/')[1]}</span>
           </span>
         ))}
       </div>

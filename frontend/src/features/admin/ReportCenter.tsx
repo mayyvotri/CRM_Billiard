@@ -34,7 +34,7 @@ const GRANULARITIES: { value: Granularity; label: string }[] = [
   { value: 'month', label: 'Tháng' },
 ]
 const TABS: { value: Tab; label: string; icon: string }[] = [
-  { value: 'customers', label: 'Khách hàng & Giữ chân (Retention)', icon: 'group_work' },
+  { value: 'customers', label: 'Khách hàng & Giữ chân', icon: 'group_work' },
   { value: 'points', label: 'Điểm thưởng & Voucher', icon: 'stars' },
 ]
 
@@ -69,7 +69,7 @@ type Props = {
   user: { fullName: string; role: string }
   onLogout: () => void
   onNavigate: (page: AdminPage) => void
-  // "Tạo Campaign Kích Cầu" → mở wizard M27 với bản nháp vừa tạo
+  // "Tạo chiến dịch kích cầu" → mở wizard M27 với bản nháp vừa tạo
   onOpenWizard: (campaignId: string) => void
   pollMs?: number
 }
@@ -154,23 +154,28 @@ export default function ReportCenter({ user, onLogout, onNavigate, onOpenWizard,
   }
 
   return (
-    <AdminLayout page="reports" user={user} onNavigate={onNavigate} onLogout={onLogout}>
-      <div className="mx-auto w-full max-w-[1600px] space-y-6 p-4 md:p-8">
+    <AdminLayout page="reports" user={user} title="Báo cáo & Thống kê" note="Hội viên, điểm tích luỹ và hiệu quả voucher" onNavigate={onNavigate} onLogout={onLogout}>
+      <div className="w-full space-y-space-md pb-space-xl">
         {/* Tiêu đề + tab */}
-        <section className="rounded-2xl bg-surface-container-lowest p-5 shadow-sm md:p-6">
-          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
-            <div>
-              <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-1.5 text-caption text-on-surface-variant">
-                <Icon name="analytics" size={16} /> Báo cáo &amp; Phân tích <Icon name="chevron_right" size={14} />
-                <span className="font-medium text-primary-container">Trung tâm Báo cáo Khách hàng &amp; Điểm thưởng</span>
-                <span className="rounded-full bg-surface-container-high px-2 py-0.5 text-label-badge text-tertiary">UC-56 → UC-59</span>
-              </nav>
-              <h1 className="mt-2 text-headline-lg font-bold tracking-tight text-primary">Báo Cáo &amp; Thống Kê Chuyên Sâu</h1>
-              <p className="mt-1 max-w-2xl text-body-sm text-on-surface-variant">
-                Tăng trưởng hội viên, vòng quay điểm tích lũy và hiệu quả chiến dịch voucher.
-              </p>
-            </div>
-            <div className="flex shrink-0 flex-wrap gap-2">
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface-container-lowest p-space-sm shadow-sm">
+<div role="tablist" aria-label="Nhóm báo cáo" className="flex gap-1 overflow-x-auto rounded-xl bg-surface-container-low p-1">
+            {TABS.map((t) => (
+              <button
+                key={t.value}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.value}
+                onClick={() => setTab(t.value)}
+                className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-body-sm-medium whitespace-nowrap ${
+                  tab === t.value ? 'bg-surface-container-lowest text-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                <Icon name={t.icon} size={18} />
+                {t.label}
+              </button>
+            ))}
+          </div>
+<div className="flex max-w-full shrink-0 flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => setDialog('schedule')}
@@ -186,28 +191,10 @@ export default function ReportCenter({ user, onLogout, onNavigate, onOpenWizard,
                 onClick={() => setDialog('export')}
                 className="flex cursor-pointer items-center gap-2 rounded-xl bg-primary-container px-4 py-2.5 text-body-sm-medium text-on-primary shadow-sm hover:bg-primary"
               >
-                <Icon name="bolt" size={18} className="text-secondary-container" /> Xuất Excel / CSV (Export)
+                <Icon name="bolt" size={18} className="text-secondary-container" /> Xuất Excel / CSV
               </button>
             </div>
-          </div>
-          <div role="tablist" aria-label="Nhóm báo cáo" className="mt-5 flex gap-1 overflow-x-auto border-b border-surface-container">
-            {TABS.map((t) => (
-              <button
-                key={t.value}
-                type="button"
-                role="tab"
-                aria-selected={tab === t.value}
-                onClick={() => setTab(t.value)}
-                className={`flex shrink-0 cursor-pointer items-center gap-2 border-b-2 px-3 py-2.5 text-body-sm-medium whitespace-nowrap ${
-                  tab === t.value ? 'border-primary-container text-primary' : 'border-transparent text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                <Icon name={t.icon} size={18} />
-                {t.label}
-              </button>
-            ))}
-          </div>
-        </section>
+</section>
 
         {notice && (
           <div role={notice.error ? 'alert' : 'status'} className={`flex items-center justify-between gap-3 rounded-xl px-4 py-3 text-body-sm ${notice.error ? 'bg-error-container text-on-error-container' : 'bg-primary-container/10 text-primary'}`}>
@@ -373,7 +360,7 @@ function Kpi({ label, value, unit, icon, iconCls, children }: { label: string; v
   return (
     <div className="card-hover rounded-2xl bg-surface-container-lowest p-5 shadow-sm">
       <div className="flex items-start justify-between gap-2">
-        <span className="text-caption font-semibold tracking-wider text-on-surface-variant uppercase">{label}</span>
+        <span className="text-body-sm font-medium text-on-surface-variant">{label}</span>
         <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${iconCls}`}>
           <Icon name={icon} size={20} />
         </span>
@@ -405,7 +392,7 @@ function CustomersTab({ d, creating, onCreateCampaign }: { d: CustomerReport; cr
         <Kpi label="Khách quay lại" value={<CountUp value={k.returningCustomers} format={fmtPoints} />} unit="khách" icon="autorenew" iconCls="bg-tertiary-fixed text-on-tertiary-fixed-variant">
           <span className="font-semibold text-primary-container">Tỷ lệ giữ chân {fmtPct(k.retentionRate)}</span>
         </Kpi>
-        <Kpi label="Cảnh báo churn" value={<CountUp value={d.churn.total} format={fmtPoints} />} unit="hội viên" icon="warning" iconCls="bg-error-container text-on-error-container">
+        <Kpi label="Lâu chưa ghé" value={<CountUp value={d.churn.total} format={fmtPoints} />} unit="hội viên" icon="warning" iconCls="bg-error-container text-on-error-container">
           <span>Không ghé quá {d.churn.thresholdDays} ngày</span>
         </Kpi>
       </div>
@@ -419,10 +406,10 @@ function CustomersTab({ d, creating, onCreateCampaign }: { d: CustomerReport; cr
         >
           <div className="mb-3 flex flex-wrap gap-4 text-caption text-on-surface-variant">
             <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-tertiary" /> Khách quay lại
+              <span className="h-2.5 w-2.5 rounded-full bg-[#5b9bd5]" /> Khách quay lại
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-primary-container" /> Khách mới
+              <span className="h-2.5 w-2.5 rounded-full bg-[#e8704a]" /> Khách mới
             </span>
           </div>
           {k.activeCustomers === 0 ? (
@@ -432,8 +419,8 @@ function CustomersTab({ d, creating, onCreateCampaign }: { d: CustomerReport; cr
               <div role="img" aria-label="Biểu đồ khách mới và quay lại" className="flex h-56 items-end gap-1 border-b border-surface-container">
                 {d.chart.map((b) => (
                   <div key={b.start} title={`${ddmm(b.start)}: ${b.newCustomers} mới, ${b.returningCustomers} quay lại`} className="flex h-full min-w-0 flex-1 flex-col justify-end">
-                    {b.returningCustomers > 0 && <div className="rounded-t bg-tertiary" style={{ height: `${(b.returningCustomers / max) * 100}%` }} />}
-                    {b.newCustomers > 0 && <div className="bg-primary-container" style={{ height: `${(b.newCustomers / max) * 100}%` }} />}
+                    {b.returningCustomers > 0 && <div className="rounded-t bg-[#5b9bd5]" style={{ height: `${(b.returningCustomers / max) * 100}%` }} />}
+                    {b.newCustomers > 0 && <div className="bg-[#e8704a]" style={{ height: `${(b.newCustomers / max) * 100}%` }} />}
                   </div>
                 ))}
               </div>
@@ -448,7 +435,7 @@ function CustomersTab({ d, creating, onCreateCampaign }: { d: CustomerReport; cr
           )}
         </Panel>
         <Panel
-          title={`Cảnh báo churn (>${d.churn.thresholdDays} ngày)`}
+          title={`Khách lâu chưa ghé (trên ${d.churn.thresholdDays} ngày)`}
           subtitle="Hội viên lâu không ghé câu lạc bộ, cần kích cầu"
           icon="warning"
           aside={<span className="rounded-full bg-error-container px-2.5 py-1 text-label-badge text-on-error-container">{d.churn.total} hội viên</span>}
@@ -483,7 +470,7 @@ function CustomersTab({ d, creating, onCreateCampaign }: { d: CustomerReport; cr
             className="mt-4 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-secondary-fixed-dim to-secondary-container px-4 py-3 text-body-sm font-bold text-on-secondary-fixed shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Icon name="campaign" size={18} />
-            {creating ? 'Đang tạo bản nháp...' : `Tạo Campaign Kích Cầu (${d.churn.total} khách)`}
+            {creating ? 'Đang tạo bản nháp...' : `Tạo chiến dịch kích cầu (${d.churn.total} khách)`}
           </button>
         </Panel>
       </div>
@@ -501,7 +488,7 @@ function PointsTab({ d }: { d: PointsReport }) {
   const bestCampaign = d.campaigns[0]
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-      <section aria-label="Công nợ dự phòng tích điểm" className="flex flex-col rounded-2xl bg-gradient-to-br from-primary to-primary-container p-6 text-on-primary shadow-sm">
+      <section aria-label="Công nợ dự phòng tích điểm" className="flex flex-col rounded-2xl bg-gradient-to-br from-[#a84a2a] to-[#451b10] p-6 text-on-primary shadow-sm">
         <div className="flex items-start justify-between gap-2">
           <h2 className="text-caption font-semibold tracking-wider text-on-primary/80 uppercase">Công nợ dự phòng tích điểm</h2>
           <span className="rounded-full bg-secondary-container px-2.5 py-1 text-label-badge text-on-secondary-fixed">1 Điểm = {fmtPoints(p.pointValue)}đ</span>

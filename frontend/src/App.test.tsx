@@ -59,7 +59,7 @@ describe('App: tải lại trang (F5) không mất đăng nhập', () => {
     savedSession(sessionStorage, jwt(nowSec() + 3600))
     sessionStorage.setItem('lastView', JSON.stringify({ name: 'home', page: 'notifications' }))
     render(<App />)
-    expect(await screen.findByRole('heading', { level: 1, name: 'Trung Tâm Thông Báo' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Trung tâm thông báo' })).toBeInTheDocument()
   })
 
   it('access token hết hạn → gọi refresh đúng 1 lần, lưu token mới rồi vào hệ thống', async () => {
@@ -266,7 +266,7 @@ describe('App: luồng auth theo Stitch', () => {
     expect(await screen.findByRole('region', { name: 'Chỉ số cá nhân' })).toBeInTheDocument()
 
     await u.click(screen.getByRole('button', { name: 'Danh sách hội viên' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Danh sách khách hàng & Hội viên' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Danh sách hội viên' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'Chưa có khách hàng nào' })).toBeInTheDocument()
     // Từ M19 quay lại M36 bằng mục "Dashboard của tôi"
     await u.click(screen.getByRole('button', { name: 'Dashboard của tôi' }))

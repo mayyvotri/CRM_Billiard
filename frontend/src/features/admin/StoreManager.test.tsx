@@ -43,7 +43,7 @@ describe('StoreManager (Admin quản lý quán)', () => {
     expect(rows[2]).toHaveTextContent('Tạm ngưng sửa chữa')
     expect(within(rows[2]).getByRole('button', { name: 'Mở khoá Điểm Hẹn 2' })).toBeInTheDocument()
     const nav = screen.getByRole('complementary', { name: 'Menu quản trị' })
-    expect(within(nav).getByRole('button', { name: 'Quản lý quán & Chủ quán' })).toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: 'Quán & Chủ quán' })).toBeInTheDocument()
     expect(within(nav).queryByRole('button', { name: 'Danh sách hội viên' })).not.toBeInTheDocument()
   })
 

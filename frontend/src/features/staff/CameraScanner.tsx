@@ -72,11 +72,14 @@ export default function CameraScanner({ disabled = false, hint, fallback, onResu
             Chưa bật camera thì phủ lớp nền lên trên. */}
         <video ref={videoRef} data-testid="scan-video" muted playsInline className="h-full w-full object-cover" />
         {state !== 'on' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-space-sm bg-[#0b0b0f] p-space-md text-center text-body-sm text-white/80">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-space-sm bg-[#17110e] p-space-md text-center text-body-sm text-white/80">
             <Icon name="qr_code_scanner" size={48} className="text-white/60" />
             {state === 'starting' ? 'Đang bật camera…' : hint}
           </div>
         )}
+        <div aria-hidden="true" className="g31-aim">
+          <i />
+        </div>
       </div>
       {error && (
         <p role="alert" className="rounded-xl bg-error-container/60 px-space-md py-2 text-body-sm text-on-error-container">

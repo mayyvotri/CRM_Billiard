@@ -26,6 +26,10 @@ export async function setStoreRates(req, res) {
   noStore(res);
   return sendSuccess(res, await payrollService.setStoreRates(req.validated.body, ctx(req)));
 }
+export async function setDefaultOvertime(req, res) {
+  noStore(res);
+  return sendSuccess(res, await payrollService.setDefaultOvertime(req.validated.body, ctx(req)));
+}
 export async function setEntry(req, res) {
   noStore(res);
   return sendSuccess(res, await payrollService.setEntry(req.validated.params.userId, req.validated.body, ctx(req)));

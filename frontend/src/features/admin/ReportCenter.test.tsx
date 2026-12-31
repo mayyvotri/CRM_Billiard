@@ -112,7 +112,7 @@ describe('M31 – Báo cáo & thống kê chuyên sâu', () => {
     await waitFor(() => expect([last(calls.customers).get('from'), last(calls.customers).get('to')]).toEqual(['2026-06-01', '2026-06-30']))
   })
 
-  it('TC-M31-05/12: tab Khách hàng – mới / quay lại, churn; "Tạo Campaign Kích Cầu" → mở wizard bản nháp', async () => {
+  it('TC-M31-05/12: tab Khách hàng – mới / quay lại, churn; "Tạo chiến dịch kích cầu" → mở wizard bản nháp', async () => {
     const calls = useApi()
     let created = 0
     server.use(http.post(`${BASE}/churn/campaign`, () => ((created += 1), HttpResponse.json({ success: true, data: { id: 'cmp9', name: 'Kích cầu', targetCustomerCount: 2 } }, { status: 201 }))))
@@ -126,7 +126,7 @@ describe('M31 – Báo cáo & thống kê chuyên sâu', () => {
     const list = screen.getByRole('list', { name: 'Danh sách khách lâu không ghé' })
     expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent('Võ Minh TuấnMember0390000004 • Chi tiêu: 31,2M đ31 ngày trước')
     expect(last(calls.customers).get('granularity')).toBe('day')
-    await user.click(screen.getByRole('button', { name: 'Tạo Campaign Kích Cầu (2 khách)' }))
+    await user.click(screen.getByRole('button', { name: 'Tạo chiến dịch kích cầu (2 khách)' }))
     await waitFor(() => expect(onOpenWizard).toHaveBeenCalledWith('cmp9'))
     expect(created).toBe(1)
   })
@@ -136,7 +136,7 @@ describe('M31 – Báo cáo & thống kê chuyên sâu', () => {
     const { user } = renderPage()
     await user.click(await screen.findByRole('tab', { name: /Khách hàng & Giữ chân/ }))
     expect(await screen.findByText('Chưa có hội viên nào quá 30 ngày không ghé.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Tạo Campaign Kích Cầu (0 khách)' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Tạo chiến dịch kích cầu (0 khách)' })).toBeDisabled()
   })
 
   it('tạo chiến dịch kích cầu bị 409 (danh sách vừa trống) → báo lỗi, không mở wizard', async () => {
@@ -144,7 +144,7 @@ describe('M31 – Báo cáo & thống kê chuyên sâu', () => {
     server.use(http.post(`${BASE}/churn/campaign`, () => fail(409, 'INVALID_STATE', [{ field: 'churn', reason: 'EMPTY' }])))
     const { user, onOpenWizard } = renderPage()
     await user.click(await screen.findByRole('tab', { name: /Khách hàng & Giữ chân/ }))
-    await user.click(await screen.findByRole('button', { name: /Tạo Campaign Kích Cầu/ }))
+    await user.click(await screen.findByRole('button', { name: /Tạo chiến dịch kích cầu/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Hiện không có khách nào lâu không ghé để kích cầu.')
     expect(onOpenWizard).not.toHaveBeenCalled()
   })

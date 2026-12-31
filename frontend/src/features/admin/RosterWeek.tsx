@@ -9,6 +9,7 @@ import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { fmtTime } from '../customer/format'
 import { DoubleReview, SwapReview } from '../staff/ShiftSwap'
+import { Ring } from '../staff/employeeCharts'
 import WeekGrid, { ChangeCountdown } from '../staff/WeekGrid'
 import { addDays, dayMonth, fmtDuration, weekdayOf } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
@@ -111,14 +112,26 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
   const days = (data?.days ?? []).map((d) => ({ ...d, shifts: shown ? d.shifts.filter((s) => shiftKey(s) === shown) : d.shifts }))
   const missingOf = (key: string) => (data?.days ?? []).flatMap((d) => d.shifts).filter((s) => shiftKey(s) === key && !s.started).reduce((n, s) => n + s.slots.reduce((m, sl) => m + sl.left, 0), 0)
   return (
-    <AdminLayout page="rosterWeek" user={user} onNavigate={onNavigate} onLogout={onLogout}>
+    <AdminLayout page="rosterWeek" title="Xếp lịch tuần" note="Mở đăng ký, xếp người vào chỗ trống rồi chốt lịch" user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-md pb-space-xl">
         <div className="flex flex-wrap items-center justify-between gap-space-sm">
-          <h1 className="text-headline-lg tracking-tight text-on-surface">Xếp lịch tuần</h1>
+          <Tabs
+            label="Xếp lịch tuần"
+            value={tab}
+            items={[
+              { key: 'week', text: 'Lịch tuần' },
+              { key: 'swap', text: 'Duyệt đổi ca', count: swaps ?? 0 },
+              { key: 'double', text: 'Duyệt làm 2 ca', count: doubles ?? 0 },
+            ]}
+            onChange={(key) => {
+              setTab(key)
+              setMsg(null)
+            }}
+          />
           <div className="flex flex-wrap items-center gap-space-sm">
             {data && canSetSignup && (
               <div role="group" aria-label="Đăng ký lịch của nhân viên" className="flex flex-wrap items-center gap-space-sm">
-                <span className={`rounded-full px-3 py-1 text-caption font-semibold ${signupOpen ? 'bg-emerald-500/15 text-emerald-300' : 'bg-surface-container text-on-surface'}`}>{STATUS_TEXT[data.signupStatus]}</span>
+                <span className={`rounded-full px-3 py-1 text-caption font-semibold ${signupOpen ? 'bg-[#1d3a2b] text-emerald-300' : 'bg-[#2b2420] text-on-surface'}`}>{STATUS_TEXT[data.signupStatus]}</span>
                 <button
                   type="button"
                   disabled={busy}
@@ -134,20 +147,6 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
             </button>
           </div>
         </div>
-        <Tabs
-          label="Xếp lịch tuần"
-          value={tab}
-          items={[
-            { key: 'week', text: 'Lịch tuần' },
-            { key: 'swap', text: 'Duyệt đổi ca', count: swaps ?? 0 },
-            { key: 'double', text: 'Duyệt làm 2 ca', count: doubles ?? 0 },
-          ]}
-          onChange={(key) => {
-            setTab(key)
-            setMsg(null)
-          }}
-        />
-
         <Banner msg={board.error} />
         {msg && (
           <p role={msg.bad ? 'alert' : 'status'} className={`rounded-xl px-space-md py-2 text-body-sm ${msg.bad ? 'bg-error-container/60 text-on-error-container' : 'bg-emerald-500/15 text-on-surface'}`}>
@@ -172,7 +171,7 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
 
         {tab === 'week' && data && (
           <>
-            <section aria-label="Tổng hợp tuần" className="flex flex-wrap items-center justify-between gap-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
+            <section aria-label="Tổng hợp tuần" className="flex flex-wrap items-center gap-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
               <div className="flex items-center gap-space-sm">
                 <button type="button" aria-label="Tuần trước" onClick={() => go(-1)} className={stepBtn}>
                   <Icon name="chevron_left" size={20} />
@@ -184,6 +183,11 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
                   <Icon name="chevron_right" size={20} />
                 </button>
               </div>
+              {data.summary.slots > 0 && (
+                <Ring value={data.summary.filled / data.summary.slots} className="h-14 w-14">
+                  <span className="text-caption font-bold">{Math.round((data.summary.filled / data.summary.slots) * 100)}%</span>
+                </Ring>
+              )}
               <div className="min-w-40 flex-1">
                 <p className={`text-body-sm font-bold ${data.summary.missing ? 'text-error' : 'text-on-surface'}`}>
                   {data.summary.slots === 0 ? 'Tuần này chưa có ca nào' : data.summary.missing ? `Còn ${data.summary.missing} chỗ trống` : 'Đã đủ người mọi ca'}

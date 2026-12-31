@@ -18,12 +18,14 @@ export type Attendance = {
   excusedLateMinutes?: number // trễ có phép (đơn xin đến trễ)
   earlyMinutes: number
   workedMinutes: number // giờ công được tính (trong khung ca + tăng ca đã duyệt)
-  overtimeMinutes: number // phút ngoài khung ca (≥ 15)
+  overtimeMinutes: number // phút ở lại thêm có ghi lý do
   flags: AttendanceFlag[]
   status: AttendanceStatus
+  payUntil?: string | null // giờ công tính tới lúc này (null = không giới hạn); ở lại lâu hơn phải ghi lý do
+  relievedAt?: string | null // có người vào thay từ lúc này
 }
 
-export type AttendanceFlag = 'OFF_SCHEDULE' | 'OVERTIME_PENDING' | 'OVERTIME_APPROVED' | 'OVERTIME_REJECTED' | 'CORRECTED' | 'SELF_QR' | 'UNSCHEDULED' | 'COVER'
+export type AttendanceFlag = 'OFF_SCHEDULE' | 'OVERTIME_PENDING' | 'OVERTIME_APPROVED' | 'OVERTIME_REJECTED' | 'CORRECTED' | 'SELF_QR' | 'UNSCHEDULED' | 'COVER' | 'WALKOUT'
 export const FLAG_LABEL: Record<AttendanceFlag, string> = {
   OFF_SCHEDULE: 'Làm ngoài lịch',
   OVERTIME_PENDING: 'Tăng ca chờ duyệt',
@@ -32,6 +34,7 @@ export const FLAG_LABEL: Record<AttendanceFlag, string> = {
   CORRECTED: 'Đã sửa công',
   UNSCHEDULED: 'Vào ca đột xuất', // quản lý đã duyệt
   COVER: 'Ở lại hỗ trợ', // ở lại thay người ca sau xin đến trễ
+  WALKOUT: 'Bỏ ca', // quản lý cho ra ca
   SELF_QR: 'Tự chấm (cách cũ)', // chỉ còn ở lượt chấm thời dùng mã QR
 }
 
@@ -52,7 +55,12 @@ export type AttendanceRequest = {
   attendance: Attendance | null
 }
 
+// Người đang làm mà mình có thể vào thay
+export type ReliefOption = { attendanceId: string; fullName: string | null; shiftName: string | null; area: string | null; plannedEndAt: string | null }
+
 export type MyToday = {
+  reliefOptions?: ReliefOption[]
+  relievedBy?: string | null // tên người đã vào thay mình
   serverTime: string
   current: Attendance | null
   records: Attendance[]
@@ -70,6 +78,12 @@ export type MyMonth = {
 
 export type DayRowStatus = 'WORKING' | 'CLOSED' | 'MISSING_OUT' | 'UPCOMING' | 'NOT_IN' | 'ABSENT'
 export type DayRow = {
+  attendanceId?: string | null
+  area?: string | null // khu vực đứng trong ca
+  canEnd?: boolean // người đang xem được cho ra ca vì bỏ ca
+  walkout?: { reason: string; penalty: number | null } | null
+  relievedBy?: { fullName: string | null; at: string } | null // người vào thay người này
+  relieves?: string | null // người này vào thay ai
   staff: { id: string; fullName: string | null; employeeCode: string | null; position: string | null }
   shiftName: string | null
   plannedStartAt: string | null
@@ -110,8 +124,9 @@ const clockHeaders = () => ({ 'X-Device-Id': attendanceDeviceId() })
 
 // 409 STORE_WIFI_NOT_SET / NOT_STORE_NETWORK / DEVICE_OF_OTHER / DEVICE_NOT_REGISTERED (2 lỗi máy: đã báo quản lý)
 // / TOO_EARLY / NOT_SCHEDULED (không có ca trong lịch) / ALREADY_CHECKED_IN / NOT_CHECKED_IN / MISSING_OUT; 400 DEVICE_REQUIRED
-export async function clockAttendance(action: 'IN' | 'OUT') {
-  return (await apiRequest<Attendance>('/attendance/clock', { method: 'POST', body: { action }, base: CLOCK_BASE, headers: clockHeaders() })).body.data
+// relieves (IN): vào thay ai · reason (OUT): lý do ở lại thêm. 409 RELIEF_GONE: người đó vừa tan ca / đã có người thay
+export async function clockAttendance(action: 'IN' | 'OUT', extra: { relieves?: string; reason?: string } = {}) {
+  return (await apiRequest<Attendance>('/attendance/clock', { method: 'POST', body: { action, ...extra }, base: CLOCK_BASE, headers: clockHeaders() })).body.data
 }
 // Xin vào ca đột xuất (không có ca trong lịch), quản lý duyệt mới tính công. 409 như trên + HAS_SHIFT / REQUEST_PENDING
 export async function requestUnscheduled(reason: string) {
@@ -139,6 +154,75 @@ export async function getMyMonth(month?: string, signal?: AbortSignal) {
 // Quyền shift.manage
 export async function getDayBoard(date: string, signal?: AbortSignal) {
   return (await apiRequest<DayBoard>(`/attendance${toQuery({ date })}`, { signal })).body.data
+}
+
+// ---- Bỏ ca (shift.manage) ----
+export type Walkout = {
+  id: string
+  staff: { id: string; fullName: string | null }
+  workDate: string
+  shiftName: string | null
+  plannedStartAt: string | null
+  plannedEndAt: string | null
+  checkInAt: string
+  leftAt: string | null
+  workedMinutes: number
+  earlyMinutes: number
+  reason: string
+  penalty: number | null // null = chưa đánh giá, 0 = không phạt
+  note: string
+  markedBy: string | null
+  markedAt: string
+  reviewedBy: string | null
+  reviewedAt: string | null
+  canEdit: boolean
+}
+export type WalkoutMonth = { month: string; lock: 'CLOSED' | 'DEADLINE' | null; pending: number; items: Walkout[] }
+// Cho ra ca từ leftAt (bỏ trống = bây giờ); penalty null = cuối tháng đánh giá. 409 ALREADY_CLOSED / REQUEST_PENDING / PAYROLL_CLOSED, 403 OWN_ATTENDANCE / MANAGER_ATTENDANCE
+export async function endForWalkout(id: string, body: { leftAt?: string; reason: string; penalty: number | null }) {
+  return (await apiRequest<Attendance>(`/attendance/${id}/end`, { method: 'POST', body })).body.data
+}
+export async function getWalkouts(month?: string, signal?: AbortSignal) {
+  return (await apiRequest<WalkoutMonth>(`/attendance/walkouts${toQuery({ month })}`, { signal })).body.data
+}
+export async function reviewWalkout(id: string, body: { penalty: number; note: string }) {
+  return (await apiRequest<WalkoutMonth>(`/attendance/walkouts/${id}`, { method: 'PUT', body })).body.data
+}
+// Đánh dấu nhầm. 409 ALREADY_BACK (đã vào ca lại)
+export async function undoWalkout(id: string) {
+  return (await apiRequest<WalkoutMonth>(`/attendance/walkouts/${id}`, { method: 'DELETE' })).body.data
+}
+
+// ---- Phạt nhân viên (shift.manage), tự trừ vào lương tháng ----
+export type Penalty = {
+  id: string
+  staff: { id: string; fullName: string | null }
+  date: string
+  amount: number
+  reason: string
+  createdBy: string | null
+  createdAt: string
+  editedBy: string | null
+  editedAt: string | null
+  cancelledBy: string | null
+  cancelledAt: string | null
+  canEdit: boolean
+}
+/** staff = những người mà người đang xem được phạt */
+export type PenaltyMonth = { month: string; lock: 'CLOSED' | 'DEADLINE' | null; staff: { id: string; fullName: string | null }[]; items: Penalty[] }
+export async function getPenalties(month?: string, signal?: AbortSignal) {
+  return (await apiRequest<PenaltyMonth>(`/attendance/penalties${toQuery({ month })}`, { signal })).body.data
+}
+// 409 ALREADY_FINED (ngày đó đã bị phạt, gửi lại kèm confirm) / PAYROLL_CLOSED / PAYROLL_DEADLINE, 403 OWN_PENALTY / MANAGER_PENALTY
+export async function createPenalty(body: { userId: string; date: string; amount: number; reason: string; confirm?: boolean }) {
+  return (await apiRequest<PenaltyMonth>('/attendance/penalties', { method: 'POST', body })).body.data
+}
+export async function updatePenalty(id: string, body: { amount: number; reason: string }) {
+  return (await apiRequest<PenaltyMonth>(`/attendance/penalties/${id}`, { method: 'PUT', body })).body.data
+}
+// Huỷ: thôi trừ lương, bản ghi vẫn giữ
+export async function cancelPenalty(id: string) {
+  return (await apiRequest<PenaltyMonth>(`/attendance/penalties/${id}`, { method: 'DELETE' })).body.data
 }
 
 // ---- Sửa công / tăng ca ----

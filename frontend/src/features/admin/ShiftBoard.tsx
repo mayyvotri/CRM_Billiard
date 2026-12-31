@@ -1,18 +1,23 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { addStoreWifi, FLAG_LABEL, getClockStaff, getDayBoard, getStoreWifi, removeStoreWifi, resetAttendanceDevice } from '../../api/attendance'
-import type { ClockStaff, StoreWifi, StoreWifiList } from '../../api/attendance'
+import type { ClockStaff, DayRow, StoreWifi, StoreWifiList } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
-import { cancelShift, listShifts, scheduleShift } from '../../api/shifts'
+import { assignRosterStaff, getDoubleRequests, getLateReviews, getSwapReviews, getWeekBoard, unassignRosterStaff } from '../../api/roster'
+import type { DoubleRequest, LateReviewItem, RosterRow, ShiftSwap, SwapShift, WeekBoard } from '../../api/roster'
+import { cancelShift, listShifts } from '../../api/shifts'
 import type { Shift } from '../../api/shifts'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { AttendanceReview } from '../staff/AttendanceRequests'
-import { LateReview } from '../staff/LateArrival'
-import { DoubleReview, SwapReview } from '../staff/ShiftSwap'
+import { AttendanceReview, WalkoutDialog } from '../staff/AttendanceRequests'
+import { PenaltyButton, PenaltyDialog, PenaltyTab } from '../staff/Penalties'
+import { LateDetail, needsAction } from '../staff/LateArrival'
+import { DoubleDetail, SwapDetail } from '../staff/ShiftSwap'
+import WeekGrid from '../staff/WeekGrid'
+import type { GridShift } from '../staff/WeekGrid'
 import { vnDateKey, fmtTime } from '../customer/format'
-import { addDays, DAY_STATUS, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, vnToIso, weekdayOf } from '../staff/workFormat'
+import { addDays, DAY_STATUS, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, penaltyLabel, reliefText, vnToIso, weekdayOf } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
 import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
@@ -31,21 +36,20 @@ const primaryBtn = 'flex cursor-pointer items-center justify-center gap-space-xs
 const stepBtn = 'flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high'
 
 export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
-  const [tab, setTab] = useState<'schedule' | 'attendance' | 'wifi' | 'devices'>('schedule')
+  const [tab, setTab] = useState<'schedule' | 'attendance' | 'penalties' | 'wifi' | 'devices'>('schedule')
+  const [walkouts, setWalkouts] = useState(0) // lần bỏ ca chưa đánh giá trong tháng
+  const [fining, setFining] = useState(false)
+  const [fined, setFined] = useState<{ text: string; month: string; n: number } | null>(null) // vừa phạt xong: mở tab Phạt đúng tháng
   return (
-    <AdminLayout page="shiftBoard" user={user} onNavigate={onNavigate} onLogout={onLogout}>
+    <AdminLayout page="shiftBoard" title="Lịch & Chấm công" note="Xếp ca, giờ vào ca và tan ca của nhân viên" user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
-        <div className="flex flex-wrap items-end justify-between gap-space-md">
-          <div>
-            <h1 className="text-headline-lg tracking-tight text-on-surface">Lịch &amp; Chấm công</h1>
-            <p className="mt-1 text-body-sm text-on-surface-variant">Xếp ca cho nhân viên và theo dõi giờ vào ca, tan ca.</p>
-          </div>
-        </div>
+        <div className="flex flex-wrap items-center justify-between gap-space-sm">
         <div role="tablist" aria-label="Lịch và chấm công" className="flex gap-space-sm overflow-x-auto border-b border-surface-container">
           {(
             [
               ['schedule', 'Xếp ca'],
               ['attendance', 'Bảng công'],
+              ['penalties', 'Phạt'],
               ['wifi', 'Wi-Fi của quán'],
               ['devices', 'Điện thoại chấm công'],
             ] as const
@@ -59,15 +63,15 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
               className={`-mb-px shrink-0 cursor-pointer whitespace-nowrap border-b-2 px-space-md py-space-sm text-body-sm font-semibold ${tab === value ? 'border-primary text-primary' : 'border-transparent text-on-surface-variant hover:text-on-surface'}`}
             >
               {label}
+              {value === 'penalties' && walkouts > 0 && <span className="ml-1.5 rounded-full bg-error-container px-2 py-0.5 text-caption text-on-error-container">{walkouts}</span>}
             </button>
           ))}
         </div>
+          <PenaltyButton onClick={() => setFining(true)} />
+        </div>
         {tab === 'schedule' && (
           <>
-            <LateReview onLogout={onLogout} />
-            <DoubleReview onLogout={onLogout} />
-            <SwapReview onLogout={onLogout} />
-            <Schedule onLogout={onLogout} />
+            <Schedule onLogout={onLogout} onOpenSetup={() => onNavigate('rosterSetup')} />
           </>
         )}
         {tab === 'attendance' && (
@@ -76,7 +80,22 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
             <DayAttendance onLogout={onLogout} />
           </>
         )}
+        {/* Chỉ ẩn, không gỡ: số trên tab luôn đúng */}
+        <div hidden={tab !== 'penalties'}>
+          <PenaltyTab key={fined?.n ?? 0} focus={fined} onLogout={onLogout} onPending={setWalkouts} />
+        </div>
         {tab === 'wifi' && <WifiSettings onLogout={onLogout} />}
+        {fining && (
+          <PenaltyDialog
+            onLogout={onLogout}
+            onClose={() => setFining(false)}
+            onDone={(text, month) => {
+              setFining(false)
+              setFined({ text, month, n: (fined?.n ?? 0) + 1 })
+              setTab('penalties')
+            }}
+          />
+        )}
         {tab === 'devices' && <Devices meId={user.id} onLogout={onLogout} />}
       </div>
     </AdminLayout>
@@ -85,72 +104,276 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
 
 // ---------------- Xếp ca ----------------
 
-function Schedule({ onLogout }: { onLogout: () => void }) {
+// Bảng chỉ có các ca của quán (Thiết lập ca), giống Đăng ký lịch. Ca lẻ xếp tay trước đây gộp vào ca gần giờ nhất, ghi rõ giờ riêng.
+// Đơn xin trễ / làm 2 ca / đổi ca nằm ngay trong ô của ca đó (31/12/2026), bấm vào để xem và duyệt.
+type Cell = GridShift & { started: boolean; requests: Request[] }
+type Request = { id: string; todo: boolean; urgent?: boolean; title: string; who: string; note: string; shifts: SwapShift[] }
+
+const nameOf = (p: { fullName: string | null }) => p.fullName ?? 'Nhân viên'
+const doubleId = (r: DoubleRequest) => `double:${r.shift.id}:${r.user.id}`
+function toRequests(late: LateReviewItem[], doubles: DoubleRequest[], swaps: ShiftSwap[]): Request[] {
+  return [
+    ...late.map((r) => ({
+      id: `late:${r.id}`,
+      todo: needsAction(r),
+      urgent: r.urgent,
+      title: `Xin trễ, đến ${fmtTime(r.arriveAt)}`,
+      who: nameOf(r.user),
+      note: r.status === 'PENDING' ? 'Chờ duyệt' : r.cover ? `${nameOf(r.cover)} ở lại` : r.settled ? 'Đã sắp xếp' : 'Cần xếp người',
+      shifts: [r.shift],
+    })),
+    ...doubles.map((r) => ({ id: doubleId(r), todo: !r.mine, title: 'Xin làm 2 ca', who: nameOf(r.user), note: r.left === 0 ? 'Vị trí đã đủ người' : 'Chờ duyệt', shifts: [r.shift] })),
+    ...swaps.map((s) => ({
+      id: `swap:${s.id}`,
+      todo: !s.myRole,
+      title: s.targetShift ? 'Đổi ca' : 'Nhường ca',
+      who: `${nameOf(s.requester)} ${s.targetShift ? '⇄' : '→'} ${nameOf(s.target)}`,
+      note: `Duyệt trước ${fmtTime(s.deadlineAt)} ${dayMonth(vnDateKey(s.deadlineAt))}`,
+      shifts: s.targetShift ? [s.requesterShift, s.targetShift] : [s.requesterShift], // đổi 2 ca: hiện ở cả 2 ngày
+    })),
+  ]
+}
+type Extra = { shift: Shift; note: string }
+const EXTRA = 'rieng:'
+
+function toCells(board: WeekBoard, shifts: Shift[], requests: Request[]) {
+  const templates = board.templates ?? []
+  const known = new Set(templates.map((t) => t.id))
+  const extras = new Map<string, Extra>()
+  const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
+  const nearest = (iso: string) => {
+    const at = minutes(fmtTime(iso))
+    const gap = (t: RosterRow) => Math.min(Math.abs(minutes(t.startTime) - at), 1440 - Math.abs(minutes(t.startTime) - at))
+    return [...templates].sort((a, b) => gap(a) - gap(b))[0]
+  }
+  const days = board.days.map(({ date, shifts: planned }) => {
+    const cells = new Map<string, Cell>(planned.filter((s) => s.templateId && known.has(s.templateId)).map((s) => [s.templateId!, { ...s, requests: [] }]))
+    const rowOf = new Map([...cells].map(([key, s]) => [s.id, key])) // ca → hàng đang chứa ca đó
+    const inGrid = new Set(rowOf.keys())
+    // Ngày chưa có ca của hàng này: tạo ô trống theo giờ của ca mẫu
+    const cellAt = (startAt: string, endAt: string | null, name: string, id: string): [string, Cell] => {
+      const t = nearest(startAt)
+      const key = rowOf.get(id) ?? t?.id ?? name
+      const cell = cells.get(key) ?? {
+        id,
+        templateId: key,
+        name: t?.name ?? name,
+        startAt: t ? vnToIso(date, t.startTime) : startAt,
+        endAt: t ? (t.endTime ? vnToIso(t.endTime <= t.startTime ? addDays(date, 1) : date, t.endTime) : null) : endAt,
+        untilClose: t ? !t.endTime : !endAt,
+        started: true,
+        slots: [],
+        requests: [],
+      }
+      return [key, cell]
+    }
+    for (const s of shifts.filter((x) => x.shiftDate === date && x.staff.length && !inGrid.has(x.id))) {
+      const startAt = s.plannedStartAt ?? s.startAt
+      const [key, cell] = cellAt(startAt, s.plannedEndAt, s.name, s.id)
+      rowOf.set(s.id, key)
+      extras.set(s.id, { shift: s, note: fmtRange(startAt, s.plannedEndAt) })
+      cells.set(key, { ...cell, slots: [...cell.slots, { positionId: `${EXTRA}${s.id}`, positionName: '', count: s.staff.length, left: 0, taken: s.staff.map((x) => ({ id: x.id, fullName: x.fullName ?? 'Tài khoản đã xoá', mine: false })) }] })
+    }
+    for (const r of requests) {
+      for (const s of r.shifts.filter((x) => vnDateKey(x.startAt) === date)) {
+        const [key, cell] = cellAt(s.startAt, s.endAt, s.name, s.id)
+        if (!cell.requests.includes(r)) cells.set(key, { ...cell, requests: [...cell.requests, r] })
+      }
+    }
+    return { date, shifts: [...cells.values()] }
+  })
+  return { days, extras }
+}
+
+type Adding = { date: string; templateId?: string; positionId?: string }
+type Removing = { title: string; text: string; ok: string; fn: () => Promise<unknown> }
+
+function Schedule({ onLogout, onOpenSetup }: { onLogout: () => void; onOpenSetup: () => void }) {
   const [todayKey] = useState(() => vnDateKey(new Date()))
   const [monday, setMonday] = useState(() => mondayOf(todayKey))
-  const [adding, setAdding] = useState<string | null>(null) // ngày đang thêm ca
-  const [removing, setRemoving] = useState<Shift | null>(null)
-  const { data, error, reload } = useLoad(monday, (s) => listShifts({ from: vnToIso(monday, '00:00'), to: vnToIso(addDays(monday, 7), '00:00') }, s), onLogout)
-  const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i))
+  const [adding, setAdding] = useState<Adding | null>(null)
+  const [removing, setRemoving] = useState<Removing | null>(null)
+  // Lấy lịch tuần trước: máy chủ tạo sẵn ca của tuần này + tuần sau
+  const { data, error, reload } = useLoad(
+    monday,
+    async (s) => {
+      const board = await getWeekBoard(monday, s)
+      return { board, shifts: await listShifts({ from: vnToIso(monday, '00:00'), to: vnToIso(addDays(monday, 7), '00:00') }, s) }
+    },
+    onLogout,
+  )
+  const late = useLoad('lateReviews', getLateReviews, onLogout)
+  const doubles = useLoad('doubleReviews', getDoubleRequests, onLogout)
+  const swaps = useLoad('swapReviews', getSwapReviews, onLogout)
+  const [openId, setOpenId] = useState<string | null>(null) // đơn đang xem; xử lý ở nơi khác thì tự đóng
+  const [notice, setNotice] = useState<string | null>(null)
+  const refresh = () => {
+    reload()
+    late.reload()
+    doubles.reload()
+    swaps.reload()
+  }
+  useSocketEvent('roster:changed', refresh)
+  const requests = toRequests(late.data ?? [], doubles.data ?? [], swaps.data ?? [])
+  const grid = data && toCells(data.board, data.shifts, requests)
+  const weeksOf = (r: Request) => [...new Set(r.shifts.map((s) => mondayOf(vnDateKey(s.startAt))))]
+  const todo = requests.filter((r) => r.todo)
+  const here = todo.filter((r) => weeksOf(r).includes(monday)).length
+  // Đơn ở tuần khác không thấy trên bảng: báo để bấm sang
+  const elsewhere = new Map<string, number>()
+  for (const r of todo) if (!weeksOf(r).includes(monday)) elsewhere.set(weeksOf(r)[0], (elsewhere.get(weeksOf(r)[0]) ?? 0) + 1)
+  const openLate = late.data?.find((r) => `late:${r.id}` === openId)
+  const openDouble = doubles.data?.find((r) => doubleId(r) === openId)
+  const openSwap = swaps.data?.find((r) => `swap:${r.id}` === openId)
+  const detail = {
+    onLogout,
+    onClose: () => setOpenId(null),
+    onDone: (text: string, keepOpen?: boolean) => {
+      setNotice(text)
+      if (!keepOpen) setOpenId(null)
+      refresh()
+    },
+  }
+  const canAdd = !!data?.board.planned && data.board.summary.slots > 0
+  const removeBtn = 'flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-error'
   return (
     <section aria-label="Lịch xếp ca" className="space-y-space-md">
-      <div className="flex flex-wrap items-center gap-space-sm">
+      <div className="flex flex-wrap items-center gap-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
+        <div className="flex items-center gap-space-sm">
         <button type="button" aria-label="Xem tuần trước" onClick={() => setMonday((m) => addDays(m, -7))} className={stepBtn}>
           <Icon name="chevron_left" size={20} />
         </button>
-        <span className="min-w-32 text-center text-body-sm font-semibold text-on-surface">
+        <span className="min-w-32 text-center text-body-lg font-bold text-on-surface">
           {dayMonth(monday)} – {dayMonth(addDays(monday, 6))}
         </span>
         <button type="button" aria-label="Xem tuần sau" onClick={() => setMonday((m) => addDays(m, 7))} className={stepBtn}>
           <Icon name="chevron_right" size={20} />
         </button>
-        <button type="button" onClick={() => setAdding(days.includes(todayKey) ? todayKey : monday)} className={`${primaryBtn} ml-auto`}>
+        </div>
+      {todo.length > 0 && (
+        <div role="group" aria-label="Đơn cần xử lý" className="flex min-w-60 flex-1 flex-wrap items-center gap-space-sm text-body-sm text-on-surface">
+          <span>{here ? <><b>{here} đơn cần xử lý</b> trong tuần này, bấm vào đơn trên lịch để duyệt.</> : 'Tuần này không có đơn cần xử lý.'}</span>
+          {[...elsewhere].sort().map(([week, n]) => (
+            <button key={week} type="button" onClick={() => setMonday(week)} className="cursor-pointer rounded-full bg-error-container px-3 py-1 text-caption font-semibold text-on-error-container">
+              Tuần {dayMonth(week)} – {dayMonth(addDays(week, 6))}: {n} đơn
+            </button>
+          ))}
+        </div>
+      )}
+        <button type="button" disabled={!canAdd} onClick={() => setAdding({ date: mondayOf(todayKey) === monday ? todayKey : monday })} className={`${primaryBtn} ml-auto`}>
           <Icon name="add" size={18} /> Xếp ca
         </button>
       </div>
-      <Banner msg={error} />
+      <Banner msg={error ?? late.error ?? doubles.error ?? swaps.error} />
+      {notice && (
+        <p role="status" className="rounded-xl bg-emerald-500/15 px-space-md py-2 text-body-sm text-on-surface">
+          {notice}
+        </p>
+      )}
       {!data && !error && (
         <p role="status" className="text-body-sm text-on-surface-variant">
           Đang tải lịch…
         </p>
       )}
-      {data && (
-        <ul className="grid grid-cols-1 gap-space-md md:grid-cols-2 xl:grid-cols-4">
-          {days.map((d) => {
-            const list = data.filter((s) => s.shiftDate === d).sort((a, b) => a.startAt.localeCompare(b.startAt))
-            return (
-              <li key={d} aria-label={`${weekdayOf(d)} ${dayMonth(d)}`} className={`space-y-space-sm rounded-2xl bg-surface-container-lowest p-space-md shadow-sm ${d === todayKey ? 'ring-1 ring-primary' : ''}`}>
-                <div className="flex items-center justify-between">
-                  <h2 className="text-body-semibold text-on-surface">
-                    {weekdayOf(d)} <span className="text-caption text-on-surface-variant">{dayMonth(d)}</span>
-                  </h2>
-                  <button type="button" aria-label={`Xếp ca ${weekdayOf(d)} ${dayMonth(d)}`} onClick={() => setAdding(d)} className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-primary hover:bg-surface-container">
-                    <Icon name="add" size={18} />
-                  </button>
-                </div>
-                {list.length === 0 && <p className="text-caption text-on-surface-variant">Chưa xếp ca.</p>}
-                {list.map((s) => (
-                  <div key={s.id} className="flex items-start justify-between gap-1 rounded-xl bg-surface-container-low p-space-sm">
-                    <div className="min-w-0">
-                      <p className="text-body-sm font-semibold text-on-surface">{s.name}</p>
-                      <p className="text-caption text-on-surface-variant">{fmtRange(s.plannedStartAt ?? s.startAt, s.plannedEndAt)}</p>
-                      <p className="text-caption text-on-surface">{s.staff.map((x) => x.fullName ?? 'Tài khoản đã xoá').join(', ')}</p>
-                    </div>
-                    {s.status === 'SCHEDULED' && (
-                      <button type="button" aria-label={`Hủy ${s.name} ${dayMonth(d)}`} onClick={() => setRemoving(s)} className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-error">
-                        <Icon name="delete" size={16} />
-                      </button>
-                    )}
-                  </div>
+      {data && grid && (
+        <WeekGrid
+          label="Lịch xếp ca trong tuần"
+          compact
+          today={todayKey}
+          days={grid.days}
+          baseRows={data.board.templates}
+          pickLabel="Xếp người vào"
+          canPick={(s) => !s.started}
+          onPick={(s, slot, date) => setAdding({ date, templateId: s.templateId, positionId: slot.positionId })}
+          dayAction={(d) =>
+            canAdd && d >= todayKey ? (
+              <button type="button" aria-label={`Xếp ca ${weekdayOf(d)} ${dayMonth(d)}`} onClick={() => setAdding({ date: d })} className="mx-auto mt-1 flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-primary hover:bg-surface-container">
+                <Icon name="add" size={18} />
+              </button>
+            ) : null
+          }
+          shiftFooter={(s, date) =>
+            s.requests.length > 0 && (
+              <ul aria-label={`Đơn của ${s.name} ${weekdayOf(date).toLowerCase()} ${dayMonth(date)}`} className="mt-1.5 space-y-1.5">
+                {s.requests.map((r) => (
+                  <li key={r.id}>
+                    <button
+                      type="button"
+                      aria-label={`Xem đơn: ${r.who}, ${r.title}`}
+                      onClick={() => {
+                        setNotice(null)
+                        setOpenId(r.id)
+                      }}
+                      className={`flex w-full cursor-pointer flex-col rounded-lg border-l-4 px-2 py-1.5 text-left hover:opacity-90 ${!r.todo ? 'border-emerald-500 bg-emerald-500/10 text-on-surface' : r.urgent ? 'border-error bg-error-container text-on-error-container' : 'border-tertiary bg-tertiary-fixed text-on-tertiary-fixed-variant'}`}
+                    >
+                      <span className="text-caption font-bold">{r.title}</span>
+                      <span className="text-body-sm font-semibold break-words">{r.who}</span>
+                      <span className="text-caption">
+                        {r.urgent && r.todo && 'Báo gấp · '}
+                        {r.note}
+                      </span>
+                    </button>
+                  </li>
                 ))}
-              </li>
+              </ul>
             )
-          })}
-        </ul>
+          }
+          personFooter={(p, s, slot, date) => {
+            const extra = grid.extras.get(slot.positionId.slice(EXTRA.length))
+            const name = p.fullName ?? 'nhân viên'
+            const when = `${weekdayOf(date).toLowerCase()} ${dayMonth(date)}`
+            if (extra) {
+              return (
+                <span className="flex items-center justify-between gap-1 text-caption text-on-surface-variant">
+                  Xếp riêng {extra.note}
+                  {extra.shift.status === 'SCHEDULED' && (
+                    <button
+                      type="button"
+                      aria-label={`Hủy ${extra.shift.name} ${dayMonth(date)} của ${name}`}
+                      onClick={() => setRemoving({ title: 'Hủy ca đã xếp?', ok: 'Hủy ca', text: `${extra.shift.name}, ${when}, ${extra.note} (${extra.shift.staff.map((x) => x.fullName ?? 'Tài khoản đã xoá').join(', ')}). Nhân viên trong ca sẽ không còn thấy ca này trên lịch.`, fn: () => cancelShift(extra.shift.id) })}
+                      className={removeBtn}
+                    >
+                      <Icon name="close" size={16} />
+                    </button>
+                  )}
+                </span>
+              )
+            }
+            if (s.started) return null
+            return (
+              <button
+                type="button"
+                aria-label={`Bỏ ${name} khỏi ${s.name} ${when}`}
+                onClick={() => setRemoving({ title: 'Bỏ người khỏi ca?', ok: 'Bỏ khỏi ca', text: `Bỏ ${name} khỏi ${slot.positionName} – ${s.name} ${when}? Người này sẽ nhận thông báo.`, fn: () => unassignRosterStaff(s.id, p.id) })}
+                className={`${removeBtn} self-end`}
+              >
+                <Icon name="close" size={16} />
+              </button>
+            )
+          }}
+        />
       )}
-      {adding && (
-        <ShiftForm
-          day={adding}
+      {data && !canAdd && (
+        <p className="flex flex-wrap items-center gap-1 text-caption text-on-surface-variant">
+          {!data.board.planned ? (
+            'Chỉ xếp ca được cho tuần này và tuần sau.'
+          ) : (
+            <>
+              Chưa nhập số người cần cho từng ca.
+              <button type="button" onClick={onOpenSetup} className="cursor-pointer font-semibold text-primary underline">
+                Mở Thiết lập ca
+              </button>
+            </>
+          )}
+        </p>
+      )}
+      {openLate && <LateDetail key={openId} r={openLate} {...detail} />}
+      {openDouble && <DoubleDetail key={openId} r={openDouble} {...detail} />}
+      {openSwap && <SwapDetail key={openId} s={openSwap} {...detail} />}
+      {adding && data && (
+        <AssignDialog
+          start={adding}
+          board={data.board}
           onClose={() => setAdding(null)}
           onLogout={onLogout}
           onDone={() => {
@@ -160,8 +383,8 @@ function Schedule({ onLogout }: { onLogout: () => void }) {
         />
       )}
       {removing && (
-        <CancelShiftDialog
-          shift={removing}
+        <RemoveDialog
+          item={removing}
           onClose={() => setRemoving(null)}
           onLogout={onLogout}
           onDone={() => {
@@ -199,40 +422,45 @@ function useSubmit(onLogout: () => void) {
 
 type DialogProps = { onClose: () => void; onDone: () => void; onLogout: () => void }
 
-function ShiftForm({ day, onClose, onDone, onLogout }: DialogProps & { day: string }) {
-  const [f, setF] = useState({ name: 'Ca sáng', day, start: '08:00', end: '16:00' })
-  const [picked, setPicked] = useState<string[]>([])
-  const [invalid, setInvalid] = useState<{ name?: string; time?: string; staff?: string }>({})
-  // Chỉ tài khoản loại Nhân viên (tài khoản quầy không chấm công, quản lý không có lịch)
+/** Xếp 1 người vào 1 chỗ trống của ca: chỉ chọn trong các ca của quán, giờ theo Thiết lập ca. */
+function AssignDialog({ start, board, onClose, onDone, onLogout }: DialogProps & { start: Adding; board: WeekBoard }) {
+  const [date, setDate] = useState(start.date)
+  const shiftsOf = (d: string) => board.days.find((x) => x.date === d)?.shifts ?? []
+  const open = (d: string, id?: string) => {
+    const s = shiftsOf(d).find((x) => x.templateId === id)
+    return s && !s.started ? s.slots.filter((sl) => sl.left > 0) : []
+  }
+  const templates = board.templates ?? []
+  const [templateId, setTemplateId] = useState(start.templateId ?? templates.find((t) => open(start.date, t.id).length)?.id ?? templates[0]?.id)
+  const [area, setArea] = useState(start.positionId)
+  const [userId, setUserId] = useState('')
+  const [invalid, setInvalid] = useState<string | undefined>()
   const staff = useLoad('staff', getClockStaff, onLogout)
-  const people = staff.data?.filter((u) => !u.isManager)
   const { busy, error, run } = useSubmit(onLogout)
-  const overnight = f.end < f.start
-  // Có người đã có ca trong ngày: máy chủ hỏi lại, bấm "Vẫn xếp ca thứ 2" mới lưu. Đổi ngày / người thì hỏi lại từ đầu
-  const pickKey = `${f.day}|${[...picked].sort().join()}`
+  const target = shiftsOf(date).find((s) => s.templateId === templateId)
+  const slots = open(date, templateId)
+  const positionId = slots.find((s) => s.positionId === area)?.positionId ?? slots[0]?.positionId
+  const inShift = new Set(target?.slots.flatMap((s) => s.taken.map((t) => t.id)))
+  // Quản lý không có lịch; người đã có trong ca này thì không chọn lại
+  const people = staff.data?.filter((u) => !u.isManager && !inShift.has(u.id))
+  const picked = people?.some((u) => u.id === userId) ? userId : ''
+  // Người đã có ca trong ngày: máy chủ hỏi lại, bấm "Vẫn xếp ca thứ 2" mới lưu. Đổi ca / người thì hỏi lại từ đầu
+  const pickKey = `${target?.id}|${picked}`
   const [doubleKey, setDoubleKey] = useState('')
   const allowDouble = doubleKey === pickKey
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    const errs = {
-      ...(f.name.trim().length < 2 ? { name: 'Tên ca tối thiểu 2 ký tự' } : {}),
-      ...(!f.day || !f.start || !f.end ? { time: 'Nhập đủ ngày và giờ' } : f.start === f.end ? { time: 'Giờ kết thúc phải khác giờ bắt đầu' } : {}),
-      ...(!picked.length ? { staff: 'Chọn ít nhất 1 nhân viên' } : {}),
-    }
-    setInvalid(errs)
-    if (busy || Object.keys(errs).length) return
-    void run(
-      async () => {
-        try {
-          await scheduleShift({ name: f.name.trim(), startAt: vnToIso(f.day, f.start), plannedEndAt: vnToIso(overnight ? addDays(f.day, 1) : f.day, f.end), staffIds: picked, ...(allowDouble && { allowDouble }) })
-        } catch (err) {
-          if (err instanceof ApiError && err.details[0]?.reason === 'DOUBLE_SHIFT') setDoubleKey(pickKey)
-          throw err
-        }
-      },
-      onDone,
-    )
+    setInvalid(picked ? undefined : 'Chọn nhân viên')
+    if (busy || !picked || !target || !positionId) return
+    void run(async () => {
+      try {
+        await assignRosterStaff(target.id, picked, positionId, allowDouble)
+      } catch (err) {
+        if (err instanceof ApiError && err.details[0]?.reason === 'DOUBLE_SHIFT') setDoubleKey(pickKey)
+        throw err
+      }
+    }, onDone)
   }
   const label = 'block text-body-sm font-medium text-on-surface'
   return (
@@ -245,83 +473,100 @@ function ShiftForm({ day, onClose, onDone, onLogout }: DialogProps & { day: stri
       footer={
         <>
           <CancelBtn onClose={onClose} />
-          <button type="submit" disabled={busy} className={primaryBtn}>
+          <button type="submit" disabled={busy || !positionId} className={primaryBtn}>
             {busy ? 'Đang lưu…' : allowDouble ? 'Vẫn xếp ca thứ 2' : 'Lưu ca'}
           </button>
         </>
       }
     >
       <Banner msg={error} />
-      <div>
-        <label className={label}>
-          Tên ca
-          <input value={f.name} maxLength={40} onChange={(e) => setF({ ...f, name: e.target.value })} className={`mt-1 ${inputCls(!!invalid.name)}`} />
-        </label>
-        <FieldError id="shift-name-err" msg={invalid.name} />
-      </div>
-      <div>
-        <div className="grid grid-cols-1 gap-space-sm sm:grid-cols-3">
-          <label className={label}>
-            Ngày
-            <input type="date" value={f.day} onChange={(e) => setF({ ...f, day: e.target.value })} className={`mt-1 ${inputCls(!!invalid.time)}`} />
-          </label>
-          <label className={label}>
-            Bắt đầu
-            <input type="time" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} className={`mt-1 ${inputCls(!!invalid.time)}`} />
-          </label>
-          <label className={label}>
-            Kết thúc
-            <input type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} className={`mt-1 ${inputCls(!!invalid.time)}`} />
-          </label>
-        </div>
-        {overnight && <p className="mt-1 text-caption text-on-surface-variant">Ca qua đêm, kết thúc vào hôm sau.</p>}
-        <FieldError id="shift-time-err" msg={invalid.time} />
-      </div>
+      <label className={label}>
+        Ngày
+        <select value={date} onChange={(e) => setDate(e.target.value)} className={`mt-1 ${inputCls(false)}`}>
+          {board.days.map((d) => (
+            <option key={d.date} value={d.date}>
+              {weekdayOf(d.date)}, {dayMonth(d.date)}
+            </option>
+          ))}
+        </select>
+      </label>
       <fieldset>
-        <legend className={label}>Nhân viên</legend>
-        <Banner msg={staff.error} />
-        {staff.loading && <p className="text-caption text-on-surface-variant">Đang tải danh sách…</p>}
-        {people?.length === 0 && <p className="text-caption text-on-surface-variant">Quán chưa có nhân viên nào đang hoạt động.</p>}
-        <div className="mt-1 max-h-48 space-y-1 overflow-y-auto">
-          {people?.map((u) => (
-            <label key={u.id} className="flex cursor-pointer items-center gap-space-sm rounded-lg bg-surface-container-low px-space-sm py-2 text-body-sm text-on-surface">
-              <input type="checkbox" checked={picked.includes(u.id)} onChange={() => setPicked((p) => (p.includes(u.id) ? p.filter((x) => x !== u.id) : [...p, u.id]))} />
-              {u.fullName}
-              {u.position && <span className="text-caption text-on-surface-variant">{u.position}</span>}
+        <legend className={label}>Ca</legend>
+        <div className="mt-1 grid gap-space-sm sm:grid-cols-3">
+          {templates.map((t) => (
+            <label key={t.id} className={`flex cursor-pointer items-start gap-2 rounded-lg px-space-sm py-2 text-body-sm text-on-surface ${templateId === t.id ? 'bg-primary-container/20 ring-1 ring-primary' : 'bg-surface-container-low'}`}>
+              <input type="radio" name="shift" value={t.id} checked={templateId === t.id} onChange={() => setTemplateId(t.id)} className="mt-1" />
+              <span>
+                <span className="block font-semibold">{t.name}</span>
+                <span className="block text-caption text-on-surface-variant">
+                  {t.startTime} – {t.endTime ?? 'hết khách'}
+                </span>
+              </span>
             </label>
           ))}
         </div>
-        <FieldError id="shift-staff-err" msg={invalid.staff} />
       </fieldset>
+      {!positionId ? (
+        <p role="note" className="rounded-lg bg-surface-container-low px-space-sm py-2 text-body-sm text-on-surface">
+          {!target ? 'Ngày này không có ca đã chọn.' : target.started ? 'Ca này đã bắt đầu, không xếp thêm người được.' : 'Ca này đã đủ người. Cần thêm thì tăng số người ở Thiết lập ca.'}
+        </p>
+      ) : (
+        <>
+          <label className={label}>
+            Khu vực
+            <select value={positionId} onChange={(e) => setArea(e.target.value)} className={`mt-1 ${inputCls(false)}`}>
+              {slots.map((s) => (
+                <option key={s.positionId} value={s.positionId}>
+                  {s.positionName} (thiếu {s.left})
+                </option>
+              ))}
+            </select>
+          </label>
+          <fieldset>
+            <legend className={label}>Nhân viên</legend>
+            <Banner msg={staff.error} />
+            {staff.loading && <p className="text-caption text-on-surface-variant">Đang tải danh sách…</p>}
+            {people?.length === 0 && <p className="text-caption text-on-surface-variant">Không còn nhân viên nào để xếp.</p>}
+            <div className="mt-1 max-h-48 space-y-1 overflow-y-auto">
+              {people?.map((u) => (
+                <label key={u.id} className="flex cursor-pointer items-center gap-space-sm rounded-lg bg-surface-container-low px-space-sm py-2 text-body-sm text-on-surface">
+                  <input type="radio" name="staff" checked={picked === u.id} onChange={() => setUserId(u.id)} />
+                  {u.fullName}
+                  {u.position && <span className="text-caption text-on-surface-variant">{u.position}</span>}
+                </label>
+              ))}
+            </div>
+            <FieldError id="shift-staff-err" msg={picked ? undefined : invalid} />
+          </fieldset>
+        </>
+      )}
     </Modal>
   )
 }
 
-function CancelShiftDialog({ shift, onClose, onDone, onLogout }: DialogProps & { shift: Shift }) {
+function RemoveDialog({ item, onClose, onDone, onLogout }: DialogProps & { item: Removing }) {
   const { busy, error, run } = useSubmit(onLogout)
   return (
     <Modal
-      title="Hủy ca đã xếp?"
+      title={item.title}
       icon="delete"
       iconCls="bg-error-container text-on-error-container"
       onClose={onClose}
       onSubmit={(e) => {
         e.preventDefault()
-        if (!busy) void run(() => cancelShift(shift.id), onDone)
+        if (!busy) void run(item.fn, onDone)
       }}
       footer={
         <>
           <CancelBtn onClose={onClose} label="Giữ lại" />
           <button type="submit" disabled={busy} className="cursor-pointer rounded-lg bg-error px-4 py-2 text-body-sm font-semibold text-on-error disabled:opacity-60">
-            {busy ? 'Đang hủy…' : 'Hủy ca'}
+            {busy ? 'Đang lưu…' : item.ok}
           </button>
         </>
       }
     >
       <Banner msg={error} />
-      <p className="text-body-sm text-on-surface">
-        {shift.name}, {weekdayOf(shift.shiftDate)} {dayMonth(shift.shiftDate)}, {fmtRange(shift.plannedStartAt ?? shift.startAt, shift.plannedEndAt)}. Nhân viên trong ca sẽ không còn thấy ca này trên lịch.
-      </p>
+      <p className="text-body-sm text-on-surface">{item.text}</p>
     </Modal>
   )
 }
@@ -333,10 +578,12 @@ function DayAttendance({ onLogout }: { onLogout: () => void }) {
   const { data, error, reload } = useLoad(date, (s) => getDayBoard(date, s), onLogout)
   // Có người vừa chấm công → tải lại
   useSocketEvent('attendance:changed', reload)
+  const [ending, setEnding] = useState<DayRow | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const s = data?.summary
   return (
     <section aria-label="Bảng công theo ngày" className="space-y-space-md">
-      <div className="flex flex-wrap items-center gap-space-sm">
+      <div className="flex flex-wrap items-center gap-space-sm rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
         <button type="button" aria-label="Xem ngày trước" onClick={() => setDate((d) => addDays(d, -1))} className={stepBtn}>
           <Icon name="chevron_left" size={20} />
         </button>
@@ -344,17 +591,22 @@ function DayAttendance({ onLogout }: { onLogout: () => void }) {
         <button type="button" aria-label="Xem ngày sau" onClick={() => setDate((d) => addDays(d, 1))} className={stepBtn}>
           <Icon name="chevron_right" size={20} />
         </button>
+        {s && (
+          <p aria-label="Tổng hợp ngày" className="min-w-60 flex-1 text-body-sm text-on-surface">
+            Đang làm {s.working} · Đã tan ca {s.closed} · Đi trễ {s.late} · Chưa vào hoặc vắng {s.notIn} · Quên tan ca {s.missingOut}
+            {s.review > 0 && ` · Cần xem lại ${s.review}`}
+          </p>
+        )}
         <button type="button" onClick={reload} className="ml-auto flex cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container px-3 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-container-high">
           <Icon name="refresh" size={18} /> Làm mới
         </button>
       </div>
-      {s && (
-        <p aria-label="Tổng hợp ngày" className="text-body-sm text-on-surface-variant">
-          Đang làm {s.working} · Đã tan ca {s.closed} · Đi trễ {s.late} · Chưa vào hoặc vắng {s.notIn} · Quên tan ca {s.missingOut}
-          {s.review > 0 && ` · Cần xem lại ${s.review}`}
+      <Banner msg={error} />
+      {notice && (
+        <p role="status" className="rounded-xl bg-emerald-500/15 px-space-md py-2 text-body-sm text-on-surface">
+          {notice}
         </p>
       )}
-      <Banner msg={error} />
       {!data && !error && (
         <p role="status" className="text-body-sm text-on-surface-variant">
           Đang tải bảng công…
@@ -381,8 +633,9 @@ function DayAttendance({ onLogout }: { onLogout: () => void }) {
                     <p className="text-caption text-on-surface-variant">{[r.staff.employeeCode, r.staff.position].filter(Boolean).join(' · ')}</p>
                   </td>
                   <td className="px-space-md py-space-sm">
-                    {r.shiftName && <p>{r.shiftName}</p>}
+                    {r.shiftName && <p>{[r.shiftName, r.area].filter(Boolean).join(' · ')}</p>}
                     <p className="text-caption text-on-surface-variant">{fmtRange(r.plannedStartAt, r.plannedEndAt)}</p>
+                    {(r.relieves || r.relievedBy) && <p className="text-caption text-on-surface">{reliefText(r)}</p>}
                   </td>
                   <td className="px-space-md py-space-sm">
                     {r.checkInAt ? fmtTime(r.checkInAt) : '–'}
@@ -399,15 +652,32 @@ function DayAttendance({ onLogout }: { onLogout: () => void }) {
                     <span className={`rounded-full px-2 py-0.5 text-caption font-semibold whitespace-nowrap ${DAY_STATUS[r.status].cls}`}>{DAY_STATUS[r.status].label}</span>
                     {(r.flags ?? []).map((f) => (
                       <p key={f} className="mt-1 text-caption whitespace-nowrap text-on-tertiary-fixed-variant">
-                        {f === 'OVERTIME_PENDING' ? `Tăng ca ${fmtOvertime(r.overtimeMinutes)} chờ duyệt` : FLAG_LABEL[f]}
+                        {f === 'OVERTIME_PENDING' ? `Tăng ca ${fmtOvertime(r.overtimeMinutes)} chờ duyệt` : f === 'WALKOUT' && r.walkout ? `Bỏ ca · ${penaltyLabel(r.walkout.penalty)}` : FLAG_LABEL[f]}
                       </p>
                     ))}
+                    {r.canEnd && (
+                      <button type="button" aria-label={`Cho ${r.staff.fullName ?? 'nhân viên'} ra ca`} onClick={() => { setNotice(null); setEnding(r) }} className="mt-1 block cursor-pointer text-caption font-semibold whitespace-nowrap text-error underline">
+                        {r.status === 'WORKING' ? 'Cho ra ca' : 'Ghi bỏ ca'}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      )}
+      {ending && (
+        <WalkoutDialog
+          row={ending}
+          onLogout={onLogout}
+          onClose={() => setEnding(null)}
+          onDone={(text) => {
+            setEnding(null)
+            setNotice(text)
+            reload()
+          }}
+        />
       )}
     </section>
   )
@@ -443,7 +713,7 @@ function Devices({ meId, onLogout }: { meId?: string; onLogout: () => void }) {
 
   return (
     <section aria-label="Điện thoại chấm công" className="space-y-space-md">
-      <p className="text-body-sm text-on-surface-variant">Mỗi nhân viên chỉ chấm công trên 1 điện thoại, mỗi điện thoại chỉ thuộc 1 nhân viên. Chấm bằng máy khác sẽ bị chặn và bạn nhận được thông báo. Nhân viên đổi điện thoại hoặc cài lại ứng dụng thì bấm "Đổi máy" để lần chấm sau gắn máy mới.</p>
+      <p className="on-photo text-body-sm text-on-surface-variant">Mỗi nhân viên chỉ chấm công trên 1 điện thoại, mỗi điện thoại chỉ thuộc 1 nhân viên. Chấm bằng máy khác sẽ bị chặn và bạn nhận được thông báo. Nhân viên đổi điện thoại hoặc cài lại ứng dụng thì bấm "Đổi máy" để lần chấm sau gắn máy mới.</p>
       <Banner msg={error} />
       {msg && (
         <p role={msg.bad ? 'alert' : 'status'} className={`rounded-xl px-space-md py-2 text-body-sm ${msg.bad ? 'bg-error-container/60 text-on-error-container' : 'bg-emerald-500/15 text-on-surface'}`}>
@@ -546,7 +816,7 @@ function WifiSettings({ onLogout }: { onLogout: () => void }) {
   const full = !!data && items.length >= data.max
   return (
     <section aria-label="Wi-Fi của quán" className="space-y-space-md">
-      <p className="max-w-3xl text-body-sm text-on-surface-variant">
+      <p className="on-photo text-body-sm text-on-surface-variant">
         Nhân viên phải nối Wi-Fi đã lưu ở đây mới vào ca, tan ca được. Chưa lưu Wi-Fi nào thì chưa ai chấm công được.
       </p>
       <Banner msg={error} />
@@ -619,7 +889,7 @@ function WifiSettings({ onLogout }: { onLogout: () => void }) {
               ))}
             </ul>
           )}
-          <p className="flex items-start gap-space-xs text-caption text-on-surface-variant">
+          <p className="on-photo flex items-start gap-space-xs text-caption text-on-surface-variant">
             <Icon name="info" size={16} /> Nhà mạng có thể đổi địa chỉ Internet của quán khi khởi động lại modem. Khi đó nhân viên chấm công sẽ báo chưa dùng Wi-Fi của quán:
             ra quán, nối Wi-Fi rồi lưu lại mạng mới (có thể xoá mạng cũ). Muốn không phải lưu lại, hãy đăng ký IP tĩnh với nhà mạng.
           </p>

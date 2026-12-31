@@ -90,7 +90,7 @@ describe('PointReconciliation (M22)', () => {
   it('TC-M22-02/03: kết quả gần nhất – KPI, bảng sai lệch (Ví / Sổ cái / Chênh lệch), trạng thái đề xuất', async () => {
     useApi()
     const { user, onNavigate, onOpenCustomer } = renderPage()
-    expect(screen.getByRole('heading', { level: 1, name: 'Đối soát dữ liệu điểm & Sổ cái' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Đối soát sổ cái' })).toBeInTheDocument()
     const res = await screen.findByRole('region', { name: 'Kết quả đối soát' })
     expect(res).toHaveTextContent('CẦN XỬ LÝ (2)')
     expect(res).toHaveTextContent('Hoàn tất lúc 02:00:42 ngày 22/11/2026 • Chạy tự động')

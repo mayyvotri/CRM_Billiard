@@ -113,16 +113,9 @@ export default function CounterScan({ user, onLogout, onNavigate }: Props) {
   }
 
   return (
-    <AdminLayout page="counterScan" user={user} onNavigate={onNavigate} onLogout={onLogout}>
+    <AdminLayout page="counterScan" user={user} title="Quét QR / OTP" note="Xác nhận voucher và quà của khách" onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
-        <div>
-          <h1 className="text-headline-lg tracking-tight text-on-surface">Quét QR / OTP</h1>
-          <p className="mt-1 max-w-3xl text-body-sm text-on-surface-variant">
-            Quét mã QR trên điện thoại khách hoặc nhập mã voucher, OTP 6 số, mã nhận quà (RED-…). Xác nhận xong, mã bị vô hiệu ngay, không dùng lại được.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 items-start gap-space-lg lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-space-lg lg:grid-cols-2">
           <section aria-label="Quét hoặc nhập mã" className="flex flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
             <CameraScanner key={scanKey} hint="Hướng camera vào mã QR trên điện thoại khách" fallback="hãy nhập mã bên dưới" disabled={busy} onResult={(text) => void lookup(text)} />
             <form onSubmit={submit} className="flex flex-col gap-space-xs">
@@ -147,7 +140,7 @@ export default function CounterScan({ user, onLogout, onNavigate }: Props) {
                   {busy ? 'Đang tra…' : 'Tra cứu'}
                 </button>
               </div>
-              <p className="text-caption text-on-surface-variant">OTP 6 số do khách đọc từ màn "Dùng voucher", sống 10 phút.</p>
+              <p className="text-caption text-on-surface-variant">OTP 6 số sống 10 phút kể từ lúc khách bấm lấy mã.</p>
             </form>
           </section>
 
@@ -159,9 +152,24 @@ export default function CounterScan({ user, onLogout, onNavigate }: Props) {
               </div>
             )}
             {!found && !error && (
-              <div className="flex flex-col items-center gap-space-sm rounded-2xl border border-dashed border-white/15 p-space-xl text-center text-body-sm text-on-surface-variant">
-                <Icon name="qr_code_2" size={40} className="text-outline" />
-                {busy ? 'Đang tra cứu mã…' : 'Quét hoặc nhập mã để xem voucher / quà của khách.'}
+              <div className="flex flex-1 flex-col gap-space-lg rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm lg:p-6">
+                <div className="flex items-center gap-space-md">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-primary">
+                    <Icon name="qr_code_2" size={26} />
+                  </span>
+                  <p className="text-body-semibold text-on-surface">{busy ? 'Đang tra cứu mã…' : 'Quét hoặc nhập mã để xem voucher / quà của khách.'}</p>
+                </div>
+                <ol className="space-y-space-md">
+                  {STEPS.map(([title, detail], i) => (
+                    <li key={title} className="flex gap-space-md rounded-xl bg-surface-container-low p-space-md">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-container text-body-sm font-bold text-on-primary">{i + 1}</span>
+                      <span>
+                        <span className="block text-body-sm font-semibold text-on-surface">{title}</span>
+                        <span className="text-body-sm text-on-surface-variant">{detail}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
               </div>
             )}
             {found?.kind === 'voucher' && (
@@ -192,6 +200,12 @@ export default function CounterScan({ user, onLogout, onNavigate }: Props) {
     </AdminLayout>
   )
 }
+
+const STEPS = [
+  ['Khách mở mã trên điện thoại', 'Voucher: bấm "Dùng voucher". Quà đổi điểm: mở mã nhận quà.'],
+  ['Quét QR hoặc gõ mã', 'Gõ được mã voucher, OTP 6 số hoặc mã RED-…'],
+  ['Kiểm tra rồi xác nhận', 'Xem đúng khách, hạn dùng và loại bàn. Xác nhận xong, mã hết hiệu lực.'],
+]
 
 // ---------------- Kết quả: voucher ----------------
 

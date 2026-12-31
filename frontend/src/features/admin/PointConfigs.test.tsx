@@ -58,7 +58,7 @@ describe('PointConfigs (M24)', () => {
   it('TC-M24-01/02: thẻ đang chạy, lộ trình 3 giai đoạn, bảng + số đếm tab; khoá bảo toàn khi đã có giao dịch', async () => {
     useApi()
     renderPage()
-    expect(screen.getByRole('heading', { level: 1, name: 'Cấu hình quy tắc tích điểm' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Cấu hình tích điểm' })).toBeInTheDocument()
     const hero = await screen.findByRole('region', { name: 'Cấu hình đang chạy' })
     expect(hero).toHaveTextContent('Quy tắc Tiêu Chuẩn 2026')
     expect(hero).toHaveTextContent('10.000 đ = 1 Điểm Thưởng')

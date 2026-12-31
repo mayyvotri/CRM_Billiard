@@ -565,11 +565,11 @@ describe('CustomerDashboard (GET /me/dashboard, §9.4)', () => {
     expect(within(menu).getByRole('button', { name: 'Hỗ trợ' })).toHaveFocus() // vòng lại mục cuối
   })
 
-  it('header: Trang chủ không lặp lời chào (đã có trong banner)', async () => {
+  it('lời chào chỉ hiện một lần, trên thanh đầu', async () => {
     server.use(http.get(URL, () => ok()))
     renderDashboard()
     await screen.findByTestId('point-balance')
-    expect(screen.queryByTestId('header-greeting')).not.toBeInTheDocument()
+    expect(screen.getAllByText(/Chào buổi/)).toHaveLength(1)
   })
 
   it('menu dọc: bấm chọn mục khi chuột còn trên menu → màn mới menu vẫn mở; di chuột ra ngoài thì thu gọn', async () => {

@@ -45,10 +45,10 @@ const AREA_LABEL: Record<VoucherArea, string> = { POCKET: 'Khu Pocket', CARAM: '
 const AREAS = Object.keys(AREA_LABEL) as VoucherArea[]
 // Màu khối giá trị theo khu (như Stitch: Pocket xanh lá, Carom xanh dương, Lounge vàng)
 const AREA_STYLE: Record<VoucherArea | 'ALL', { box: string; tag: string; icon: string; label: string }> = {
-  POCKET: { box: 'bg-gradient-to-br from-primary-container to-primary text-on-primary', tag: 'bg-white/15 text-primary-fixed', icon: 'sports_cricket', label: 'Pocket' },
+  POCKET: { box: 'bg-gradient-to-br from-[#b5502f] to-[#6b2d18] text-white', tag: 'bg-white/15 text-primary-fixed', icon: 'sports_cricket', label: 'Pocket' },
   CARAM: { box: 'bg-gradient-to-br from-tertiary-container to-tertiary text-white', tag: 'bg-white/15 text-tertiary-fixed', icon: 'adjust', label: 'Carom' },
   LOUNGE: { box: 'bg-gradient-to-br from-secondary-container to-secondary-fixed-dim text-on-secondary-fixed', tag: 'bg-black/10 text-on-secondary-fixed', icon: 'local_bar', label: 'F&B Combo' },
-  ALL: { box: 'bg-gradient-to-br from-surface-tint to-primary text-on-primary', tag: 'bg-white/15 text-primary-fixed', icon: 'confirmation_number', label: 'Toàn sàn' },
+  ALL: { box: 'bg-gradient-to-br from-[#8f4026] to-[#4a2015] text-white', tag: 'bg-white/15 text-primary-fixed', icon: 'confirmation_number', label: 'Toàn sàn' },
 }
 
 const money = (n: number) => `${fmtPoints(n)}đ`
@@ -90,12 +90,13 @@ export default function VoucherTemplates({ user, onLogout, onNavigate = () => {}
   })
 
   useEffect(() => {
+    if (searchText.trim() === q) return // chữ tìm không đổi → giữ nguyên trang đang xem
     const t = setTimeout(() => {
       setQ(searchText.trim())
       setPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(t)
-  }, [searchText])
+  }, [searchText, q])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -137,64 +138,8 @@ export default function VoucherTemplates({ user, onLogout, onNavigate = () => {}
   const totalPages = meta ? Math.max(1, Math.ceil(meta.total / LIMIT)) : 1
 
   return (
-    <AdminLayout page="voucherTemplates" user={user} onNavigate={onNavigate} onLogout={logout}>
+    <AdminLayout page="voucherTemplates" user={user} title="Mẫu voucher" note={meta ? `${meta.activeCount} mẫu đang bật` : 'Mẫu ưu đãi dùng cho chiến dịch'} onNavigate={onNavigate} onLogout={logout}>
       <div className="flex w-full flex-col space-y-space-lg pb-space-xl">
-        {/* Tiêu đề */}
-        <div className="flex flex-col justify-between gap-space-md xl:flex-row xl:items-end">
-          <div>
-            <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 text-caption text-on-surface-variant">
-              <span>Loyalty &amp; Ưu đãi</span>
-              <Icon name="chevron_right" size={14} />
-              <button type="button" onClick={() => onNavigate('campaigns')} className="cursor-pointer hover:text-primary">
-                Voucher &amp; Chiến dịch
-              </button>
-              <Icon name="chevron_right" size={14} />
-              <span className="text-label-badge text-on-surface">Mẫu voucher</span>
-            </nav>
-            <div className="mt-1 flex flex-wrap items-center gap-3">
-              <h1 className="text-headline-xl tracking-tight text-primary">Quản Lý Mẫu Voucher &amp; Khuyến Mãi</h1>
-              {meta && <span className="rounded-full bg-primary-fixed px-3 py-1 text-label-badge text-on-primary-fixed">{meta.activeCount} Bản Mẫu Hoạt Động</span>}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="relative block w-full sm:w-64">
-              <span className="sr-only">Tìm mẫu voucher</span>
-              <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-outline" />
-              <input
-                type="search"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                placeholder="Tìm theo tên, tiền tố mã..."
-                className="w-full rounded-lg bg-surface-container-lowest py-2 pr-3 pl-9 text-body-sm shadow-sm focus:ring-1 focus:ring-primary-container focus:outline-none"
-              />
-            </label>
-            <label className="flex items-center gap-1 rounded-lg bg-surface-container-lowest px-3 py-2 shadow-sm">
-              <Icon name="filter_list" size={18} className="text-outline" />
-              <span className="sr-only">Trạng thái mẫu</span>
-              <select
-                value={status}
-                onChange={(e) => {
-                  setStatus(e.target.value as '' | TemplateStatus)
-                  setPage(1)
-                }}
-                className="cursor-pointer bg-transparent text-body-sm focus:outline-none"
-              >
-                <option value="">Mọi trạng thái</option>
-                <option value="ACTIVE">Đang bật</option>
-                <option value="DRAFT">Nháp</option>
-                <option value="INACTIVE">Tạm dừng</option>
-              </select>
-            </label>
-            <button
-              type="button"
-              onClick={() => setForm({ kind: 'create' })}
-              className="flex cursor-pointer items-center gap-2 rounded-xl bg-primary-container px-4 py-2.5 text-body-sm-medium text-on-primary shadow-md"
-            >
-              <Icon name="add_circle" size={18} /> Tạo mẫu voucher mới
-            </button>
-          </div>
-        </div>
-
         {toast && (
           <div role={toast.error ? 'alert' : 'status'} className={`rounded-xl px-space-md py-space-sm text-body-sm-medium ${toast.error ? 'bg-error-container text-on-error-container' : 'bg-primary-fixed text-on-primary-fixed'}`}>
             {toast.msg}
@@ -203,8 +148,9 @@ export default function VoucherTemplates({ user, onLogout, onNavigate = () => {}
 
         <div className={`grid grid-cols-1 gap-space-lg ${form ? 'xl:grid-cols-12' : ''}`}>
           <section aria-label="Danh sách mẫu voucher" className={`space-y-space-md ${form ? 'xl:col-span-7' : ''}`}>
-            <div className="flex flex-col gap-3 rounded-2xl bg-surface-container-lowest p-space-sm shadow-sm sm:flex-row sm:items-center sm:justify-between">
-              <div role="tablist" aria-label="Khu vực" className="flex flex-wrap gap-1">
+            <div className="space-y-3 rounded-2xl bg-surface-container-lowest p-space-sm shadow-sm">
+<div className="flex flex-wrap items-center justify-between gap-2">
+<div role="tablist" aria-label="Khu vực" className="flex flex-wrap gap-1">
                 {TABS.map((t) => (
                   <button
                     key={t.value}
@@ -221,7 +167,44 @@ export default function VoucherTemplates({ user, onLogout, onNavigate = () => {}
                   </button>
                 ))}
               </div>
-              <label className="flex items-center gap-2 px-2 text-caption text-on-surface-variant">
+<button
+              type="button"
+              onClick={() => setForm({ kind: 'create' })}
+              className="flex cursor-pointer items-center gap-2 rounded-xl bg-primary-container px-4 py-2.5 text-body-sm-medium text-on-primary shadow-md"
+            >
+              <Icon name="add_circle" size={18} /> Tạo mẫu voucher mới
+            </button>
+</div>
+<div className="flex flex-wrap items-center gap-2">
+            <label className="relative block w-full sm:w-64">
+              <span className="sr-only">Tìm mẫu voucher</span>
+              <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-outline" />
+              <input
+                type="search"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="Tìm theo tên, tiền tố mã..."
+                className="w-full rounded-lg bg-surface-container-low py-2 pr-3 pl-9 text-body-sm focus:ring-1 focus:ring-primary-container focus:outline-none"
+              />
+            </label>
+            <label className="flex items-center gap-1 rounded-lg bg-surface-container-low px-3 py-2">
+              <Icon name="filter_list" size={18} className="text-outline" />
+              <span className="sr-only">Trạng thái mẫu</span>
+              <select
+                value={status}
+                onChange={(e) => {
+                  setStatus(e.target.value as '' | TemplateStatus)
+                  setPage(1)
+                }}
+                className="cursor-pointer bg-transparent text-body-sm focus:outline-none"
+              >
+                <option value="">Mọi trạng thái</option>
+                <option value="ACTIVE">Đang bật</option>
+                <option value="DRAFT">Nháp</option>
+                <option value="INACTIVE">Tạm dừng</option>
+              </select>
+            </label>
+<label className="flex items-center gap-2 px-2 sm:ml-auto text-caption text-on-surface-variant">
                 Sắp xếp:
                 <select
                   value={sort}
@@ -238,7 +221,8 @@ export default function VoucherTemplates({ user, onLogout, onNavigate = () => {}
                   ))}
                 </select>
               </label>
-            </div>
+</div>
+</div>
 
             {error && <Banner msg={error} />}
             {loading && <p className="text-body-sm text-on-surface-variant">Đang tải...</p>}
@@ -531,7 +515,7 @@ function TemplateForm({ mode, onClose, onSaved }: { mode: FormMode; onClose: () 
           </span>
           <div>
             <h2 className="flex flex-wrap items-center gap-2 text-headline-sm text-on-surface">
-              {title} <span className="rounded bg-secondary-fixed px-1.5 py-0.5 text-label-badge text-on-secondary-fixed">UC-39 BOSS</span>
+              {title} <span className="rounded bg-secondary-fixed px-1.5 py-0.5 text-label-badge text-on-secondary-fixed">Chủ quán</span>
             </h2>
             <p className="text-caption text-on-surface-variant">Cấu hình tham số mẫu trước khi gán vào chiến dịch</p>
           </div>

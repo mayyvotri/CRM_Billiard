@@ -127,21 +127,13 @@ export default function TierSettings({ user, onLogout, onNavigate = () => {} }: 
   const setBenefits = (c: TierCode, v: string) => setForm((f) => f && { ...f, benefits: { ...f.benefits, [c]: v } })
 
   return (
-    <AdminLayout page="tiers" user={user} onNavigate={onNavigate} onLogout={logout}>
-      <form noValidate onSubmit={submit} className="flex w-full flex-col space-y-space-xl pb-space-xl">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <nav aria-label="Đường dẫn" className="flex items-center gap-2 text-caption text-on-surface-variant">
-              <span>Khách hàng</span>
-              <Icon name="chevron_right" size={14} />
-              <span className="text-body-sm-medium text-primary">Hạng thành viên</span>
-            </nav>
-            <h1 className="mt-1 text-headline-xl-mobile text-on-surface md:text-headline-lg">Hạng thành viên VIP</h1>
-            <p className="max-w-3xl text-body-sm text-on-surface-variant">
-              Hạng tính theo tổng điểm tích luỹ ở quán (đổi quà không làm giảm). Khách lên hạng ngay khi đủ điểm. Không có hoá đơn tích điểm quá số ngày quy định thì
-              tụt 1 hạng và phải tích lại từ mức sàn của hạng mới. Số dư điểm đổi quà không bị ảnh hưởng.
-            </p>
-          </div>
+    <AdminLayout page="tiers" user={user} title="Hạng thành viên VIP" note="Khách lên hạng ngay khi đủ điểm tích luỹ" onNavigate={onNavigate} onLogout={logout}>
+      <form noValidate onSubmit={submit} className="flex w-full flex-col space-y-space-md pb-space-xl">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="on-photo min-w-60 flex-1 text-body-sm text-on-surface">
+            Hạng tính theo tổng điểm tích luỹ ở quán, đổi quà không làm giảm hạng. Quá số ngày quy định không có hoá đơn tích điểm thì tụt 1 hạng và phải tích lại từ mức sàn của
+            hạng mới. Số dư điểm đổi quà không bị ảnh hưởng.
+          </p>
           {form && (
             <button type="submit" disabled={busy} className="flex cursor-pointer items-center gap-2 rounded-lg bg-primary-container px-4 py-2.5 text-body-sm font-semibold text-on-primary shadow-sm hover:bg-primary disabled:opacity-60">
               <Icon name="save" size={18} />
@@ -253,7 +245,7 @@ export default function TierSettings({ user, onLogout, onNavigate = () => {} }: 
                 )}
               </div>
             </section>
-            <p className="text-caption text-on-surface-variant">{config?.updatedAt ? `Cập nhật lần cuối: ${fmtDateTime(config.updatedAt)}` : 'Đang dùng cấu hình mặc định (chưa lưu lần nào).'}</p>
+            <p className="on-photo text-caption text-on-surface-variant">{config?.updatedAt ? `Cập nhật lần cuối: ${fmtDateTime(config.updatedAt)}` : 'Đang dùng cấu hình mặc định (chưa lưu lần nào).'}</p>
           </>
         )}
       </form>

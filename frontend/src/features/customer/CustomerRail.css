@@ -169,12 +169,7 @@
   height: 48px;
   border-radius: 15px;
   background: color-mix(in srgb, currentColor 15%, transparent);
-  transform: translateY(var(--y, 0));
-  transition: transform 0.5s var(--u040-spring);
   pointer-events: none;
-}
-.u040-hl.is-instant {
-  transition: none;
 }
 .u040-hl::before {
   content: '';

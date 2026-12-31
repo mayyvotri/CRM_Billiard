@@ -10,7 +10,8 @@ import { Icon } from '../../components/Icon'
 import { fmtDate, fmtDateTime, fmtPoints } from '../customer/format'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
+import { TwoBars } from '../staff/employeeCharts'
+import { Banner, CancelBtn, FieldError, Modal, StatCard } from './adminUi'
 import { genericError, inputCls } from './adminUiUtils'
 import RevenueBars from './RevenueBars'
 import { EditStoreDialog, StatusDialog } from './StoreManager'
@@ -73,26 +74,22 @@ export default function StoreDetail({ user, storeId, onLogout, onNavigate = () =
   }
   const store = data?.store
   const owner = store?.owner ?? null
+  const now = data?.monthly.at(-1)
+  const prev = data?.monthly.at(-2)
   const totals6 = data?.monthly.reduce((a, m) => ({ revenue: a.revenue + m.revenue, invoices: a.invoices + m.invoices }), { revenue: 0, invoices: 0 })
 
   return (
-    <AdminLayout page="stores" user={user} onNavigate={onNavigate} onLogout={logout}>
+    <AdminLayout
+      page="stores"
+      title={store ? store.name : 'Chi tiết quán'}
+      note={store ? [store.code, store.address, store.phone, `Mở ngày ${fmtDate(store.createdAt)}`].filter(Boolean).join(' · ') : undefined}
+      user={user} onNavigate={onNavigate} onLogout={logout}>
       <div className="flex w-full flex-col space-y-space-xl pb-space-xl">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <button type="button" onClick={() => onNavigate('stores')} className="flex cursor-pointer items-center gap-1 text-caption text-on-surface-variant hover:text-primary">
-              <Icon name="arrow_back" size={16} />
-              Danh sách quán
-            </button>
-            <h1 className="mt-1 text-headline-xl-mobile text-on-surface md:text-headline-lg">{store ? store.name : 'Chi tiết quán'}</h1>
-            {store && (
-              <p className="text-body-sm text-on-surface-variant">
-                <span className="font-mono">{store.code}</span>
-                {store.address ? ` · ${store.address}` : ''}
-                {store.phone ? ` · ${store.phone}` : ''} · Mở ngày {fmtDate(store.createdAt)}
-              </p>
-            )}
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button type="button" onClick={() => onNavigate('stores')} className="flex cursor-pointer items-center gap-1 rounded-lg bg-surface-container-lowest px-4 py-2 text-body-sm font-semibold text-on-surface shadow-sm">
+            <Icon name="arrow_back" size={18} />
+            Danh sách quán
+          </button>
           {store && (
             <div className="flex gap-2">
               <button type="button" onClick={() => setDialog('edit')} className="cursor-pointer rounded-lg bg-surface-container-lowest px-4 py-2 text-body-sm font-semibold text-primary shadow-sm hover:bg-surface-container-low">
@@ -130,17 +127,28 @@ export default function StoreDetail({ user, storeId, onLogout, onNavigate = () =
                 Quán đang khoá{store.lockedAt ? ` từ ${fmtDateTime(store.lockedAt)}` : ''}. Lý do: {store.lockReason ?? '—'}
               </div>
             )}
+            <section aria-label="Chỉ số quán" className="stagger grid grid-cols-2 gap-space-md xl:grid-cols-4">
+              <StatCard label="Doanh thu tháng này" value={money(now?.revenue ?? 0)} note={`Tháng trước ${money(prev?.revenue ?? 0)}`} figure={<TwoBars before={prev?.revenue ?? 0} now={now?.revenue ?? 0} />} />
+              <StatCard label="Hoá đơn tháng này" value={fmtPoints(now?.invoices ?? 0)} note={`Tháng trước ${fmtPoints(prev?.invoices ?? 0)}`} figure={<TwoBars before={prev?.invoices ?? 0} now={now?.invoices ?? 0} />} />
+              <StatCard label="Hội viên" value={fmtPoints(store.stats.customers)} note={`${fmtPoints(now?.newCustomers ?? 0)} người mới tháng này`} icon="group" />
+              <StatCard label="Nhân viên" value={fmtPoints(store.stats.staff)} icon="badge" />
+            </section>
             <div className="grid grid-cols-1 gap-space-lg xl:grid-cols-3">
-              <section aria-label="Chủ quán" className="space-y-3 rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
-                <h2 className="text-body-semibold text-on-surface">Tài khoản chủ quán</h2>
+              <section aria-label="Chủ quán" className="space-y-3 rounded-2xl bg-surface-container-lowest p-space-md shadow-sm lg:p-5">
+                <h2 className="text-headline-sm text-on-surface">Tài khoản chủ quán</h2>
                 {owner ? (
                   <>
-                    <div>
+                    <div className="flex items-center gap-space-md">
+                      <span aria-hidden="true" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-primary-container text-headline-sm font-bold text-on-primary">
+                        {owner.fullName.trim().split(/\s+/).at(-1)?.[0]?.toUpperCase()}
+                      </span>
+                      <div className="min-w-0 break-words">
                       <div className="font-semibold text-on-surface">{owner.fullName}</div>
                       <div className="text-body-sm text-on-surface-variant">{owner.email}</div>
                       {owner.phone && <div className="text-body-sm text-on-surface-variant">{owner.phone}</div>}
+                      </div>
                     </div>
-                    <dl className="grid grid-cols-2 gap-2 text-caption">
+                    <dl className="grid grid-cols-2 gap-x-2 gap-y-2.5 rounded-xl bg-surface-container-low p-space-md text-body-sm">
                       <dt className="text-on-surface-variant">Trạng thái</dt>
                       <dd className={owner.status === 'ACTIVE' ? 'text-primary' : 'text-error'}>{STATUS_LABEL[owner.status] ?? owner.status}</dd>
                       <dt className="text-on-surface-variant">Đăng nhập gần nhất</dt>
@@ -189,11 +197,11 @@ export default function StoreDetail({ user, storeId, onLogout, onNavigate = () =
                 </button>
               </section>
 
-              <section aria-label="Số liệu quán" className="space-y-3 rounded-xl bg-surface-container-lowest p-space-md shadow-sm xl:col-span-2">
+              <section aria-label="Số liệu quán" className="space-y-3 rounded-2xl bg-surface-container-lowest p-space-md shadow-sm lg:p-5 xl:col-span-2">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h2 className="text-body-semibold text-on-surface">Doanh thu 6 tháng gần nhất</h2>
+                  <h2 className="text-headline-sm text-on-surface">Doanh thu 6 tháng gần nhất</h2>
                   <span className="text-caption text-on-surface-variant">
-                    Tổng {money(totals6?.revenue ?? 0)} · {fmtPoints(totals6?.invoices ?? 0)} hoá đơn · {fmtPoints(store.stats.customers)} hội viên · {fmtPoints(store.stats.staff)} nhân viên
+                    Tổng {money(totals6?.revenue ?? 0)} · {fmtPoints(totals6?.invoices ?? 0)} hoá đơn 
                   </span>
                 </div>
                 <RevenueBars data={data.monthly} label={`Biểu đồ doanh thu 6 tháng của ${store.name}`} />
@@ -227,14 +235,14 @@ export default function StoreDetail({ user, storeId, onLogout, onNavigate = () =
               </section>
             </div>
 
-            <section aria-label="Lịch sử quán" className="space-y-2 rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
-              <h2 className="text-body-semibold text-on-surface">Lịch sử thao tác trên quán</h2>
+            <section aria-label="Lịch sử quán" className="space-y-2 rounded-2xl bg-surface-container-lowest p-space-md shadow-sm lg:p-5">
+              <h2 className="text-headline-sm text-on-surface">Lịch sử thao tác trên quán</h2>
               {data.history.length === 0 ? (
                 <p className="text-body-sm text-on-surface-variant">Chưa có thao tác nào.</p>
               ) : (
                 <ol className="space-y-2">
                   {data.history.map((h) => (
-                    <li key={h.id} className="flex gap-3 text-body-sm">
+                    <li key={h.id} className="flex flex-col gap-1 rounded-xl bg-surface-container-low p-space-sm text-body-sm shadow-[inset_3px_0_0_#e8704a] sm:flex-row sm:gap-3 sm:px-space-md">
                       <span className="w-36 shrink-0 text-caption text-on-surface-variant">{fmtDateTime(h.createdAt)}</span>
                       <span>
                         <span className="font-semibold text-on-surface">{actionLabel(h.action)}</span>

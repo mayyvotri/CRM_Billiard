@@ -73,7 +73,7 @@ describe('PointApprovals (M23)', () => {
   it('TC-M23-01: thẻ yêu cầu – nhân viên → khách, ±điểm, số dư hiện tại → dự kiến, lý do; tab có số đếm; thống kê', async () => {
     useList()
     const { user, onOpenCustomer, onNavigate } = renderPage()
-    expect(screen.getByRole('heading', { level: 1, name: 'Duyệt yêu cầu điều chỉnh điểm' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Duyệt điều chỉnh điểm' })).toBeInTheDocument()
     const c1 = await card('Yêu cầu +200 điểm cho Khách 1')
     expect(c1).toHaveTextContent('Nguyễn Văn Nam')
     expect(c1).toHaveTextContent('CỘNG ĐIỂM')

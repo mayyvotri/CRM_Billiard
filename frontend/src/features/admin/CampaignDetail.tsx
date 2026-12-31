@@ -33,7 +33,7 @@ import { weekdaysText } from './campaignFormat'
 const SEARCH_DEBOUNCE_MS = 300
 const LIMIT = 10
 const STATUS_META: Record<string, { label: string; cls: string }> = {
-  ACTIVE: { label: 'ĐANG MỞ (ACTIVE)', cls: 'bg-primary-fixed text-on-primary-fixed' },
+  ACTIVE: { label: 'ĐANG MỞ', cls: 'bg-primary-fixed text-on-primary-fixed' },
   UPCOMING: { label: 'SẮP MỞ', cls: 'bg-secondary-fixed text-on-secondary-fixed' },
   SOLD_OUT: { label: 'HẾT LƯỢT', cls: 'bg-error-container text-error' },
   ENDED: { label: 'ĐÃ KẾT THÚC', cls: 'bg-surface-container-high text-on-surface-variant' },
@@ -128,12 +128,13 @@ export default function CampaignDetail({ user, campaignId, onLogout, onNavigate 
   }, [campaignId, reloadOverview])
 
   useEffect(() => {
+    if (searchText.trim() === q) return // chữ tìm không đổi → giữ nguyên trang đang xem
     const t = setTimeout(() => {
       setQ(searchText.trim())
       setPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(t)
-  }, [searchText])
+  }, [searchText, q])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -196,7 +197,7 @@ export default function CampaignDetail({ user, campaignId, onLogout, onNavigate 
   return (
     <AdminLayout page="campaigns" user={user} onNavigate={onNavigate} onLogout={logout}>
       <div className="flex w-full flex-col space-y-space-lg pb-space-xl">
-        <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 text-caption text-on-surface-variant">
+        <nav aria-label="Đường dẫn" className="on-photo flex flex-wrap items-center gap-2 text-caption text-on-surface-variant">
           <span>Loyalty &amp; Ưu đãi</span>
           <Icon name="chevron_right" size={14} />
           <button type="button" onClick={() => onNavigate('campaigns')} className="cursor-pointer hover:text-primary">
@@ -217,7 +218,7 @@ export default function CampaignDetail({ user, campaignId, onLogout, onNavigate 
         {c && (
           <>
             {/* Banner */}
-            <section aria-label="Thông tin chiến dịch" className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-primary-container via-surface-tint to-primary p-6 text-on-primary shadow-xl md:p-8">
+            <section aria-label="Thông tin chiến dịch" className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#a84a2a] via-[#7a3018] to-[#451b10] p-6 text-on-primary shadow-xl md:p-8">
               <Icon name="sports_score" size={160} className="pointer-events-none absolute -right-6 -bottom-8 text-white/5" />
               <div className="relative z-10 space-y-4">
                 <div className="flex flex-wrap items-center gap-2">

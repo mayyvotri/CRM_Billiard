@@ -55,7 +55,7 @@ const initials = (name: string) => {
   const w = name.trim().split(/\s+/)
   return ((w[0]?.[0] ?? '') + (w.length > 1 ? (w[w.length - 1][0] ?? '') : '')).toUpperCase()
 }
-const AVATAR_TONES = ['bg-gradient-to-tr from-[#6366F1] to-[#A855F7]', 'bg-[#004394]', 'bg-[#F59E0B]', 'bg-primary-container', 'bg-[#E11D48]']
+const AVATAR_TONES = ['bg-gradient-to-tr from-[#a8482a] to-[#c9603a]', 'bg-[#004394]', 'bg-[#9a5a0a]', 'bg-primary-container', 'bg-[#E11D48]']
 
 export default function CustomerList({ user, onLogout, onNavigate = () => {}, onOpenCustomer = () => {} }: Props) {
   const isBoss = user.role === 'BOSS'
@@ -101,12 +101,14 @@ export default function CustomerList({ user, onLogout, onNavigate = () => {}, on
 
   // Gõ tìm kiếm → chờ 300ms rồi mới gọi API
   useEffect(() => {
+    // Chữ tìm không đổi (vừa mở màn) → không kéo người dùng về trang 1
+    if (searchText.trim() === q) return
     const timer = setTimeout(() => {
       setQ(searchText.trim())
       setPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [searchText])
+  }, [searchText, q])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -194,46 +196,11 @@ export default function CustomerList({ user, onLogout, onNavigate = () => {}, on
   const to = meta ? Math.min(page * limit, meta.total) : 0
 
   return (
-    <AdminLayout page="customers" user={user} onNavigate={onNavigate} onLogout={logout}>
+    <AdminLayout page="customers" user={user} title="Danh sách hội viên" note="Hồ sơ khách, điểm và tài khoản" onNavigate={onNavigate} onLogout={logout}>
       <div className="flex w-full flex-col space-y-space-lg pb-16">
-        {/* Tiêu đề + nút */}
-        <div className="flex flex-col justify-between gap-space-md lg:flex-row lg:items-center">
-          <div className="space-y-space-xs">
-            <nav aria-label="Đường dẫn" className="flex items-center gap-space-xs text-caption text-on-surface-variant">
-              <span>Khách hàng</span>
-              <Icon name="chevron_right" size={14} />
-              <span className="font-medium text-on-surface">Danh sách hội viên &amp; Khách quầy</span>
-            </nav>
-            <h1 className="text-headline-xl-mobile text-on-surface md:text-headline-lg">Danh sách khách hàng &amp; Hội viên</h1>
-            <p className="max-w-3xl text-body-sm text-on-surface-variant">
-              Quản lý cơ sở dữ liệu khách chơi bida, tích điểm thưởng, lịch sử chi tiêu và cấp mã kích hoạt tài khoản di động.
-            </p>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-space-sm">
-            {isBoss && (
-              <button
-                type="button"
-                {...COMING_SOON}
-                className="flex h-11 cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container-lowest px-space-md text-body-sm-medium text-on-surface shadow-sm hover:bg-surface-container"
-              >
-                <Icon name="file_download" size={20} className="text-on-surface-variant" />
-                Xuất file (Excel/CSV)
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setCreating(true)}
-              aria-haspopup="dialog"
-              className="flex h-11 cursor-pointer items-center gap-space-xs rounded-lg bg-gradient-to-r from-[#6366F1] to-[#8B5CF6] px-space-lg text-body-sm-medium text-white shadow-md hover:opacity-95"
-            >
-              <Icon name="person_add" size={20} />+ Tạo khách tại quầy
-            </button>
-          </div>
-        </div>
-
         {/* 4 KPI */}
         <section aria-label="Chỉ số khách hàng" className="stagger grid grid-cols-1 gap-space-md md:grid-cols-2 xl:grid-cols-4">
-          <Kpi label="Tổng khách hàng" value={meta ? fmtPoints(meta.stats.total) : '–'} unit="hội viên" icon="groups" iconCls="bg-[#6366F1]/10 text-[#6366F1]" note="Hồ sơ đang hoạt động" />
+          <Kpi label="Tổng khách hàng" value={meta ? fmtPoints(meta.stats.total) : '–'} unit="hội viên" icon="groups" iconCls="bg-primary-container/15 text-primary" note="Hồ sơ đang hoạt động" />
           <Kpi label="Khách mới (30 ngày)" value={meta ? fmtPoints(meta.stats.newLast30Days) : '–'} unit="người" icon="person_add_alt" iconCls="bg-primary-fixed text-primary" note="Tạo hồ sơ trong 30 ngày" />
           <Kpi
             label="Khách hoạt động"
@@ -254,7 +221,8 @@ export default function CustomerList({ user, onLogout, onNavigate = () => {}, on
 
         {/* Thanh công cụ: tìm, tab, lọc nhanh */}
         <section aria-label="Tìm kiếm và lọc" className="space-y-space-md rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
-          <div className="relative max-w-2xl">
+          <div className="flex flex-wrap items-center gap-space-sm">
+<div className="relative min-w-60 max-w-2xl flex-1">
             <Icon name="search" size={20} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-on-surface-variant" />
             <input
               ref={searchRef}
@@ -270,6 +238,27 @@ export default function CustomerList({ user, onLogout, onNavigate = () => {}, on
               ⌘K
             </span>
           </div>
+<div className="flex max-w-full shrink-0 flex-wrap items-center gap-space-sm sm:ml-auto">
+            {isBoss && (
+              <button
+                type="button"
+                {...COMING_SOON}
+                className="flex h-11 cursor-pointer items-center gap-space-xs rounded-lg bg-surface-container-lowest px-space-md text-body-sm-medium text-on-surface shadow-sm hover:bg-surface-container"
+              >
+                <Icon name="file_download" size={20} className="text-on-surface-variant" />
+                Xuất file (Excel/CSV)
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setCreating(true)}
+              aria-haspopup="dialog"
+              className="flex h-11 cursor-pointer items-center gap-space-xs rounded-lg bg-primary-container px-space-lg text-body-sm-medium text-on-primary shadow-md hover:opacity-95"
+            >
+              <Icon name="person_add" size={20} />+ Tạo khách tại quầy
+            </button>
+          </div>
+</div>
 
           <div role="tablist" aria-label="Trạng thái khách hàng" className="flex flex-wrap items-center gap-space-xs">
             {TABS.map((t) => {
@@ -771,7 +760,7 @@ function Row({
         ) : (
           <span
             className={`inline-block rounded px-2 py-1 text-body-sm font-semibold whitespace-nowrap ${
-              c.pointBalance > 500 ? 'bg-[#6366F1]/10 text-[#6366F1]' : 'bg-surface-container text-on-surface'
+              c.pointBalance > 500 ? 'bg-primary-container/15 text-primary' : 'bg-surface-container text-on-surface'
             }`}
           >
             {fmtPoints(c.pointBalance)} điểm

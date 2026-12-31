@@ -5,23 +5,25 @@ info:
   description: |
     Quản lý / chủ quán đặt nhiệm vụ, nhân viên nhận bằng ca của mình, duyệt xong thì thưởng vào lương (28/12/2026).
 
-    - **Nhiệm vụ** (template) lặp `DAILY` / `WEEKLY` / `ONCE`; mỗi kỳ hệ thống sinh 1 **việc** (task). `MANUAL`: chỉ có việc khi quản lý kéo vào lịch tuần. Thưởng là VND cho **mỗi người**.
+    - **3 loại nhiệm vụ** (template, 31/12/2026); mỗi kỳ hệ thống sinh 1 **việc** (task). Thưởng là VND cho **mỗi người**.
+      - *Mặc định* (`mandatory: true`, `DAILY`): ngày nào cũng có, mỗi ca trong `shiftTemplateIds` (rỗng = mọi ca) 1 việc riêng, tự chia cho người trong ca, đánh dấu riêng từng ngày.
+      - *Quản lý giao* (`mandatory: true`, `MANUAL`): chỉ có việc khi quản lý giao cho nhân viên bằng `POST /tasks/plan`. `progress`: `TODO` chưa giao hoặc lần trước chưa xong, `DOING`, `DONE` xong thì thôi.
+      - *Có thưởng, tự nhận* (`mandatory: false`): `MANUAL` khi đưa lên bảng, `DAILY`, `WEEKLY`, `ONCE`.
     - Nhận việc bằng 1 ca của mình (trong 7 ngày tới). Người nhận đầu tiên khoá ca, những người sau phải **cùng ca** (`NOT_SAME_SHIFT`).
     - Tự nguyện (`mandatory: false`): mở tới khi có người làm, chưa xong thì không sinh việc mới. Sau 3 ngày chưa đủ người → bắt buộc
       (`mandatory: true`, `overdueFrom`), vẫn giữ tiền thưởng, báo quản lý. Mỗi người nhận tối đa `maxPerDay` việc tự nguyện mỗi ngày (`TASK_LIMIT`).
-    - Nhiệm vụ chung (`positionId: null`) hoặc riêng 1 khu vực (vị trí trong Thiết lập ca), có thể chỉ cho 1 ca mẫu (`shiftTemplateId`).
-    - Việc bắt buộc được **tự chia** từ 5h sáng (`auto: true`): đúng khu vực, cùng ca, ưu tiên người đang ít việc nhất trong ngày rồi trong tháng;
+    - Nhiệm vụ chung (`positionId: null`) hoặc riêng 1 khu vực (vị trí trong Thiết lập ca). Việc có thưởng có thể chỉ cho 1 ca mẫu (`shiftTemplateId`).
+    - Việc mặc định được **tự chia** từ 5h sáng (`auto: true`): đúng khu vực, cùng ca, ưu tiên người đang ít việc nhất trong ngày rồi trong tháng;
       trừ `excludedIds`, người vừa bị gỡ khỏi việc, và người chưa vào ca dù ca đã bắt đầu. Không đủ người cùng ca thì để quản lý giao.
-    - Bắt buộc ngay từ đầu: hạn trong ngày / trong tuần (`toDate`), 6h sáng hôm sau không ai làm → `MISSED`.
-    - **Lịch tuần** (30/12/2026, `/tasks/week`, `/tasks/plan`): kéo nhiệm vụ vào 1 ngày và 1 ca (hoặc cả ngày) → việc `planned: true` chỉ làm trong ngày đó, xếp trước tối đa 8 tuần.
-      Chỉ việc bắt buộc (`USE_BOARD`). Gửi `positionId` để gắn khu vực: ai đăng ký / được xếp đứng khu đó ngày đó thì được gắn việc ngay (tới 14 ngày tới), rời ca thì chuyển người khác.
-      Không khu vực (cả ca): 5h sáng đúng ngày mới tự chia nên quản lý giao tay trước được. `times`: số lần phải xếp mỗi tuần, chưa đủ thì tính là chưa phân.
+    - Việc của 1 ca: hết ca 2 tiếng chưa làm → `MISSED`; không có ai làm → `MISSED` lúc 6h sáng hôm sau.
+    - **Lịch tuần** (`/tasks/week`): 3 ca × 7 ngày. Việc mặc định của ngày chưa tới chỉ xem trước (`preview: true`, không thao tác được); tuần sau trở đi phải có lịch làm mới hiện.
+      `nobody: true` = chưa có người thực hiện (ca trống, thiếu người đứng khu vực, hoặc người được giao không còn làm ca). `roster` = người làm từng ca, dùng để chọn nhân viên.
+      Giao việc: ngày + ca + `userIds` trong lịch làm của ca đó (`NO_ROSTER` khi ca chưa có ai), trước tối đa 8 tuần. Chưa xong → ô đó `MISSED` kèm tên, nhiệm vụ quay lại `TODO`.
     - **Bảng nhiệm vụ** (`POST /tasks/board/{id}`): đưa việc tự nguyện lên để nhân viên tự nhận. Quá `boardDays` ngày (mặc định 3) chưa đủ người → bắt buộc, nằm ở `unassigned`
-      (báo quản lý, không tự chia) chờ xếp vào lịch bằng `PUT /tasks/{id}/plan`. Xếp rồi mà hết ngày không ai làm → quay lại `unassigned`.
-      Nhiệm vụ tự lặp: ngày đã xếp tay thì không sinh thêm.
+      (báo quản lý, không tự chia) chờ giao bằng `PUT /tasks/{id}/plan`. Giao rồi mà không làm xong → ô đó `MISSED`, có 1 việc mới trong `unassigned` để giao lại.
     - Báo xong cần đủ người (`NOT_ENOUGH_PEOPLE`) và đã vào ca (`NOT_CHECKED_IN`). Mọi việc đều chờ quản lý đánh giá `percent` 0–100: tiền nhận = floor(thưởng × % / 100), 0% = huỷ thưởng. Không tự duyệt việc của mình.
     - Hết ca 2 tiếng chưa báo xong: việc bắt buộc ghi vào `misses` (`MISSED`, tính 0% vào chỉ tiêu tháng) nếu đủ người và người đó có đi làm ca đó;
-      việc tự nguyện, vắng ca hoặc không còn trong ca → trả lại, không tính. Việc bắt buộc mở lại cho ca sau trong hạn.
+      việc tự nguyện, vắng ca hoặc không còn trong ca → trả lại, không tính. 
     - Không làm kịp (`/excuse`, 1 lần mỗi việc): quản lý đồng ý → `EXCUSED`, không tính chỉ tiêu; không đồng ý → vẫn phải làm.
     - Chỉ tiêu `rate` = trung bình % các việc bắt buộc, `MISSED` = 0%.
     - Thưởng đã duyệt tính vào lương theo tháng của ngày làm ca (`bonus` trong payroll.yaml).
@@ -114,8 +116,8 @@ paths:
     post:
       tags: [Tasks]
       operationId: planTask
-      summary: Kéo 1 nhiệm vụ vào 1 ngày (DATE_PAST, TOO_FAR, WRONG_SHIFT, SHIFT_GONE, SHIFT_OVER, ALREADY_PLANNED, USE_BOARD, WRONG_AREA, POSITION_GONE)
-      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [templateId, date], properties: { templateId: { type: string }, date: { type: string, example: '2026-12-31' }, shiftTemplateId: { type: [string, 'null'], description: null = cả ngày }, positionId: { type: [string, 'null'], description: Khu vực; null = cả ca } } } } } }
+      summary: Giao 1 nhiệm vụ cho nhân viên trong 1 ca (USE_BOARD, DAILY_AUTO, DATE_PAST, TOO_FAR, WRONG_SHIFT, SHIFT_GONE, SHIFT_OVER, NO_ROSTER, NOT_IN_SHIFT, NOT_IN_AREA, TOO_MANY, ALREADY_PLANNED)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [templateId, date, shiftTemplateId, userIds], properties: { templateId: { type: string }, date: { type: string, example: '2026-12-31' }, shiftTemplateId: { type: string }, userIds: { type: array, minItems: 1, maxItems: 10, items: { type: string }, description: Không quá số người cần } } } } } }
       responses:
         '201': { description: Lịch của tuần chứa ngày đó, content: { application/json: { schema: { $ref: '#/components/schemas/WeekResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
@@ -126,9 +128,9 @@ paths:
     put:
       tags: [Tasks]
       operationId: movePlannedTask
-      summary: Dời việc đã xếp khi chưa ai nhận, hoặc phân việc trong `unassigned`; bỏ trống positionId = giữ khu vực (NOT_PLANNED, HAS_PEOPLE và các lỗi của planTask)
+      summary: Dời việc đã giao sang ca khác, đổi người khi chưa ai báo xong, hoặc giao việc trong `unassigned` (NOT_PLANNED, HAS_PEOPLE, TASK_CLOSED và các lỗi của planTask)
       parameters: [{ $ref: '#/components/parameters/Id' }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [date], properties: { date: { type: string }, shiftTemplateId: { type: [string, 'null'] }, positionId: { type: [string, 'null'] } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [date, shiftTemplateId, userIds], properties: { date: { type: string }, shiftTemplateId: { type: string }, userIds: { type: array, minItems: 1, maxItems: 10, items: { type: string } } } } } } }
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/WeekResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
@@ -138,7 +140,7 @@ paths:
     delete:
       tags: [Tasks]
       operationId: removeTaskFromWeek
-      summary: Bỏ việc khỏi lịch, báo cho người đang làm. Việc tự lặp chỉ bỏ kỳ này (ALREADY_REPORTED, TASK_CLOSED)
+      summary: Bỏ việc khỏi lịch, báo cho người đang làm. Việc mặc định chỉ bỏ ca này của hôm nay (ALREADY_REPORTED, TASK_CLOSED)
       parameters: [{ $ref: '#/components/parameters/Id' }]
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/WeekResponse' } } } }
@@ -319,12 +321,12 @@ components:
         name: { type: string, maxLength: 80, example: Lau kính }
         description: { type: [string, 'null'], maxLength: 500 }
         mandatory: { type: boolean, example: false }
-        repeat: { type: string, enum: [MANUAL, DAILY, WEEKLY, ONCE] }
+        repeat: { type: string, enum: [MANUAL, DAILY, WEEKLY, ONCE], description: 'mandatory: true chỉ nhận DAILY (mặc định) hoặc MANUAL (quản lý giao)' }
         date: { type: [string, 'null'], description: 'YYYY-MM-DD, bắt buộc khi ONCE' }
         reward: { type: integer, minimum: 0, example: 5000, description: VND cho mỗi người }
         needed: { type: integer, minimum: 1, maximum: 10, example: 2 }
         positionId: { type: [string, 'null'], description: Khu vực riêng; null = chung }
-        times: { type: integer, minimum: 1, maximum: 21, default: 1, description: Số lần phải xếp mỗi tuần (bắt buộc + MANUAL) }
+        shiftTemplateIds: { type: array, maxItems: 10, items: { type: string }, description: Nhiệm vụ mặc định làm trong các ca này; rỗng = mọi ca }
         shiftTemplateId: { type: [string, 'null'], description: Chỉ ca này; null = ca nào cũng được }
     Settings:
       type: object
@@ -338,7 +340,7 @@ components:
       type: object
       properties: { done: { type: integer }, missed: { type: integer }, excused: { type: integer }, rate: { type: [integer, 'null'] }, extra: { type: integer, description: Việc tự nguyện đã làm } }
     Template:
-      allOf: [{ $ref: '#/components/schemas/TemplateInput' }, { type: object, properties: { id: { type: string }, positionName: { type: [string, 'null'] }, shiftTemplateName: { type: [string, 'null'] }, plannedThisWeek: { type: integer } } }]
+      allOf: [{ $ref: '#/components/schemas/TemplateInput' }, { type: object, properties: { id: { type: string }, positionName: { type: [string, 'null'] }, shiftTemplateName: { type: [string, 'null'] }, progress: { type: [object, 'null'], description: Chỉ nhiệm vụ quản lý giao, properties: { state: { type: string, enum: [TODO, DOING, DONE] }, date: { type: [string, 'null'] } } } } }]
     Shift:
       type: object
       properties: { id: { type: string }, name: { type: string }, date: { type: string }, startAt: { type: string, format: date-time }, endAt: { type: [string, 'null'], format: date-time } }
@@ -366,7 +368,7 @@ components:
         reward: { type: integer }
         needed: { type: integer }
         left: { type: integer }
-        planned: { type: boolean, description: Quản lý xếp trên lịch tuần }
+        planned: { type: boolean, description: Quản lý giao trên lịch tuần }
         turned: { type: boolean, description: Vốn là việc thưởng quá hạn trên bảng }
         staffed: { type: boolean, description: Đủ người để báo xong }
         position: { oneOf: [{ $ref: '#/components/schemas/Named' }, { type: 'null' }] }
@@ -413,7 +415,7 @@ components:
             staff: { type: array, items: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } } }
             positions: { type: array, items: { $ref: '#/components/schemas/Named' } }
             shiftTemplates: { type: array, items: { $ref: '#/components/schemas/Named' } }
-            unassigned: { type: integer, description: Số nhiệm vụ bắt buộc tuần này chưa phân }
+            unassigned: { type: integer, description: Số nhiệm vụ cần quản lý giao }
             rules: { type: object, properties: { mandatoryAfterDays: { type: integer } } }
     WeekResponse:
       type: object
@@ -425,14 +427,14 @@ components:
             weekStart: { type: string, example: '2026-12-28' }
             today: { type: string }
             lastDate: { type: string, description: Ngày xa nhất xếp trước được }
-            unassigned: { type: array, description: Việc thưởng quá hạn chờ phân, items: { $ref: '#/components/schemas/Task' } }
+            unassigned: { type: array, description: Việc thưởng quá hạn chờ giao, items: { $ref: '#/components/schemas/Task' } }
             board: { type: array, description: Việc thưởng đang trên bảng, items: { $ref: '#/components/schemas/Task' } }
-            planned: { type: object, description: Id nhiệm vụ → số lần đã xếp trong tuần, additionalProperties: { type: integer } }
+            roster: { type: array, description: Người làm từng ca; ca trống thì không có dòng, items: { type: object, properties: { date: { type: string }, shiftTemplateId: { type: string }, staff: { type: array, items: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] }, positionIds: { type: array, items: { type: string } } } } } } } }
             shifts: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string }, startTime: { type: string }, endTime: { type: [string, 'null'] } } } }
             tasks:
               type: array
               items:
-                allOf: [{ $ref: '#/components/schemas/Task' }, { type: object, properties: { templateId: { type: string }, place: { type: object, properties: { date: { type: string }, shiftTemplateId: { type: [string, 'null'], description: null = cả ngày } } } } }]
+                allOf: [{ $ref: '#/components/schemas/Task' }, { type: object, properties: { templateId: { type: string }, place: { type: object, properties: { date: { type: string }, shiftTemplateId: { type: [string, 'null'], description: null khi quán chưa có ca mẫu nào } } }, preview: { type: boolean }, nobody: { type: boolean, description: Chưa có người thực hiện }, dropped: { type: array, description: 'Được giao việc bắt buộc, hết ca chưa làm nhưng không tính chỉ tiêu (absent = không vào ca, false = thiếu người làm cùng)', items: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] }, shiftName: { type: [string, 'null'] }, shiftDate: { type: string }, absent: { type: boolean } } } } } }]
     StatsResponse:
       type: object
       properties:

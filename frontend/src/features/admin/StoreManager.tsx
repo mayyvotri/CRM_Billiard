@@ -7,7 +7,7 @@ import { Icon } from '../../components/Icon'
 import { fmtDate, fmtDateTime, fmtPoints } from '../customer/format'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
+import { Banner, CancelBtn, FieldError, Modal, StatCard } from './adminUi'
 import { genericError, inputCls } from './adminUiUtils'
 
 // Màn "Quản lý quán & Chủ quán" (ADMIN, quyền store.manage), docs-api/stores.yaml. Nhiều quán chốt 14/12/2026:
@@ -90,28 +90,8 @@ export default function StoreManager({ user, onLogout, onNavigate = () => {}, on
   const totals = items.reduce((a, s) => ({ customers: a.customers + s.stats.customers, revenue: a.revenue + s.stats.revenueThisMonth }), { customers: 0, revenue: 0 })
 
   return (
-    <AdminLayout page="stores" user={user} onNavigate={onNavigate} onLogout={authError}>
+    <AdminLayout page="stores" title="Quán & Chủ quán" note="Mở, khoá và theo dõi từng quán" user={user} onNavigate={onNavigate} onLogout={authError}>
       <div className="flex w-full flex-col space-y-space-xl pb-space-xl">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <nav aria-label="Đường dẫn" className="flex items-center gap-2 text-caption text-on-surface-variant">
-              <span>Hệ thống</span>
-              <Icon name="chevron_right" size={14} />
-              <span className="text-body-sm-medium text-primary">Quản lý quán</span>
-            </nav>
-            <h1 className="mt-1 text-headline-xl-mobile text-on-surface md:text-headline-lg">Quản lý quán & Chủ quán</h1>
-            <p className="text-body-sm text-on-surface-variant">Mỗi quán có chủ quán, nhân viên, hội viên, điểm và ưu đãi riêng. Quản trị viên chỉ xem số liệu tổng hợp.</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setDialog({ kind: 'create' })}
-            className="flex cursor-pointer items-center gap-2 rounded-lg bg-primary-container px-4 py-2.5 text-body-sm font-semibold text-on-primary shadow-sm hover:bg-primary"
-          >
-            <Icon name="add_business" size={18} />
-            Mở quán mới
-          </button>
-        </div>
-
         {toast && (
           <div role="status" className="animate-slide-down rounded-lg bg-primary-fixed px-space-md py-space-sm text-body-sm text-on-primary-fixed">
             {toast}
@@ -119,13 +99,13 @@ export default function StoreManager({ user, onLogout, onNavigate = () => {}, on
         )}
 
         <section aria-label="Tổng quan" className="grid grid-cols-2 gap-space-md lg:grid-cols-4">
-          <Stat label="Tổng số quán" value={summary ? fmtPoints(summary.total) : '—'} icon="storefront" />
-          <Stat label="Đang hoạt động" value={summary ? fmtPoints(summary.active) : '—'} icon="check_circle" />
-          <Stat label="Đang khoá" value={summary ? fmtPoints(summary.locked) : '—'} icon="lock" />
-          <Stat label="Doanh thu tháng (đang lọc)" value={loading ? '—' : money(totals.revenue)} icon="payments" />
+          <StatCard label="Tổng số quán" value={summary ? fmtPoints(summary.total) : '—'} icon="storefront" />
+          <StatCard label="Đang hoạt động" value={summary ? fmtPoints(summary.active) : '—'} icon="check_circle" />
+          <StatCard label="Đang khoá" value={summary ? fmtPoints(summary.locked) : '—'} icon="lock" />
+          <StatCard label="Doanh thu tháng (đang lọc)" value={loading ? '—' : money(totals.revenue)} icon="payments" />
         </section>
 
-        <section className="space-y-space-md rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+        <section aria-label="Danh sách quán" className="space-y-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div role="tablist" aria-label="Lọc trạng thái" className="flex gap-1 rounded-lg bg-surface-container-low p-1">
               {TABS.map((t) => (
@@ -141,7 +121,8 @@ export default function StoreManager({ user, onLogout, onNavigate = () => {}, on
                 </button>
               ))}
             </div>
-            <div className="relative w-full max-w-xs">
+            <div className="flex w-full flex-wrap items-center gap-space-sm sm:w-auto">
+            <div className="relative min-w-0 flex-1 sm:w-72">
               <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-outline" />
               <input
                 type="search"
@@ -151,6 +132,15 @@ export default function StoreManager({ user, onLogout, onNavigate = () => {}, on
                 placeholder="Tên quán, mã CH001, địa chỉ..."
                 className="h-10 w-full rounded-lg bg-surface-container-low pr-3 pl-9 text-body-sm text-on-surface"
               />
+            </div>
+          <button
+            type="button"
+            onClick={() => setDialog({ kind: 'create' })}
+            className="flex cursor-pointer items-center gap-2 rounded-lg bg-primary-container px-4 py-2.5 text-body-sm font-semibold text-on-primary shadow-sm hover:bg-primary"
+          >
+            <Icon name="add_business" size={18} />
+            Mở quán mới
+          </button>
             </div>
           </div>
 
@@ -165,8 +155,8 @@ export default function StoreManager({ user, onLogout, onNavigate = () => {}, on
           )}
           {!loading && items.length > 0 && (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[860px] text-left text-body-sm">
-                <thead>
+              <table className="block w-full text-left text-body-sm md:table md:min-w-[860px]">
+                <thead className="hidden md:table-header-group">
                   <tr className="border-b border-surface-container text-caption text-on-surface-variant uppercase">
                     <th className="px-3 py-2 font-semibold">Quán</th>
                     <th className="px-3 py-2 font-semibold">Chủ quán</th>
@@ -177,10 +167,10 @@ export default function StoreManager({ user, onLogout, onNavigate = () => {}, on
                     <th className="px-3 py-2 text-right font-semibold">Thao tác</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="block space-y-space-sm md:table-row-group">
                   {items.map((s) => (
-                    <tr key={s.id} className="border-b border-surface-container last:border-0">
-                      <td className="px-3 py-3 align-top">
+                    <tr key={s.id} className="grid grid-cols-2 gap-x-space-sm rounded-xl bg-surface-container-low p-space-sm md:table-row md:rounded-none md:border-b md:border-surface-container md:bg-transparent md:last:border-0">
+                      <td className="col-span-2 px-1 py-1.5 align-top md:px-3 md:py-3">
                         <button type="button" onClick={() => onOpenStore(s.id)} className="cursor-pointer text-left font-semibold text-primary hover:underline">
                           {s.name}
                         </button>
@@ -190,7 +180,7 @@ export default function StoreManager({ user, onLogout, onNavigate = () => {}, on
                         </div>
                         <div className="text-caption text-outline">Mở ngày {fmtDate(s.createdAt)}</div>
                       </td>
-                      <td className="px-3 py-3 align-top">
+                      <td className="col-span-2 px-1 py-1.5 align-top md:px-3 md:py-3">
                         {s.owner ? (
                           <>
                             <div className="font-medium text-on-surface">{s.owner.fullName}</div>
@@ -203,22 +193,29 @@ export default function StoreManager({ user, onLogout, onNavigate = () => {}, on
                           <span className="text-caption text-error">Chưa có chủ quán</span>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right align-top tabular-nums">{fmtPoints(s.stats.customers)}</td>
-                      <td className="px-3 py-3 text-right align-top tabular-nums">{fmtPoints(s.stats.staff)}</td>
-                      <td className="px-3 py-3 text-right align-top tabular-nums">
+                      <td className="px-1 py-1.5 align-top tabular-nums md:px-3 md:py-3 md:text-right">
+                        <span aria-hidden="true" className="block text-caption text-on-surface-variant md:hidden">Hội viên</span>
+                        {fmtPoints(s.stats.customers)}
+                      </td>
+                      <td className="px-1 py-1.5 align-top tabular-nums md:px-3 md:py-3 md:text-right">
+                        <span aria-hidden="true" className="block text-caption text-on-surface-variant md:hidden">Nhân viên</span>
+                        {fmtPoints(s.stats.staff)}
+                      </td>
+                      <td className="col-span-2 px-1 py-1.5 align-top tabular-nums md:px-3 md:py-3 md:text-right">
+                        <span aria-hidden="true" className="block text-caption text-on-surface-variant md:hidden">Doanh thu tháng</span>
                         {money(s.stats.revenueThisMonth)}
                         <div className="text-caption text-outline">{fmtPoints(s.stats.invoicesThisMonth)} hoá đơn</div>
                       </td>
-                      <td className="px-3 py-3 align-top">
+                      <td className="px-1 py-1.5 align-top md:px-3 md:py-3">
                         <span className={`rounded-full px-2 py-0.5 text-label-badge ${STATUS_BADGE[s.status].cls}`}>{STATUS_BADGE[s.status].label}</span>
                         {s.status === 'LOCKED' && s.lockReason && <div className="mt-1 max-w-[180px] text-caption text-on-surface-variant">Lý do: {s.lockReason}</div>}
                       </td>
-                      <td className="px-3 py-3 text-right align-top whitespace-nowrap">
+                      <td className="flex items-start justify-end px-1 py-1.5 text-right align-top whitespace-nowrap md:table-cell md:px-3 md:py-3">
                         <button
                           type="button"
                           onClick={() => setDialog({ kind: 'edit', store: s })}
                           aria-label={`Sửa ${s.name}`}
-                          className="cursor-pointer rounded-lg px-2.5 py-1 text-caption font-semibold text-primary hover:bg-surface-container"
+                          className="cursor-pointer rounded-lg bg-surface-container-high px-3 py-1.5 text-caption font-semibold text-on-surface hover:bg-surface-container-highest"
                         >
                           Sửa
                         </button>
@@ -227,7 +224,7 @@ export default function StoreManager({ user, onLogout, onNavigate = () => {}, on
                             type="button"
                             onClick={() => setDialog({ kind: 'lock', store: s })}
                             aria-label={`Khoá ${s.name}`}
-                            className="cursor-pointer rounded-lg px-2.5 py-1 text-caption font-semibold text-error hover:bg-error-container"
+                            className="cursor-pointer ml-1.5 rounded-lg bg-surface-container-high px-3 py-1.5 text-caption font-semibold text-error hover:bg-error-container"
                           >
                             Khoá
                           </button>
@@ -236,7 +233,7 @@ export default function StoreManager({ user, onLogout, onNavigate = () => {}, on
                             type="button"
                             onClick={() => setDialog({ kind: 'unlock', store: s })}
                             aria-label={`Mở khoá ${s.name}`}
-                            className="cursor-pointer rounded-lg px-2.5 py-1 text-caption font-semibold text-primary hover:bg-surface-container"
+                            className="cursor-pointer rounded-lg bg-surface-container-high px-3 py-1.5 text-caption font-semibold text-on-surface hover:bg-surface-container-highest"
                           >
                             Mở khoá
                           </button>
@@ -290,20 +287,6 @@ export default function StoreManager({ user, onLogout, onNavigate = () => {}, on
         />
       )}
     </AdminLayout>
-  )
-}
-
-function Stat({ label, value, icon }: { label: string; value: string; icon: string }) {
-  return (
-    <div className="flex items-center gap-3 rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
-      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface-container-high text-primary">
-        <Icon name={icon} size={20} />
-      </div>
-      <div>
-        <div className="text-caption text-on-surface-variant">{label}</div>
-        <div className="text-headline-sm font-bold text-on-surface tabular-nums">{value}</div>
-      </div>
-    </div>
   )
 }
 

@@ -70,7 +70,7 @@ describe('PointLedger (M21)', () => {
   it('TC-M21-01/07: KPI, biểu đồ, bảng (số dư sau, chứng từ, người thực hiện); không có nút sửa/xoá', async () => {
     const calls = useApi()
     renderLedger()
-    expect(screen.getByRole('heading', { level: 1, name: 'Nhật ký giao dịch điểm thưởng' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Giao dịch điểm' })).toBeInTheDocument()
     expect(await screen.findByTestId('kpi-total-issued')).toHaveTextContent('1.845.200 điểm')
     expect(screen.getByTestId('kpi-redeemed')).toHaveTextContent('1.120.450')
     expect(screen.getByTestId('kpi-revoked')).toHaveTextContent('42.800')

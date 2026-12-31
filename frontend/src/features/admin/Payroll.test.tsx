@@ -42,59 +42,27 @@ const renderPage = (onNavigate = vi.fn(), who: { fullName: string; role: string;
 }
 
 describe('Lương nhân viên', () => {
-  it('hiện mức quán, tổng tháng, từng người (chưa đặt lương, lượt chưa tính)', async () => {
+  it('hiện mức quán, tổng tháng, nhắc chưa đặt lương / lượt chưa tính', async () => {
     const nav = vi.fn()
     const user = renderPage(nav)
-    expect(await screen.findByRole('region', { name: 'Mức chung của quán' })).toHaveTextContent('Ca tối thường: 25.000đ/giờ · Giờ khuya 22:00 – 06:00')
-    const total = screen.getByRole('region', { name: 'Tổng tháng' })
+    const total = await screen.findByRole('region', { name: 'Tổng tháng' })
     expect(total).toHaveTextContent('220.000đ')
-    expect(total).toHaveTextContent('1 người có công nhưng chưa đặt lương')
-    expect(screen.getByRole('listitem', { name: 'Trần Khoa' })).toHaveTextContent('30.000đ/giờ · nhân viên khuya')
-    expect(screen.getByRole('listitem', { name: 'Trần Khoa' })).toHaveTextContent('(khuya 4h00)')
-    const huy = screen.getByRole('listitem', { name: 'Đặng Huy' })
-    expect(huy).toHaveTextContent('Chưa đặt lương')
-    expect(huy).toHaveTextContent('1 lượt chưa tính')
     await user.click(within(total).getByRole('button', { name: /lượt chưa tính/ }))
     expect(nav).toHaveBeenCalledWith('shiftBoard')
+    // Nhắc chưa đặt lương → sang Tài khoản nhân viên
+    await user.click(within(total).getByRole('button', { name: /1 người có công nhưng chưa đặt lương/ }))
+    expect(nav).toHaveBeenCalledWith('staff')
+    await user.click(screen.getByRole('tab', { name: 'Mức chung' }))
+    expect(screen.getByRole('region', { name: 'Mức chung của quán' })).toHaveTextContent('Ca tối thường: 25.000đ/giờ · Giờ khuya 22:00 – 06:00')
   })
 
-  it('thưởng nhiệm vụ cộng vào từng người và tổng tháng', async () => {
+  it('thưởng nhiệm vụ cộng vào tổng tháng', async () => {
     const base = payroll()
     current = payroll({ rows: [row({ bonus: { amount: 10000, pending: 0 } })], totals: { ...base.totals, bonus: 10000 } })
     renderPage()
     const total = await screen.findByRole('region', { name: 'Tổng tháng' })
     expect(total).toHaveTextContent('230.000đ')
     expect(total).toHaveTextContent('Gồm 10.000đ thưởng nhiệm vụ')
-    expect(screen.getByRole('listitem', { name: 'Trần Khoa' })).toHaveTextContent('thưởng nhiệm vụ 10.000đ')
-  })
-
-  it('đặt lương: gửi mức, nhân viên khuya, ngày áp dụng; lỗi máy chủ hiện trong hộp', async () => {
-    let body: Record<string, unknown> = {}
-    let fail = true
-    server.use(
-      http.put('/api/v1/payroll/staff/:id/wage', async ({ request, params }) => {
-        body = { id: params.id, ...((await request.json()) as object) }
-        if (fail) return HttpResponse.json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Chỉ đặt được mức áp dụng từ 01/11/2026 trở đi (không sửa lương các tháng đã qua)', details: [{ reason: 'EFFECTIVE_TOO_OLD' }] } }, { status: 400 })
-        return ok({})
-      }),
-    )
-    const user = renderPage()
-    await user.click(await screen.findByRole('button', { name: 'Đặt lương Đặng Huy' }))
-    const dlg = screen.getByRole('dialog', { name: /Đặt lương theo giờ/ })
-    await user.type(within(dlg).getByLabelText('Mức lương cơ bản (đ/giờ)'), '22000')
-    await user.type(within(dlg).getByLabelText('Lương tăng ca (đ/giờ)'), '40000')
-    await user.click(within(dlg).getByRole('checkbox'))
-    const date = within(dlg).getByLabelText(/Áp dụng từ ngày/)
-    await user.clear(date)
-    await user.type(date, '2026-10-01')
-    await user.click(within(dlg).getByRole('button', { name: 'Lưu lương' }))
-    expect(await within(dlg).findByText(/không sửa lương các tháng đã qua/)).toBeInTheDocument()
-    expect(body).toEqual({ id: 'u2', hourlyRate: 22000, overtimeRate: 40000, nightShift: true, effectiveFrom: '2026-10-01' })
-    fail = false
-    await user.clear(date)
-    await user.type(date, '2026-12-01')
-    await user.click(within(dlg).getByRole('button', { name: 'Lưu lương' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Đã đặt lương Đặng Huy: 22.000đ/giờ, tăng ca 40.000đ/giờ (nhân viên khuya), áp dụng từ 01/12')
   })
 
   it('đổi mức quán: kiểm tra số trước khi gửi, lưu xong cập nhật', async () => {
@@ -106,6 +74,7 @@ describe('Lương nhân viên', () => {
       }),
     )
     const user = renderPage()
+    await user.click(await screen.findByRole('tab', { name: 'Mức chung' }))
     await user.click(await screen.findByRole('button', { name: 'Đổi mức' }))
     const dlg = screen.getByRole('dialog', { name: 'Mức chung của quán' })
     const input = within(dlg).getByLabelText(/Mức ca tối thường \(đ\/giờ\)/)
@@ -119,6 +88,34 @@ describe('Lương nhân viên', () => {
     await user.click(within(dlg).getByRole('button', { name: 'Lưu' }))
     await waitFor(() => expect(screen.getByRole('region', { name: 'Mức chung của quán' })).toHaveTextContent('27.000đ/giờ'))
     expect(body).toMatchObject({ eveningRate: 27000, nightStart: '22:00', nightEnd: '06:00' })
+  })
+
+  it('quản lý đặt lương tăng ca chung; nhắc ai đang có mức riêng', async () => {
+    let body: unknown
+    current = payroll({ rows: [row({}), row({ id: 'u2', fullName: 'Đặng Huy', wage: { effectiveFrom: '2026-12-01', hourlyRate: 25000, overtimeRate: 45000, nightShift: false } })] })
+    server.use(
+      http.put('/api/v1/payroll/default-overtime', async ({ request }) => {
+        body = await request.json()
+        current = { ...current, overtime: { current: { effectiveFrom: '2026-12-01', rate: 40000 }, upcoming: null } }
+        return ok(current)
+      }),
+    )
+    const user = renderPage(vi.fn(), { fullName: 'Nguyễn Quân', role: 'STAFF', canManageShifts: true })
+    await user.click(await screen.findByRole('tab', { name: 'Mức chung' }))
+    const box = await screen.findByRole('region', { name: 'Mức chung của quán' })
+    expect(box).toHaveTextContent('Tăng ca, mọi nhân viên: như giờ thường')
+    await user.click(within(box).getByRole('button', { name: 'Đổi mức tăng ca' }))
+    const dlg = within(screen.getByRole('dialog', { name: 'Lương tăng ca chung' }))
+    expect(dlg.getByRole('note')).toHaveTextContent('Đặng Huy (45.000đ)')
+    const input = dlg.getByLabelText('Lương tăng ca (đ/giờ)')
+    await user.type(input, '500')
+    await user.click(dlg.getByRole('button', { name: 'Lưu' }))
+    expect(body).toBeUndefined()
+    await user.clear(input)
+    await user.type(input, '40000')
+    await user.click(dlg.getByRole('button', { name: 'Lưu' }))
+    await waitFor(() => expect(box).toHaveTextContent('Tăng ca, mọi nhân viên: 40.000đ/giờ'))
+    expect(body).toMatchObject({ rate: 40000, effectiveFrom: expect.stringMatching(/-01$/) })
   })
 
   it('chi tiết: bấm tên trên bảng tổng → bảng từng ngày 2 bên + lịch sử lương; đổi giá tăng ca 1 ngày', async () => {
@@ -160,6 +157,9 @@ describe('Lương nhân viên', () => {
     await user.type(input, '75000{Enter}')
     expect(await within(dlg).findByRole('button', { name: 'Đổi giá tăng ca ngày 21' })).toHaveTextContent('75.000đ')
     expect(body).toEqual({ attendanceId: 'a1', rate: 75000 })
+    // Đổi lương cơ bản ngay từ bảng chi tiết
+    await user.click(within(dlg).getByRole('button', { name: 'Đổi lương cơ bản' }))
+    expect(screen.getByRole('dialog', { name: /Đặt lương theo giờ/ })).toHaveTextContent('Trần Khoa')
   })
 
   it('bảng tổng đúng cột theo mẫu; nhập khoản gửi đủ, tính trước số thực nhận; lỗi hiện trong hộp', async () => {
@@ -213,10 +213,14 @@ describe('Lương nhân viên', () => {
 
   it('quản lý: xem bảng, nhập khoản nhân viên; không có nút đổi mức quán / chốt / sửa của mình', async () => {
     current = payroll({ sheet: { ...payroll().sheet, monthOver: true }, rows: [row({}), row({ id: 'm1', fullName: 'Nguyễn Quân', isManager: true, canEdit: false, canEditWage: false })] })
-    renderPage(vi.fn(), { fullName: 'Nguyễn Quân', role: 'STAFF', canManageShifts: true })
+    const user = renderPage(vi.fn(), { fullName: 'Nguyễn Quân', role: 'STAFF', canManageShifts: true })
     expect(await screen.findByRole('button', { name: 'Nhập khoản Trần Khoa' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Đặt lương Trần Khoa' })).toBeInTheDocument()
-    for (const name of ['Nhập khoản Nguyễn Quân', 'Đặt lương Nguyễn Quân', 'Đổi mức', 'Chốt lương']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    for (const name of ['Nhập khoản Nguyễn Quân', 'Chốt lương']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Hạn quản lý nhập')).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('tab', { name: 'Mức chung' }))
+    expect(screen.getByRole('button', { name: /Đổi mức tăng ca/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Đổi mức' })).not.toBeInTheDocument()
+    // Không có quyền tài khoản nhân viên → không hiện nút mở màn đó
+    expect(screen.queryByRole('button', { name: /Tài khoản nhân viên/ })).not.toBeInTheDocument()
   })
 })

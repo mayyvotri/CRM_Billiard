@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useTransition } from 'react'
+import { lazy, Suspense, useEffect, useState, useTransition } from 'react'
 import { readLoginInvite, restoreSession } from './api/auth'
 import type { AuthUser, LoginInvite } from './api/auth'
 import { clearTokens, getSavedSession, isAccessTokenFresh, LAST_VIEW_KEY, updateSavedUser } from './api/client'
@@ -138,27 +138,8 @@ export default function App() {
   const view = guardStaffView(rawView)
   // Chuyển màn trong transition: màn mới chưa tải xong file JS thì vẫn giữ màn cũ (kèm vạch tải trên cùng), không nháy trắng
   const [switching, startTransition] = useTransition()
-  // Hiệu ứng chuyển màn kiểu app (View Transitions API, Safari 18+ / Chrome / Edge): trình duyệt chụp màn cũ,
-  // đợi React dựng xong màn mới (kể cả tải file JS của màn) rồi trượt + mờ chuyển sang. CSS: styles/animations.css.
-  // Trình duyệt chưa hỗ trợ / bật "giảm chuyển động" → chuyển như cũ (animate-page-in).
-  const committed = useRef<(() => void) | null>(null)
-  const setView = (next: View) => {
-    const go = () => startTransition(() => setViewNow(next))
-    if (!canViewTransition()) return go()
-    committed.current?.() // đang chuyển dở mà bấm tiếp → kết thúc lượt cũ
-    document.startViewTransition(
-      () =>
-        new Promise<void>((resolve) => {
-          committed.current = resolve
-          go()
-        }),
-    )
-  }
-  // Màn mới đã gắn vào DOM → cho trình duyệt chạy hiệu ứng
-  useLayoutEffect(() => {
-    committed.current?.()
-    committed.current = null
-  }, [view])
+  // Hiệu ứng chuyển màn (vệt sáng menu, nội dung mờ đi, thẻ hiện lần lượt): components/pageMotion.ts + glassScene.ts
+  const setView = (next: View) => startTransition(() => setViewNow(next))
   // Đăng xuất / hết phiên: xoá token để tải lại trang không tự đăng nhập lại
   const goLogin = () => {
     clearTokens()
@@ -436,10 +417,6 @@ export default function App() {
       )
   }
   }
-}
-
-function canViewTransition() {
-  return typeof document.startViewTransition === 'function' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 }
 
 // Lần đầu mở 1 màn (chưa có màn cũ để giữ): nền tối + vòng xoay trong lúc tải file JS của màn

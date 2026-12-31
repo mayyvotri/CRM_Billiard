@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Điểm Hẹn CRM – Attendance API (chấm công nhân viên)
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Chấm công bằng Wi-Fi của quán + điện thoại đã gắn (26/12/2026: bỏ mã QR, `/attendance/qr` và `/attendance/scan`). Xếp ca và lịch tuần: xem `shifts.yaml`.
 
@@ -27,8 +27,11 @@ info:
     - **Báo quản lý**: 2 lỗi máy ở trên và lần gắn máy đầu tiên gửi thông báo (`type = APPROVAL`, `referenceType = ATTENDANCE_DEVICE`,
       `referenceId` = nhân viên) cho chủ quán + quản lý, trừ chính người đó; cùng nội dung trong 10 phút chỉ gửi 1 lần.
     - Frontend: trên điện thoại chỉ cho chấm công trong app đã cài (PWA), vì trình duyệt và app là 2 "máy" khác nhau.
-    - **Giờ công trong khung ca**: chỉ tính từ giờ bắt đầu ca tới giờ kết thúc + 15 phút. Phần ngoài khung (đến sớm, về muộn)
-      ≥ 15 phút → `overtimeMinutes` + yêu cầu `OVERTIME` chờ chủ quán duyệt; duyệt mới cộng vào `workedMinutes`.
+    - **Giờ công trong khung ca**: chỉ tính từ giờ bắt đầu ca tới giờ kết thúc + 15 phút. Ở lại lâu hơn: nhân viên ghi `reason`
+      khi tan ca → `overtimeMinutes` + yêu cầu `OVERTIME` chờ duyệt, duyệt mới cộng vào `workedMinutes`; không ghi thì không gửi (31/12/2026). Đến sớm không tính.
+    - **Giao ca** (31/12/2026): vào ca gửi `relieves` = lượt của người mình vào thay (chọn từ `reliefOptions` của `/attendance/me/today`; mỗi người chỉ 1 người thay,
+      sai / đã tan ca → 409 `RELIEF_GONE`, chưa vào ca). Người được thay nhận thông báo (`ATTENDANCE_RELIEF`), giờ công tính tới lúc có người thay + 15 phút,
+      không sớm hơn giờ hết ca (`payUntil`). Người đó vẫn tự tan ca; quên thì `MISSING_OUT` và sửa công như thường.
       Vào ca đột xuất đã duyệt: tính hết, cờ `UNSCHEDULED` (`OFF_SCHEDULE` chỉ còn ở lượt chấm cũ).
     - **Xin đến trễ / ở lại hỗ trợ** (28/12/2026, `/roster/late` trong `roster.yaml`): người ở lại được tính công tới lúc người xin trễ vào ca + 15 phút
       (cờ `COVER`), không cần duyệt tăng ca; người xin trễ có `excusedLateMinutes`.
@@ -41,6 +44,11 @@ info:
       `/attendance/requests`. Duyệt → tạo lượt chấm công, giờ vào = lúc gửi (duyệt sau quá 16 giờ → `MISSING_OUT`); từ chối → không tính công.
     - **Sửa công**: lượt `MISSING_OUT` → nhân viên gửi giờ về thật + lý do (`CORRECTION`); duyệt → `CLOSED` (giờ công theo khung ca),
       cờ `CORRECTED`; từ chối (bắt buộc lý do) → vẫn `MISSING_OUT`. Hai bên nhận thông báo; ghi audit log.
+
+    - **Bỏ ca** (31/12/2026): quản lý / chủ quán thấy ai đang trong ca (`GET /attendance`, hôm nay gồm cả người ca khuya từ hôm qua còn đang làm), ai bỏ đi thì
+      `POST /attendance/{id}/end`: giờ công tính tới lúc rời đi, không xét tăng ca, cờ `WALKOUT`. `penalty` = phạt ngay, `null` = cuối tháng đánh giá ở
+      `/attendance/walkouts`. Tiền phạt tự cộng vào cột PHẠT của bảng lương, sửa được tới khi chốt lương. Không tự làm với mình, quản lý không làm với quản lý khác.
+      Người đó vẫn vào ca lại được nếu ca còn. Vắng cả ca (không vào ca) không thuộc phần này.
 
     **Quy tắc:**
     - Giờ chấm công lấy từ máy chủ.
@@ -71,6 +79,8 @@ paths:
               required: [action]
               properties:
                 action: { type: string, enum: [IN, OUT] }
+                relieves: { type: [string, 'null'], description: 'IN: attendanceId của người mình vào thay, bỏ trống = không thay ai' }
+                reason: { type: string, minLength: 3, maxLength: 300, description: 'OUT: lý do ở lại sau payUntil, có ghi mới gửi duyệt' }
       responses:
         '200':
           description: Lượt chấm công sau khi cập nhật
@@ -81,7 +91,7 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '409':
-          description: '`INVALID_STATE`; `details[0].reason` = STORE_WIFI_NOT_SET | NOT_STORE_NETWORK | DEVICE_OF_OTHER | DEVICE_NOT_REGISTERED | TOO_EARLY | NOT_SCHEDULED | ALREADY_CHECKED_IN | NOT_CHECKED_IN | MISSING_OUT'
+          description: '`INVALID_STATE`; `details[0].reason` = STORE_WIFI_NOT_SET | NOT_STORE_NETWORK | DEVICE_OF_OTHER | DEVICE_NOT_REGISTERED | TOO_EARLY | NOT_SCHEDULED | ALREADY_CHECKED_IN | NOT_CHECKED_IN | MISSING_OUT | RELIEF_GONE'
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
   /attendance/unscheduled:
     post:
@@ -127,6 +137,8 @@ paths:
                       records: { type: array, items: { $ref: '#/components/schemas/Attendance' } }
                       canCheckIn: { type: boolean, description: 'Có ca trong giờ này (từ 30 phút trước giờ bắt đầu), hoặc là quản lý' }
                       freeClock: { type: boolean, description: 'true = quản lý, vào ca không cần có ca' }
+                      reliefOptions: { type: array, description: Người đang làm mà mình có thể vào thay, items: { type: object, properties: { attendanceId: { type: string }, fullName: { type: [string, 'null'] }, shiftName: { type: [string, 'null'] }, area: { type: [string, 'null'] }, plannedEndAt: { type: [string, 'null'], format: date-time } } } }
+                      relievedBy: { type: [string, 'null'], description: Tên người đã vào thay mình }
                       unscheduled: { type: [object, 'null'], description: Đơn vào ca đột xuất đang chờ duyệt, properties: { id: { type: string }, requestedAt: { type: string, format: date-time } } }
                       nextShift:
                         type: [object, 'null']
@@ -189,6 +201,206 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+  /attendance/{id}/end:
+    post:
+      tags: [Attendance]
+      operationId: endAttendanceForWalkout
+      summary: Nhân viên bỏ ca → cho ra ca (quyền shift.manage)
+      description: "Lượt đang mở hoặc quên tan ca. 409: ALREADY_CLOSED, REQUEST_PENDING (đang có đơn sửa công), PAYROLL_CLOSED / PAYROLL_DEADLINE. 403: OWN_ATTENDANCE, MANAGER_ATTENDANCE. 400: LEFT_AT_REQUIRED (quên tan ca), LEFT_AT_INVALID."
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: Mã lượt chấm công }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                leftAt: { type: string, format: date-time, description: Lúc rời đi; bỏ trống = bây giờ }
+                reason: { type: string, minLength: 3, maxLength: 300 }
+                penalty: { type: [integer, 'null'], minimum: 0, description: "VND; null = để cuối tháng đánh giá, 0 = không phạt" }
+      responses:
+        '200':
+          description: Lượt chấm công đã đóng
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/Attendance' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /attendance/penalties:
+    get:
+      tags: [Attendance]
+      operationId: listPenalties
+      summary: Các khoản phạt nhân viên trong tháng, gồm cả khoản đã huỷ (quyền shift.manage)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: month, in: query, schema: { type: string, example: '2026-12' }, description: Mặc định tháng này }
+      responses:
+        '200':
+          description: Danh sách + những người mà người đang xem được phạt
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/PenaltyMonth' } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [Attendance]
+      operationId: createPenalty
+      summary: Phạt 1 nhân viên, có hiệu lực ngay và tự trừ vào lương tháng của ngày vi phạm
+      description: "Báo người bị phạt, chủ quán và các quản lý khác. Quản lý chỉ phạt nhân viên thường, không ai tự phạt mình (403 MANAGER_PENALTY / OWN_PENALTY). 409 ALREADY_FINED khi ngày đó đã bị phạt (kể cả bỏ ca), gửi lại với confirm true; 409 PAYROLL_CLOSED / PAYROLL_DEADLINE."
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, amount, reason]
+              properties:
+                userId: { type: string }
+                date: { type: string, format: date, description: "Ngày vi phạm, từ đầu tháng trước tới hôm nay. Bỏ trống = hôm nay" }
+                amount: { type: integer, minimum: 1, description: VND }
+                reason: { type: string, minLength: 3, maxLength: 300 }
+                confirm: { type: boolean, description: Vẫn phạt dù ngày đó đã bị phạt }
+      responses:
+        '201':
+          description: Danh sách của tháng đó
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/PenaltyMonth' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /attendance/penalties/{id}:
+    put:
+      tags: [Attendance]
+      operationId: updatePenalty
+      summary: Sửa số tiền, lý do (tới khi chốt lương)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: Mã khoản phạt }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, reason]
+              properties: { amount: { type: integer, minimum: 1 }, reason: { type: string, minLength: 3, maxLength: 300 } }
+      responses:
+        '200':
+          description: Danh sách của tháng đó
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/PenaltyMonth' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Attendance]
+      operationId: cancelPenalty
+      summary: Huỷ khoản phạt, thôi trừ lương; bản ghi vẫn giữ kèm người huỷ
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: Mã khoản phạt }
+      responses:
+        '200':
+          description: Danh sách của tháng đó
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/PenaltyMonth' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /attendance/walkouts:
+    get:
+      tags: [Attendance]
+      operationId: listWalkouts
+      summary: Các lần bỏ ca trong tháng, chưa đánh giá lên trước (quyền shift.manage)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: month, in: query, schema: { type: string, example: '2026-12' }, description: Mặc định tháng này }
+      responses:
+        '200':
+          description: Danh sách
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/WalkoutMonth' } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /attendance/walkouts/{id}:
+    put:
+      tags: [Attendance]
+      operationId: reviewWalkout
+      summary: Đánh giá 1 lần bỏ ca (mức phạt + ghi chú), sửa được tới khi chốt lương
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: Mã lượt chấm công }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [penalty]
+              properties: { penalty: { type: integer, minimum: 0 }, note: { type: string, maxLength: 300 } }
+      responses:
+        '200':
+          description: Danh sách của tháng đó
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/WalkoutMonth' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Attendance]
+      operationId: undoWalkout
+      summary: Bỏ ghi nhận khi đánh dấu nhầm
+      description: "Trở lại đang làm; quá 16 giờ → MISSING_OUT. 409 ALREADY_BACK khi người đó đã vào ca lại (đặt mức phạt 0 thay thế)."
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: Mã lượt chấm công }
+      responses:
+        '200':
+          description: Danh sách của tháng đó
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/WalkoutMonth' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /attendance/requests:
     get:
       tags: [Attendance]
@@ -439,8 +651,10 @@ components:
         excusedLateMinutes: { type: integer, description: Trễ có phép (đơn xin đến trễ) }
         earlyMinutes: { type: integer }
         workedMinutes: { type: integer, description: Giờ công được tính (trong khung ca + tăng ca đã duyệt) }
-        overtimeMinutes: { type: integer, description: Phút ngoài khung ca (≥ 15) }
-        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED, SELF_QR, UNSCHEDULED, COVER], description: "SELF_QR chỉ còn ở lượt chấm cũ thời dùng mã QR" } }
+        overtimeMinutes: { type: integer, description: Phút ở lại thêm có ghi lý do }
+        payUntil: { type: [string, 'null'], format: date-time, description: Giờ công tính tới lúc này }
+        relievedAt: { type: [string, 'null'], format: date-time, description: Có người vào thay từ lúc này }
+        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED, SELF_QR, UNSCHEDULED, COVER, WALKOUT], description: "SELF_QR chỉ còn ở lượt chấm cũ thời dùng mã QR" } }
         status: { type: string, enum: [OPEN, CLOSED, MISSING_OUT] }
     AttendanceRequest:
       type: object
@@ -457,9 +671,67 @@ components:
         createdAt: { type: string, format: date-time }
         staff: { type: object, description: Chỉ ở danh sách của chủ quán, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } }
         attendance: { $ref: '#/components/schemas/Attendance' }
+    PenaltyMonth:
+      type: object
+      properties:
+        month: { type: string }
+        lock: { type: [string, 'null'], enum: [CLOSED, DEADLINE, null] }
+        staff: { type: array, items: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } } }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              staff: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } }
+              date: { type: string }
+              amount: { type: integer }
+              reason: { type: string }
+              createdBy: { type: [string, 'null'] }
+              createdAt: { type: string, format: date-time }
+              editedBy: { type: [string, 'null'] }
+              editedAt: { type: [string, 'null'], format: date-time }
+              cancelledBy: { type: [string, 'null'] }
+              cancelledAt: { type: [string, 'null'], format: date-time }
+              canEdit: { type: boolean }
+    WalkoutMonth:
+      type: object
+      properties:
+        month: { type: string }
+        lock: { type: [string, 'null'], enum: [CLOSED, DEADLINE, null], description: Lương tháng đã chốt / quá hạn nhập của quản lý }
+        pending: { type: integer, description: Số lần chưa đánh giá }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, description: Mã lượt chấm công }
+              staff: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } }
+              workDate: { type: string }
+              shiftName: { type: [string, 'null'] }
+              plannedStartAt: { type: [string, 'null'], format: date-time }
+              plannedEndAt: { type: [string, 'null'], format: date-time }
+              checkInAt: { type: string, format: date-time }
+              leftAt: { type: [string, 'null'], format: date-time }
+              workedMinutes: { type: integer }
+              earlyMinutes: { type: integer }
+              reason: { type: string }
+              penalty: { type: [integer, 'null'], description: null = chưa đánh giá }
+              note: { type: string }
+              markedBy: { type: [string, 'null'] }
+              markedAt: { type: string, format: date-time }
+              reviewedBy: { type: [string, 'null'] }
+              reviewedAt: { type: [string, 'null'], format: date-time }
+              canEdit: { type: boolean }
     DayRow:
       type: object
       properties:
+        attendanceId: { type: [string, 'null'] }
+        area: { type: [string, 'null'], description: Khu vực đứng trong ca }
+        relievedBy: { type: [object, 'null'], description: Người vào thay, properties: { fullName: { type: [string, 'null'] }, at: { type: string, format: date-time } } }
+        relieves: { type: [string, 'null'], description: Vào thay ai }
+        canEnd: { type: boolean, description: Người đang xem được cho ra ca vì bỏ ca }
+        walkout: { type: [object, 'null'], properties: { reason: { type: string }, penalty: { type: [integer, 'null'] } } }
         staff:
           type: object
           properties: { id: { type: string }, fullName: { type: [string, 'null'] }, employeeCode: { type: [string, 'null'] }, position: { type: [string, 'null'] } }

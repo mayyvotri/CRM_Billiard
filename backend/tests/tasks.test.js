@@ -219,6 +219,10 @@ describe('Nhiệm vụ của nhân viên', () => {
     assert.equal(await Task.countDocuments({ shiftId: mai2._id }), 1);
     await refreshTasks(at('2026-12-29T18:00'));
     assert.equal((await getMyTasks(actor(mai), at('2026-12-29T18:00'))).stats.missed, 1);
+    // … nhưng quản lý vẫn thấy tên người không làm trên lịch tuần
+    const w = await getTaskWeek({}, actor(boss), at('2026-12-29T18:00'));
+    assert.deepEqual(w.tasks.flatMap((x) => x.dropped).map((x) => [x.fullName, x.shiftDate, x.absent]), [['Mai', '2026-12-29', true]]);
+    assert.deepEqual(w.tasks.flatMap((x) => x.misses).map((x) => [x.fullName, x.state]), [['Mai', 'MISSED']]);
   });
 
   it('khách đông không kịp: quản lý đồng ý → không tính; không đồng ý → vẫn tính là chưa hoàn thành, không xin lại được', async () => {
@@ -260,113 +264,150 @@ describe('Nhiệm vụ của nhân viên', () => {
     const done = (await getTaskStats({}, at('2026-12-28T18:02'))).items.find((x) => x.userId === String(phat._id));
     assert.deepEqual([done.date, done.state, done.percent, done.mandatory], ['2026-12-28', 'DONE', 100, true]);
   });
-  it('lịch tuần: kéo nhiệm vụ vào ngày + ca; bắt buộc tới đúng ngày mới tự chia; dời, bỏ, đặt lại', async () => {
-    const mau = await ShiftTemplate.create({ name: 'Ca sáng', startTime: '08:00', endTime: '16:00' });
-    const khac = await ShiftTemplate.create({ name: 'Ca tối', startTime: '16:00', endTime: '23:00' });
-    const mai3 = await plan('Ca sáng', '2026-12-30T08:00', '2026-12-30T16:00', [mai]);
-    await Shift.updateOne({ _id: mai3._id }, { $set: { templateId: mau._id } });
+  // 3 ca mẫu + lịch làm theo mẫu
+  const threeShifts = () => ShiftTemplate.create([{ name: 'Ca sáng', startTime: '08:00', endTime: '16:00' }, { name: 'Ca tối', startTime: '16:00', endTime: '23:00' }, { name: 'Ca khuya', startTime: '22:00', endTime: null }]);
+  const link = (s, tpl) => Shift.updateOne({ _id: s._id }, { $set: { templateId: tpl._id } });
+
+  it('quản lý giao: kéo vào ngày + ca rồi chọn nhân viên trong lịch; ca trống thì không giao được; dời, đổi người, bỏ, giao lại', async () => {
+    const [mau, khac] = await threeShifts();
+    await link(await plan('Ca sáng', '2026-12-30T08:00', '2026-12-30T16:00', [mai, phat]), mau);
+    await link(await plan('Ca tối', '2026-12-31T16:00', '2026-12-31T23:00', [huy]), khac);
     const b = await make({ name: 'Kiểm kho', mandatory: true, repeat: 'MANUAL' });
-    assert.equal(b.open.length, 0); // chưa kéo vào ngày nào thì không có việc
+    assert.deepEqual([b.open.length, b.unassigned, b.templates[0].progress], [0, 1, { state: 'TODO', date: null }]);
     const templateId = b.templates[0].id;
-    const drop = (date, shiftTemplateId = null, now = NOW) => planTask({ templateId, date, shiftTemplateId }, ctx(manager), now);
-    let w = await drop('2026-12-30', String(mau._id));
-    assert.deepEqual([w.weekStart, w.tasks.length, w.tasks[0].planned, w.tasks[0].place, w.tasks[0].left], ['2026-12-28', 1, true, { date: '2026-12-30', shiftTemplateId: String(mau._id) }, 1]);
-    await assert.rejects(drop('2026-12-30', String(mau._id)), reasonIs('ALREADY_PLANNED'));
-    await assert.rejects(drop('2026-12-27'), reasonIs('DATE_PAST'));
-    await assert.rejects(drop('2027-06-01'), reasonIs('TOO_FAR'));
-    await assert.rejects(drop('2026-12-28', String(mau._id), at('2026-12-28T17:00')), reasonIs('SHIFT_OVER'));
+    const to = (date, tpl, ...who) => ({ date, shiftTemplateId: String(tpl._id), userIds: who.map((u) => String(u._id)) });
+    const give = (place, now = NOW) => planTask({ templateId, ...place }, ctx(manager), now);
+    let w = await give(to('2026-12-30', mau, mai));
+    assert.deepEqual([w.weekStart, w.tasks.length, w.tasks[0].place, w.tasks[0].takers.map((x) => [x.fullName, x.assigned, x.auto]), w.tasks[0].nobody], ['2026-12-28', 1, { date: '2026-12-30', shiftTemplateId: String(mau._id) }, [['Mai', true, false]], false]);
+    assert.deepEqual(w.roster.map((r) => [r.date, r.staff.map((x) => x.fullName)]), [['2026-12-30', ['Mai', 'Phát']], ['2026-12-31', ['Huy']]]);
+    assert.deepEqual(await titles(mai), ['Bạn được giao nhiệm vụ']);
+    await assert.rejects(give(to('2026-12-30', mau, phat)), reasonIs('ALREADY_PLANNED'));
+    await assert.rejects(give(to('2026-12-31', mau, mai)), reasonIs('NO_ROSTER'));
+    await assert.rejects(give(to('2026-12-31', khac, mai)), reasonIs('NOT_IN_SHIFT'));
+    await assert.rejects(give(to('2026-12-30', mau, mai, phat)), reasonIs('TOO_MANY'));
+    await assert.rejects(give(to('2026-12-27', mau, mai)), reasonIs('DATE_PAST'));
+    await assert.rejects(give(to('2027-06-01', mau, mai)), reasonIs('TOO_FAR'));
+    await assert.rejects(give(to('2026-12-28', mau, mai), at('2026-12-28T17:00')), reasonIs('SHIFT_OVER'));
+    let board = await getTaskBoard(actor(boss), NOW);
+    assert.deepEqual([board.unassigned, board.templates[0].progress], [0, { state: 'DOING', date: '2026-12-30' }]);
     const { id } = w.tasks[0];
-    w = await movePlanned(id, { date: '2026-12-31', shiftTemplateId: String(khac._id) }, ctx(manager), NOW);
-    assert.deepEqual(w.tasks.map((t) => t.place), [{ date: '2026-12-31', shiftTemplateId: String(khac._id) }]);
-    await movePlanned(id, { date: '2026-12-30', shiftTemplateId: String(mau._id) }, ctx(manager), NOW);
-    assert.equal((await removeFromWeek(id, ctx(manager), NOW)).tasks.length, 0);
-    const again = (await drop('2026-12-30', String(mau._id))).tasks[0];
-    // Giao tay trước được; chưa giao thì 5h sáng đúng ngày mới tự chia
-    assert.deepEqual((await listCandidates(again.id, NOW)).flatMap((s) => s.staff.map((x) => x.fullName)), ['Mai']);
-    await refreshTasks(at('2026-12-29T10:00'));
-    assert.deepEqual(await holders(again), []);
-    await refreshTasks(at('2026-12-30T06:00'));
-    assert.deepEqual(await holders(again), [String(mai._id)]);
-    await assert.rejects(movePlanned(again.id, { date: '2026-12-31' }, ctx(manager), at('2026-12-30T06:01')), reasonIs('HAS_PEOPLE'));
-    w = await removeFromWeek(again.id, ctx(manager), at('2026-12-30T06:01'));
-    assert.equal(w.tasks.length, 0);
+    w = await movePlanned(id, to('2026-12-31', khac, huy), ctx(manager), NOW);
+    assert.deepEqual(w.tasks.map((t) => [t.place, t.takers[0].fullName]), [[{ date: '2026-12-31', shiftTemplateId: String(khac._id) }, 'Huy']]);
     assert.ok((await titles(mai)).includes('Bạn không còn nhiệm vụ này'));
-    assert.equal((await drop('2026-12-30', String(mau._id), at('2026-12-30T06:02'))).tasks.length, 1); // bỏ rồi vẫn đặt lại được
+    await movePlanned(id, to('2026-12-30', mau, mai), ctx(manager), NOW);
+    await movePlanned(id, to('2026-12-30', mau, phat), ctx(manager), NOW); // cùng ô: chỉ đổi người
+    assert.deepEqual(await holders({ id }), [String(phat._id)]);
+    // Người được giao bị rút khỏi ca: ô ghi chưa có người, không tự chia cho người khác
+    await Shift.updateOne({ templateId: mau._id, shiftDate: '2026-12-30' }, { $pull: { staffIds: phat._id } });
+    await refreshTasks(at('2026-12-30T06:00'));
+    w = await getTaskWeek({}, actor(boss), at('2026-12-30T06:00'));
+    assert.deepEqual([w.tasks[0].takers.length, w.tasks[0].nobody], [0, true]);
+    assert.equal((await getTaskBoard(actor(boss), at('2026-12-30T06:00'))).unassigned, 1);
+    assert.equal((await removeFromWeek(id, ctx(manager), at('2026-12-30T06:01'))).tasks.length, 0);
+    board = await getTaskBoard(actor(boss), at('2026-12-30T06:01'));
+    assert.equal(board.templates[0].progress.state, 'TODO');
+    assert.equal((await give(to('2026-12-30', mau, mai), at('2026-12-30T06:02'))).tasks.length, 1); // bỏ rồi vẫn giao lại được
   });
 
-  it('lịch tuần với việc tự lặp: kéo vào hôm nay thì dời việc đang có, không trùng; bỏ khỏi hôm nay thì không tự sinh lại', async () => {
-    const mau = await ShiftTemplate.create({ name: 'Ca tối', startTime: '16:00', endTime: '23:00' });
-    await saveSettings({ maxPerDay: 3, excludedIds: [mai, phat, huy, lan].map((u) => String(u._id)) }, ctx(boss), NOW); // không tự chia
-    const b = await make({ mandatory: true });
-    const templateId = b.templates[0].id;
-    const drop = (date, now = NOW) => planTask({ templateId, date, shiftTemplateId: String(mau._id) }, ctx(boss), now);
-    let w = await drop('2026-12-28');
-    assert.deepEqual(w.tasks.map((t) => [t.id, t.place.shiftTemplateId]), [[b.open[0].id, String(mau._id)]]);
-    w = await removeFromWeek(b.open[0].id, ctx(boss), NOW);
-    assert.equal(w.tasks.length, 0);
+  it('quản lý giao: xong thì thôi, tuần sau không hiện lại; chưa xong → ô cũ chưa hoàn thành kèm tên, quay lại Chưa phân', async () => {
+    const [mau] = await threeShifts();
+    await link(sang, mau);
+    const place = { date: '2026-12-28', shiftTemplateId: String(mau._id), userIds: [String(mai._id)] };
+    const a = (await make({ name: 'Kiểm kho', mandatory: true, repeat: 'MANUAL' })).templates[0].id;
+    const c = (await make({ name: 'Rửa rèm', mandatory: true, repeat: 'MANUAL' })).templates.find((t) => t.name === 'Rửa rèm').id;
+    await checkIn(mai);
+    const { id } = (await planTask({ templateId: a, ...place }, ctx(manager), NOW)).tasks[0];
+    await planTask({ templateId: c, ...place }, ctx(manager), NOW);
+    await reportTask(id, actor(mai), NOW);
+    await assert.rejects(movePlanned(id, place, ctx(manager), NOW), reasonIs('HAS_PEOPLE'));
+    await approveTaker(id, String(mai._id), full, ctx(manager), NOW);
+    const later = at('2026-12-28T18:00'); // hết ca 2 tiếng
+    const w = await getTaskWeek({}, actor(boss), later);
+    assert.deepEqual(w.tasks.map((t) => [t.name, t.status, t.misses.map((x) => x.fullName)]), [['Kiểm kho', 'DONE', []], ['Rửa rèm', 'MISSED', ['Mai']]]);
+    assert.ok((await titles(manager)).includes('Nhiệm vụ bắt buộc chưa phân'));
+    const next = at('2027-01-04T10:00');
+    const b = await getTaskBoard(actor(boss), next);
+    assert.deepEqual(b.templates.map((t) => [t.name, t.progress.state]).sort(), [['Kiểm kho', 'DONE'], ['Rửa rèm', 'TODO']]);
+    assert.equal(b.unassigned, 1);
+    assert.equal((await getTaskWeek({}, actor(boss), next)).tasks.length, 0);
+    assert.equal((await getTaskStats({}, later)).items.filter((x) => x.name === 'Rửa rèm').length, 1); // không đếm thêm 1 dòng không tên
+  });
+
+  it('nhiệm vụ mặc định: mỗi ca 1 việc riêng mỗi ngày, tự chia trong ca; ngày sau xem trước; ca trống ghi chưa có người', async () => {
+    const [mau, khac, khuya] = await threeShifts();
+    await link(sang, mau);
+    await link(toi, khac);
+    await link(await plan('Ca sáng', '2026-12-30T08:00', '2026-12-30T16:00', [phat]), mau);
+    const early = at('2026-12-28T06:00');
+    const ids = [mau, khac, khuya].map((s) => String(s._id));
+    const b = await make({ name: 'Đổ rác', mandatory: true, shiftTemplateIds: ids }, early);
+    assert.deepEqual([b.templates[0].shiftTemplateIds, b.templates[0].progress, b.unassigned], [ids, null, 0]);
+    const cells = (w) => w.tasks.map((t) => [t.place.date.slice(8), ids.indexOf(t.place.shiftTemplateId), t.preview, t.nobody, t.takers.length]);
+    let w = await getTaskWeek({}, actor(boss), early);
+    assert.equal(w.tasks.length, 21); // 3 ca × 7 ngày
+    assert.deepEqual(cells(w).filter((c) => c[0] === '28').sort(), [['28', 0, false, false, 1], ['28', 1, false, false, 1], ['28', 2, false, true, 0]]);
+    assert.deepEqual(cells(w).filter((c) => c[0] === '30').sort(), [['30', 0, true, false, 0], ['30', 1, true, true, 0], ['30', 2, true, true, 0]]);
+    assert.equal(await Task.countDocuments(), 3); // ngày sau chỉ xem trước, chưa ghi
+    await assert.rejects(planTask({ templateId: b.templates[0].id, date: '2026-12-30', shiftTemplateId: ids[0], userIds: [String(phat._id)] }, ctx(boss), early), reasonIs('DAILY_AUTO'));
+    // Tuần sau chưa có lịch làm thì chưa gắn; có lịch rồi thì hiện
+    assert.equal((await getTaskWeek({ week: '2027-01-04' }, actor(boss), early)).tasks.length, 0);
+    await link(await plan('Ca tối', '2027-01-05T16:00', '2027-01-05T23:00', [lan]), khac);
+    assert.equal((await getTaskWeek({ week: '2027-01-04' }, actor(boss), early)).tasks.length, 21);
+    // Ca sáng làm xong, ca tối không làm: đánh dấu riêng
+    const morning = w.tasks.find((t) => t.place.date === '2026-12-28' && t.place.shiftTemplateId === ids[0]);
+    const who = [mai, phat, lan].find((u) => String(u._id) === morning.takers[0].id);
+    await checkIn(who);
+    await reportTask(morning.id, actor(who), NOW);
+    await approveTaker(morning.id, String(who._id), full, ctx(boss), NOW);
+    const evening = w.tasks.find((t) => t.place.date === '2026-12-28' && t.place.shiftTemplateId === ids[1]);
+    const lazy = [huy, mai].find((u) => String(u._id) === evening.takers[0].id);
+    await checkIn(lazy, toi);
+    w = await getTaskWeek({}, actor(boss), at('2026-12-29T07:00'));
+    const day = (d) => ids.map((s) => w.tasks.find((t) => t.place.date === d && t.place.shiftTemplateId === s));
+    assert.deepEqual(day('2026-12-28').map((t) => [t.status, t.misses.map((x) => x.id)]), [['DONE', []], ['MISSED', [String(lazy._id)]], ['MISSED', []]]);
+    assert.deepEqual(day('2026-12-29').map((t) => [t.status, t.preview]), [['OPEN', false], ['OPEN', false], ['OPEN', false]]); // ngày mới, chưa làm
+    // Bỏ khỏi hôm nay: không tự sinh lại
+    await removeFromWeek(day('2026-12-29')[0].id, ctx(boss), at('2026-12-29T07:01'));
+    w = await getTaskWeek({}, actor(boss), at('2026-12-29T07:02'));
+    assert.deepEqual(day('2026-12-29').map((t) => !!t), [false, true, true]);
+    // Bỏ bớt ca: việc chưa ai nhận của ca đó biến mất, ca còn lại giữ nguyên
+    await updateTemplate(b.templates[0].id, { name: 'Đổ rác sau', mandatory: true, repeat: 'DAILY', reward: 0, needed: 1, shiftTemplateIds: [ids[1]] }, ctx(boss), at('2026-12-29T07:03'));
+    w = await getTaskWeek({}, actor(boss), at('2026-12-29T07:04'));
+    assert.deepEqual(day('2026-12-29').map((t) => t?.name), [undefined, 'Đổ rác sau', undefined]);
+    assert.deepEqual(day('2026-12-31').map((t) => t?.preview), [undefined, true, undefined]);
+  });
+
+  it('nhiệm vụ mặc định đặt từ trước, chưa chọn ca = mọi ca; việc hôm nay sinh theo cách cũ thì không sinh thêm', async () => {
+    const old = await TaskTemplate.create({ name: 'Quét sàn', mandatory: true, repeat: 'DAILY', needed: 1 });
+    await refreshTasks(NOW); // chưa có ca mẫu: 1 việc cho cả ngày
+    await threeShifts();
     await refreshTasks(NOW);
-    assert.equal(await Task.countDocuments({ status: 'OPEN' }), 0);
-    // Xếp trước ngày 30: hôm sau vẫn tự có việc của ngày 29, ngày 30 không sinh thêm
-    await drop('2026-12-30');
-    await refreshTasks(at('2026-12-29T10:00'));
-    assert.deepEqual((await Task.find({ status: 'OPEN' }).sort({ fromDate: 1 }).lean()).map((t) => t.fromDate), ['2026-12-29', '2026-12-30']);
-    await Task.deleteMany({ fromDate: '2026-12-29' });
-    await refreshTasks(at('2026-12-30T10:00'));
-    assert.equal(await Task.countDocuments({ status: 'OPEN' }), 1);
-    w = await getTaskWeek({ week: '2026-12-30' }, actor(boss), at('2026-12-31T07:00'));
-    assert.equal(w.tasks.find((t) => t.place.date === '2026-12-30').status, 'MISSED');
+    assert.equal(await Task.countDocuments({ templateId: old._id }), 1);
+    await refreshTasks(at('2026-12-29T05:30'));
+    assert.equal(await Task.countDocuments({ templateId: old._id, fromDate: '2026-12-29' }), 3);
   });
 
-  it('gắn khu vực: ai đăng ký khu đó thì việc gắn luôn, không đợi 5h sáng; rời ca thì chuyển người khác; cần 2 người thì gắn dần', async () => {
-    const mau = await ShiftTemplate.create({ name: 'Ca sáng', startTime: '08:00', endTime: '16:00' });
+  it('mặc định theo khu vực: chỉ chia cho người đứng khu đó, màn Đăng ký lịch báo trước việc của khu', async () => {
+    const [mau] = await threeShifts();
     const [quay, lo] = await WorkPosition.create([{ name: 'Quầy' }, { name: 'Bàn lỗ' }]);
-    const s = await plan('Ca sáng', '2027-01-06T08:00', '2027-01-06T16:00', []); // tuần sau
-    await Shift.updateOne({ _id: s._id }, { $set: { templateId: mau._id } });
-    const join = (u, p) => Shift.updateOne({ _id: s._id }, { $push: { staffIds: u._id, assignments: { userId: u._id, positionId: p._id } } });
-    const templateId = (await make({ name: 'Lau bàn', mandatory: true, repeat: 'MANUAL', needed: 2 })).templates[0].id;
-    const drop = (p) => planTask({ templateId, date: '2027-01-06', shiftTemplateId: String(mau._id), positionId: String(p._id) }, ctx(manager), NOW);
-    let w = await drop(lo);
-    assert.deepEqual([w.tasks[0].position.name, w.tasks[0].takers.length, w.planned[templateId]], ['Bàn lỗ', 0, 1]);
-    assert.equal((await drop(quay)).tasks.length, 2); // cùng ô, khu khác vẫn xếp được
-    await assert.rejects(drop(lo), reasonIs('ALREADY_PLANNED'));
-    assert.deepEqual((await listAreaTasks('2027-01-04')).map((x) => x.positionId).sort(), [quay, lo].map((p) => String(p._id)).sort());
-    const id = w.tasks[0].id;
-    await join(mai, quay);
-    await join(phat, lo);
-    await refreshTasks(NOW);
-    assert.deepEqual(await holders({ id }), [String(phat._id)]); // Mai đứng quầy nên không dính việc bàn lỗ
-    assert.match((await Notification.findOne({ userId: phat._id })).message, /"Lau bàn" \(Bàn lỗ, Ca sáng 06\/01\)/);
-    await join(lan, lo);
-    await refreshTasks(NOW);
-    assert.deepEqual((await holders({ id })).sort(), [phat, lan].map((u) => String(u._id)).sort());
-    await Shift.updateOne({ _id: s._id }, { $pull: { staffIds: phat._id, assignments: { userId: phat._id } } });
-    await join(huy, lo);
-    await refreshTasks(NOW);
-    await refreshTasks(NOW);
-    assert.deepEqual((await holders({ id })).sort(), [lan, huy].map((u) => String(u._id)).sort());
-    // Sửa nhiệm vụ: khu vực đã chọn lúc xếp vẫn giữ
-    await updateTemplate(templateId, { name: 'Lau bàn kỹ', mandatory: true, repeat: 'MANUAL', reward: 0, needed: 2 }, ctx(manager), NOW);
-    w = await getTaskWeek({ week: '2027-01-06' }, actor(boss), NOW);
-    assert.deepEqual(w.tasks.map((t) => t.position.name).sort(), ['Bàn lỗ', 'Quầy']);
-  });
-
-  it('số lần mỗi tuần: chưa xếp đủ thì đếm là chưa phân', async () => {
-    let b = await make({ name: 'Kiểm kho', mandatory: true, repeat: 'MANUAL', times: 2 });
-    assert.deepEqual([b.unassigned, b.templates[0].times, b.templates[0].plannedThisWeek], [1, 2, 0]);
-    const templateId = b.templates[0].id;
-    await planTask({ templateId, date: '2026-12-30' }, ctx(manager), NOW);
-    assert.equal((await getTaskBoard(actor(boss), NOW)).unassigned, 1);
-    const w = await planTask({ templateId, date: '2026-12-31' }, ctx(manager), NOW);
-    assert.equal(w.planned[templateId], 2);
-    b = await getTaskBoard(actor(boss), NOW);
-    assert.deepEqual([b.unassigned, b.templates[0].plannedThisWeek], [0, 2]);
-    await make({ name: 'Đổ rác', mandatory: true }); // tự lặp: hệ thống lo, không cần phân
-    assert.equal((await getTaskBoard(actor(boss), NOW)).unassigned, 0);
+    await Shift.updateOne({ _id: sang._id }, { $set: { templateId: mau._id, assignments: [{ userId: mai._id, positionId: quay._id }, { userId: phat._id, positionId: lo._id }] } });
+    const early = at('2026-12-28T06:00');
+    await make({ name: 'Lau bàn', mandatory: true, positionId: String(lo._id), shiftTemplateIds: [String(mau._id)] }, early);
+    const [t] = await Task.find().lean();
+    assert.deepEqual(t.takers.map((x) => String(x.userId)), [String(phat._id)]);
+    const areas = await listAreaTasks('2027-01-04');
+    assert.deepEqual([areas.length, areas[0].positionId, areas[0].shiftTemplateId, areas[0].date], [7, String(lo._id), String(mau._id), '2027-01-04']);
+    // Giao tay việc của khu vực: chỉ chọn được người đứng khu đó
+    const templateId = (await make({ name: 'Cọ quầy', mandatory: true, repeat: 'MANUAL', positionId: String(quay._id) }, early)).templates.find((x) => x.name === 'Cọ quầy').id;
+    const give = (u) => planTask({ templateId, date: '2026-12-28', shiftTemplateId: String(mau._id), userIds: [String(u._id)] }, ctx(manager), early);
+    await assert.rejects(give(phat), reasonIs('NOT_IN_AREA'));
+    assert.ok((await give(mai)).tasks.some((x) => x.name === 'Cọ quầy' && x.position.name === 'Quầy'));
   });
 
   it('bảng nhiệm vụ: đưa việc thưởng lên bảng, không trùng; quá hạn → "Chưa phân", không tự chia; phân rồi không ai làm → quay lại', async () => {
     const templateId = (await make({ repeat: 'MANUAL' })).templates[0].id;
-    await assert.rejects(planTask({ templateId, date: '2026-12-30' }, ctx(boss), NOW), reasonIs('USE_BOARD'));
+    const [mau] = await threeShifts();
+    await assert.rejects(planTask({ templateId, date: '2026-12-30', shiftTemplateId: String(mau._id), userIds: [String(phat._id)] }, ctx(boss), NOW), reasonIs('USE_BOARD'));
     let w = await postToBoard(templateId, ctx(manager), NOW);
     assert.deepEqual([w.board.length, w.tasks.length, w.unassigned.length], [1, 0, 0]);
     await assert.rejects(postToBoard(templateId, ctx(manager), NOW), reasonIs('ALREADY_ON_BOARD'));
@@ -383,20 +424,20 @@ describe('Nhiệm vụ của nhân viên', () => {
     assert.deepEqual(await titles(phat), []);
     w = await getTaskWeek({}, actor(boss), at('2026-12-30T09:00'));
     assert.deepEqual([w.unassigned.length, w.board.length, w.tasks.length], [1, 0, 0]);
-    // Phân vào hôm nay cho cả ca: chia cho người đang làm; ở đây chưa ai vào ca nên hết ngày quay lại "Chưa phân"
+    // Giao cho Phát hôm nay: Phát không vào ca → ô đó chưa hoàn thành kèm tên, việc quay lại "Chưa phân" để giao lại
+    await link(thu4, mau);
     const { id } = w.unassigned[0];
-    w = await movePlanned(id, { date: '2026-12-30' }, ctx(manager), at('2026-12-30T09:00'));
-    assert.deepEqual([w.unassigned.length, w.tasks.length, w.tasks[0].turned, w.tasks[0].left], [0, 1, true, 1]);
+    w = await movePlanned(id, { date: '2026-12-30', shiftTemplateId: String(mau._id), userIds: [String(phat._id)] }, ctx(manager), at('2026-12-30T09:00'));
+    assert.deepEqual([w.unassigned.length, w.tasks.length, w.tasks[0].turned, w.tasks[0].takers[0].fullName], [0, 1, true, 'Phát']);
     w = await getTaskWeek({}, actor(boss), at('2026-12-31T07:00'));
-    assert.deepEqual([w.unassigned.map((t) => t.id), w.tasks.length], [[id], 0]);
+    assert.deepEqual([w.unassigned.length, w.tasks.map((t) => [t.id, t.status, t.dropped.map((x) => x.fullName)])], [1, [[id, 'MISSED', ['Phát']]]]);
     assert.equal((await titles(manager)).length, 2);
-    // Phân lại, lần này có người đang làm → gắn việc, vẫn giữ tiền thưởng
-    const thu5 = await plan('Ca sáng', '2026-12-31T08:00', '2026-12-31T16:00', [lan]);
-    await checkIn(lan, thu5);
-    await movePlanned(id, { date: '2026-12-31' }, ctx(manager), at('2026-12-31T09:00'));
-    assert.deepEqual(await holders({ id }), [String(lan._id)]);
+    // Giao lại cho người khác, vẫn giữ tiền thưởng
+    await link(await plan('Ca sáng', '2026-12-31T08:00', '2026-12-31T16:00', [lan]), mau);
+    const again = w.unassigned[0].id;
+    await movePlanned(again, { date: '2026-12-31', shiftTemplateId: String(mau._id), userIds: [String(lan._id)] }, ctx(manager), at('2026-12-31T09:00'));
+    assert.deepEqual(await holders({ id: again }), [String(lan._id)]);
     assert.equal((await getMyTasks(actor(lan), at('2026-12-31T09:00'))).mine[0].reward, 5000);
-    assert.ok(thu4);
   });
 
   it('bắt buộc mỗi ngày: chỉ người có ca hôm đó thấy; không ai làm → MISSED lúc 6h sáng, ngày mới có việc mới', async () => {
@@ -411,14 +452,12 @@ describe('Nhiệm vụ của nhân viên', () => {
     assert.deepEqual([b.open.map((x) => x.fromDate), b.closed.map((x) => [x.fromDate, x.status])], [['2026-12-29'], [['2026-12-28', 'MISSED']]]);
   });
 
-  it('mỗi tuần: 1 việc cho cả tuần; bắt buộc thì hạn tới chủ nhật; 1 lần: đúng ngày đã chọn', async () => {
-    await make({ name: 'Vệ sinh máy lạnh', mandatory: true, repeat: 'WEEKLY' });
-    const [w] = (await getTaskBoard(actor(boss), at('2027-01-02T10:00'))).open;
-    assert.deepEqual([w.fromDate, w.toDate], ['2026-12-28', '2027-01-03']);
-    const next = await getTaskBoard(actor(boss), at('2027-01-04T10:00'));
-    assert.deepEqual([next.open[0].fromDate, next.closed[0].status], ['2027-01-04', 'MISSED']);
+  it('tự nguyện mỗi tuần: 1 việc cho cả tuần; 1 lần: đúng ngày đã chọn', async () => {
+    await make({ name: 'Vệ sinh máy lạnh', repeat: 'WEEKLY' });
+    const { open } = await getTaskBoard(actor(boss), at('2026-12-30T10:00'));
+    assert.deepEqual(open.map((t) => [t.fromDate, t.toDate]), [['2026-12-28', null]]);
     await assert.rejects(make({ repeat: 'ONCE', date: '2026-12-27' }), (e) => e.code === 'VALIDATION_ERROR');
-    const once = (await make({ name: 'Treo băng rôn', repeat: 'ONCE', date: '2026-12-30', mandatory: true })).open.find((x) => x.repeat === 'ONCE');
+    const once = (await make({ name: 'Treo băng rôn', repeat: 'ONCE', date: '2026-12-30' })).open.find((x) => x.repeat === 'ONCE');
     await assert.rejects(take(once, mai), reasonIs('SHIFT_NOT_FIT')); // ca ngày 28
   });
 
@@ -497,13 +536,14 @@ describe('Nhiệm vụ của nhân viên', () => {
     assert.equal((await call('get', '/board', mai)).status, 403);
     const body = { name: 'Lau bàn', mandatory: true, repeat: 'DAILY', reward: 0, needed: 1 };
     assert.equal((await call('post', '/templates', mai).send(body)).status, 403);
-    for (const bad of [{ positionId: 'x' }, { reward: -1 }, { reward: 1.5 }, { needed: 0 }, { repeat: 'ONCE' }, { name: ' ' }]) assert.equal((await call('post', '/templates', boss).send({ ...body, ...bad })).status, 400);
+    for (const bad of [{ positionId: 'x' }, { reward: -1 }, { reward: 1.5 }, { needed: 0 }, { repeat: 'ONCE' }, { repeat: 'WEEKLY' }, { times: 2 }, { name: ' ' }]) assert.equal((await call('post', '/templates', boss).send({ ...body, ...bad })).status, 400);
     assert.equal((await call('get', '/stats?month=2026-13', boss)).status, 400);
     assert.equal((await call('get', '/stats', mai)).status, 403);
     assert.equal((await call('get', '/week?week=2026-12-30', boss)).body.data.weekStart, '2026-12-28');
     assert.equal((await call('get', '/week?week=sai', boss)).status, 400);
     assert.equal((await call('post', '/plan', mai).send({ templateId: 'a'.repeat(24), date: '2027-01-01' })).status, 403);
-    assert.equal((await call('post', '/plan', boss).send({ templateId: 'a'.repeat(24), date: '2027-01-01' })).status, 404);
+    assert.equal((await call('post', '/plan', boss).send({ templateId: 'a'.repeat(24), date: '2027-01-01', shiftTemplateId: 'b'.repeat(24), userIds: ['c'.repeat(24)] })).status, 404);
+    assert.equal((await call('post', '/plan', boss).send({ templateId: 'a'.repeat(24), date: '2027-01-01', shiftTemplateId: 'b'.repeat(24), userIds: [] })).status, 400);
     assert.equal((await call('put', `/${'a'.repeat(24)}/plan`, boss).send({})).status, 400);
     assert.equal((await call('delete', `/${'a'.repeat(24)}/plan`, boss)).status, 404);
     assert.equal((await call('post', `/board/${'a'.repeat(24)}`, mai)).status, 403);

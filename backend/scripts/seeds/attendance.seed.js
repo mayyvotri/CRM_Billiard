@@ -9,8 +9,10 @@ import { staffIdsOf } from './users.seed.js';
 // Nhân viên mẫu (module users, loại "Nhân viên"): Huy (huy@demo.diemhen.vn / Demo@12345), An.
 // Quân là quản lý: xếp ca, duyệt công, vào ca / tan ca tự do (không có lịch). Thu ngân (Mai, Lan…) là tài khoản quầy, không chấm công.
 // Đủ trạng thái hiển thị:
-//   - Huy: 8 ngày công đã qua (đúng giờ / trễ / về sớm / quên tan ca có đơn sửa công chờ duyệt / quên tan ca chưa gửi đơn /
+//   - Huy: 10 ngày công đã qua (đúng giờ / trễ / về sớm / quên tan ca có đơn sửa công chờ duyệt / quên tan ca chưa gửi đơn /
 //     tăng ca chờ duyệt / tăng ca đã duyệt / vào ca đột xuất đã duyệt) + ca hôm nay bắt đầu sau 20 phút → thử được nút chấm công, + ca 2 ngày tới.
+//   - Giao ca: hôm gần nhất An vào thay Huy lúc hết ca, Huy ở lại thêm có lý do (tăng ca chờ duyệt)
+//   - Bỏ ca: 2 lần của Huy (1 chờ cuối tháng đánh giá, 1 đã phạt 50.000đ)
 //   - Hôm nay: An (trong ca) và Quân (quản lý) đang làm, Huy chưa tới giờ.
 //   - Tài khoản thật (--staff): bỏ ngày hôm qua và ca hôm nay để không chồng ca thật; ca đang làm do module tasks tạo.
 //   - Duyệt công: 1 đơn sửa công + 1 tăng ca + 1 vào ca đột xuất đang chờ; 1 tăng ca + 1 vào ca đột xuất đã duyệt.
@@ -39,7 +41,7 @@ export default {
         },
         UPSERT,
       );
-    const putAttendance = (n, { userId, shift, name, start, end, inAt, outAt = null, late = 0, early = 0, status, overtime = 0, flags = [], worked, label }) =>
+    const putAttendance = (n, { userId, shift, name, start, end, inAt, outAt = null, late = 0, early = 0, status, overtime = 0, flags = [], worked, label, walkout, relief }) =>
       Attendance.findOneAndUpdate(
         { _id: oid(n) },
         {
@@ -47,8 +49,9 @@ export default {
             userId, workDate: vnDay(start), shiftId: shift ? oid(shift) : null, shiftName: shift ? name : (label ?? null),
             plannedStartAt: shift ? new Date(start) : null, plannedEndAt: shift ? new Date(end) : null,
             checkInAt: new Date(inAt), checkOutAt: outAt ? new Date(outAt) : null, lateMinutes: late, earlyMinutes: early,
-            workedMinutes: worked ?? (status === 'CLOSED' ? Math.floor((outAt - inAt) / MINUTE) : 0), overtimeMinutes: overtime, flags, status,
+            workedMinutes: worked ?? (status === 'CLOSED' ? Math.floor((outAt - inAt) / MINUTE) : 0), overtimeMinutes: overtime, flags, status, ...(walkout && { walkout }), ...(relief && { relief }),
           },
+          ...(walkout && relief ? {} : { $unset: { ...(walkout ? {} : { walkout: 1 }), ...(relief ? {} : { relief: 1 }) } }),
         },
         UPSERT,
       );
@@ -57,26 +60,33 @@ export default {
     // Các ngày đã qua của Huy: 16:00–23:00 giờ VN
     const midnight = Math.floor((now + VN) / DAY) * DAY - VN;
     // missing: quên tan ca (request = đã gửi đơn sửa công) · ot: tăng ca (phút về muộn ngoài khung ca + 15 phút)
-    const past = [{ ot: 50, otStatus: 'PENDING' }, { late: 12 }, { missing: true, request: true }, { early: 25 }, { missing: true }, { offSchedule: true }, { late: 35 }, { ot: 30, otStatus: 'APPROVED' }];
+    const past = [{ ot: 50, otStatus: 'PENDING' }, { late: 12 }, { missing: true, request: true }, { early: 25 }, { missing: true }, { offSchedule: true }, { late: 35 }, { ot: 30, otStatus: 'APPROVED' }, { walkout: { penalty: null } }, { walkout: { penalty: 50000 } }];
     const back = staff ? 2 : 1; // ngày công gần nhất cách hôm nay mấy ngày
     let requests = 0;
     for (const [i, p] of past.entries()) {
+      const shiftNo = i < 8 ? i + 1 : i + 5; // 9–12 dành cho ca hôm nay và sắp tới
       const start = midnight - (i + back) * DAY + 16 * HOUR;
       const end = start + 7 * HOUR;
-      await putShift(i + 1, { name: SHIFT_NAMES.soon, start, end, staffIds: (p.offSchedule ? [id.an] : [id.huy, id.an]).filter(Boolean), status: 'CLOSED' });
+      await putShift(shiftNo, { name: SHIFT_NAMES.soon, start, end, staffIds: (p.offSchedule ? [id.an] : [id.huy, id.an]).filter(Boolean), status: 'CLOSED' });
       const inAt = start + (p.late ?? 0) * MINUTE;
-      const outAt = p.missing ? null : p.ot ? end + (15 + p.ot) * MINUTE : end - (p.early ?? 0) * MINUTE;
+      const outAt = p.missing ? null : p.walkout ? start + 3 * HOUR : p.ot ? end + (15 + p.ot) * MINUTE : end - (p.early ?? 0) * MINUTE;
       const paid = p.ot ? Math.floor((end + 15 * MINUTE - inAt) / MINUTE) : undefined;
       await putAttendance(i + 21, {
-        userId: id.huy, shift: p.offSchedule ? null : i + 1, name: SHIFT_NAMES.soon, start, end, inAt,
-        outAt, late: p.late ?? 0, early: p.early ?? 0, status: p.missing ? 'MISSING_OUT' : 'CLOSED',
+        userId: id.huy, shift: p.offSchedule ? null : shiftNo, name: SHIFT_NAMES.soon, start, end, inAt,
+        outAt, late: p.late ?? 0, early: p.walkout ? 240 : (p.early ?? 0), status: p.missing ? 'MISSING_OUT' : 'CLOSED',
         overtime: p.ot ?? 0, worked: p.ot ? paid + (p.otStatus === 'APPROVED' ? p.ot : 0) : undefined,
-        flags: p.offSchedule ? ['UNSCHEDULED'] : p.ot ? [p.otStatus === 'APPROVED' ? 'OVERTIME_APPROVED' : 'OVERTIME_PENDING'] : [],
+        walkout: p.walkout && {
+          reason: 'Bỏ ra ngoài không báo, gọi không nghe máy', from: 'OPEN', markedBy: id.thinh, markedAt: new Date(outAt + HOUR), note: '',
+          penalty: p.walkout.penalty, reviewedBy: p.walkout.penalty == null ? null : id.thinh, reviewedAt: p.walkout.penalty == null ? null : new Date(outAt + HOUR),
+        },
+        // Giao ca: An vào thay đúng giờ hết ca, Huy ở lại thêm vì khách đông
+        relief: i === 0 && id.an ? { userId: id.an, attendanceId: oid(36), at: new Date(end) } : undefined,
+        flags: p.walkout ? ['WALKOUT'] : p.offSchedule ? ['UNSCHEDULED'] : p.ot ? [p.otStatus === 'APPROVED' ? 'OVERTIME_APPROVED' : 'OVERTIME_PENDING'] : [],
       });
       if (p.ot) {
         requests += 1;
         await putRequest(i + 1, {
-          userId: id.huy, attendanceId: oid(i + 21), type: 'OVERTIME', minutes: p.ot, reason: null, requestedCheckOutAt: null,
+          userId: id.huy, attendanceId: oid(i + 21), type: 'OVERTIME', minutes: p.ot, reason: 'Khách đông, ở lại phụ', requestedCheckOutAt: null,
           status: p.otStatus, reviewedBy: p.otStatus === 'APPROVED' ? id.thinh : null, reviewedAt: p.otStatus === 'APPROVED' ? new Date(outAt + HOUR) : null,
           reviewNote: p.otStatus === 'APPROVED' ? 'Ở lại dọn kho' : null, createdAt: new Date(outAt),
         });
@@ -96,6 +106,13 @@ export default {
           createdAt: new Date(end + 14 * HOUR),
         });
       }
+    }
+
+    // Lượt của An vào thay Huy (ngày công gần nhất)
+    if (id.an) {
+      const start = midnight - back * DAY + 23 * HOUR;
+      await putShift(15, { name: `${DEMO_PREFIX}Ca khuya`, start, end: start + HOUR, staffIds: [id.an], status: 'CLOSED' });
+      await putAttendance(36, { userId: id.an, shift: 15, name: `${DEMO_PREFIX}Ca khuya`, start, end: start + HOUR, inAt: start, outAt: start + HOUR, status: 'CLOSED' });
     }
 
     // Đơn vào ca đột xuất còn chờ duyệt (hôm Huy không có ca)
@@ -125,7 +142,7 @@ export default {
       await putAttendance(33, { ...free, start: dayStart, inAt: dayStart, status: 'OPEN' });
     }
 
-    return { 'ca làm việc': 12 - (staff ? 2 : 0) - (busy ? 1 : 0), 'lượt chấm công': past.length + (staff ? 0 : 3), 'đơn sửa công / tăng ca / đột xuất': requests };
+    return { 'ca làm việc': 14 + (id.an ? 1 : 0) - (staff ? 2 : 0) - (busy ? 1 : 0), 'lượt chấm công': past.length + (id.an ? 1 : 0) + (staff ? 0 : 3), 'đơn sửa công / tăng ca / đột xuất': requests };
   },
 
   async reset() {

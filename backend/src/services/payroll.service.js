@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { Attendance } from '../models/Attendance.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { Penalty } from '../models/Penalty.js';
 import { PayrollSheet } from '../models/PayrollSheet.js';
 import { Setting } from '../models/Setting.js';
 import { StaffProfile } from '../models/StaffProfile.js';
@@ -14,7 +15,8 @@ import { notifySafe } from './notification.service.js';
 import { bonusOf } from './task.service.js';
 
 // Lương theo giờ (Đợt 5, 23/12/2026). Không thêm collection: lương từng người ở staffProfiles.wageHistory,
-// mức chung của quán ở settings storeSettingKey('payrollRates') = { history: [{ effectiveFrom, eveningRate, nightStart, nightEnd }] }.
+// mức chung của quán ở settings storeSettingKey('payrollRates') = { history: [{ effectiveFrom, eveningRate, nightStart, nightEnd }] },
+// mức tăng ca chung cho mọi nhân viên ở storeSettingKey('payrollOvertime') = { history: [{ effectiveFrom, rate }] } (quản lý cũng đặt được, 31/12/2026).
 //
 // Cách tính mỗi lượt chấm công đã tan ca (CLOSED):
 // - Giờ công = workedMinutes hệ thống đã tính (trong khung ca, tăng ca ĐÃ duyệt, ca tới hết khách tính tới lúc tan ca).
@@ -24,15 +26,18 @@ import { bonusOf } from './task.service.js';
 // - Mức lương lấy theo NGÀY CÔNG (dòng lịch sử mới nhất có effectiveFrom ≤ ngày công): đổi lương không đổi tháng cũ.
 // - Tiền = số nguyên VND, làm tròn theo từng mức (giờ thường, giờ khuya) của từng lượt.
 // - Thưởng nhiệm vụ đã duyệt (bonus, 28/12/2026) tính riêng, không nằm trong summary.amount: tổng nhận = amount + bonus.amount.
-// - Tăng ca đã duyệt (30/12/2026): × mức tăng ca của nhân viên (wageHistory.overtimeRate), hoặc giá riêng của lượt đó
-//   (payrollSheets.overtimeRates); không cài thì tính như giờ thường.
+// - Tăng ca đã duyệt: lấy mức đầu tiên có trong: giá riêng của lượt đó (payrollSheets.overtimeRates) → mức riêng của nhân viên
+//   (wageHistory.overtimeRate) → mức tăng ca chung của quán → tính như giờ thường.
 // - Bảng chốt lương (30/12/2026, payrollSheets): thực nhận = lương + thưởng − giữ áo + trả áo − phạt − âm quầy/kho − ứng.
 //   Quản lý (tài khoản Nhân viên có shift.manage) xem, nhập khoản, đặt lương nhân viên thường; chủ quán chốt + đặt hạn nhập.
+// - Tiền phạt bỏ ca (31/12/2026, attendances.walkout.penalty) và các khoản phạt nhân viên (penalties, penalty.service.js)
+//   tự cộng vào cột phạt, cùng khoản phạt nhập tay.
 // - Chưa tính: lượt đang làm, quên tan ca (chờ sửa công), phút tăng ca chờ duyệt → báo riêng để chủ quán xử lý.
 
 const MINUTE = 60_000;
 const VN_MS = 7 * 3_600_000;
 const RATES_KEY = () => storeSettingKey('payrollRates');
+const OVERTIME_KEY = () => storeSettingKey('payrollOvertime');
 const DEFAULT_NIGHT = { nightStart: '22:00', nightEnd: '06:00' };
 const MAX_HISTORY = 24;
 
@@ -71,14 +76,14 @@ function assertEffectiveFrom(day, now) {
 function paidSegments(a) {
   const inAt = new Date(a.checkInAt);
   const outAt = new Date(a.checkOutAt);
-  if (!a.plannedEndAt) return [[inAt, outAt]];
+  const cap = payCapOf(a); // có người vào thay / ở lại hỗ trợ người đến trễ: khung ca đổi theo
+  if (!cap) return [[inAt, outAt]];
   const start = a.plannedStartAt && new Date(a.plannedStartAt) > inAt ? new Date(a.plannedStartAt) : inAt;
-  const cap = payCapOf(a); // ở lại hỗ trợ người đến trễ: khung ca kéo dài theo
   const stop = outAt < cap ? outAt : cap;
   return stop > start ? [[start, stop]] : [];
 }
 
-/** Các đoạn tăng ca (ngoài khung ca): đến sớm trước giờ bắt đầu, về muộn sau giờ tính công. */
+/** Các đoạn tăng ca: ở lại sau khung ca. Lượt cũ (trước 31/12/2026) còn gồm cả phần đến sớm trước giờ bắt đầu. */
 function overtimeSegments(a) {
   const inAt = new Date(a.checkInAt);
   const outAt = new Date(a.checkOutAt);
@@ -86,7 +91,9 @@ function overtimeSegments(a) {
   const cap = payCapOf(a);
   const early = start < outAt ? start : outAt;
   const late = cap > inAt ? cap : inAt;
-  return [...(early > inAt ? [[inAt, early]] : []), ...(outAt > late ? [[late, outAt]] : [])];
+  const after = outAt > late ? [[late, outAt]] : [];
+  if (after.length && Math.floor((outAt - late) / MINUTE) >= (a.overtimeMinutes ?? 0)) return after;
+  return [...(early > inAt ? [[inAt, early]] : []), ...after];
 }
 
 /** Cắt các đoạn tại mốc giờ khuya → [{ from, to, night }]. */
@@ -132,21 +139,21 @@ export function nightMinutesOf(segments, { nightStart, nightEnd }) {
 const payPart = (minutes, rate) => Math.round((minutes * rate) / 60);
 
 /**
- * Tính 1 lượt chấm công. storeHistory / wageHistory: lịch sử mức lương; otOverride: giá tăng ca riêng của lượt này.
+ * Tính 1 lượt chấm công. rates: mức chung của quán (loadRates); wageHistory: lịch sử lương của người đó; otOverride: giá tăng ca riêng của lượt này.
  * parts = các dòng của bảng chi tiết (giờ làm / tăng ca, mỗi mức 1 dòng); tiền của lượt = tổng các dòng.
  * overtime chỉ có khi tăng ca tính theo mức riêng; không thì phút tăng ca nằm trong dayMinutes / nightMinutes.
  */
-function payLine(a, wageHistory, storeHistory, otOverride = null) {
-  const store = effectiveAt(storeHistory, a.workDate);
+function payLine(a, wageHistory, rates, otOverride = null) {
+  const store = effectiveAt(rates.store, a.workDate);
   const wage = effectiveAt(wageHistory, a.workDate);
   const night = { nightStart: store?.nightStart ?? DEFAULT_NIGHT.nightStart, nightEnd: store?.nightEnd ?? DEFAULT_NIGHT.nightEnd };
   const minutes = a.workedMinutes ?? 0;
   const warnings = [];
-  const otMinutes = a.plannedEndAt && (a.flags ?? []).includes('OVERTIME_APPROVED') ? Math.min(minutes, a.overtimeMinutes ?? 0) : 0;
+  const otMinutes = payCapOf(a) && (a.flags ?? []).includes('OVERTIME_APPROVED') ? Math.min(minutes, a.overtimeMinutes ?? 0) : 0;
   const nightShift = !!wage?.nightShift;
   const nightRate = nightShift ? wage.hourlyRate : null;
   const dayRate = !wage ? null : nightShift ? (store?.eveningRate ?? wage.hourlyRate) : wage.hourlyRate;
-  const otRate = wage ? (otOverride ?? wage.overtimeRate ?? null) : null;
+  const otRate = wage ? (otOverride ?? wage.overtimeRate ?? effectiveAt(rates.overtime, a.workDate)?.rate ?? null) : null;
   const whole = [[new Date(a.checkInAt), new Date(a.checkOutAt)]];
   const cut = (segments, flat) => (nightShift && !flat ? cutByNight(segments, night) : segments.map(([from, to]) => ({ from, to, night: false })));
   const partsOf = (segments, total, overtime) =>
@@ -165,20 +172,40 @@ function payLine(a, wageHistory, storeHistory, otOverride = null) {
   return { minutes, dayMinutes, nightMinutes, dayRate, nightRate, overtime, parts, amount: wage ? sum(parts, 'amount') : null, warnings };
 }
 
-async function loadStoreHistory() {
-  const doc = await Setting.findById(RATES_KEY()).lean();
-  return doc?.value?.history ?? [];
+/** Lịch sử các mức chung của quán: store (ca tối thường, giờ khuya) + overtime (tăng ca). */
+async function loadRates() {
+  const docs = await Setting.find({ _id: { $in: [RATES_KEY(), OVERTIME_KEY()] } }).lean();
+  const of = (key) => docs.find((d) => d._id === key)?.value?.history ?? [];
+  return { store: of(RATES_KEY()), overtime: of(OVERTIME_KEY()) };
 }
+const overtimeDTO = (h) => (h ? { effectiveFrom: h.effectiveFrom, rate: h.rate ?? null } : null);
 const storeDTO = (h) => (h ? { effectiveFrom: h.effectiveFrom, eveningRate: h.eveningRate ?? null, nightStart: h.nightStart, nightEnd: h.nightEnd } : null);
 const wageDTO = (h) => (h ? { effectiveFrom: h.effectiveFrom, hourlyRate: h.hourlyRate, overtimeRate: h.overtimeRate ?? null, nightShift: !!h.nightShift } : null);
 
 /** Bảng lương 1 người trong 1 tháng (dùng cho chủ quán xem chi tiết và nhân viên xem lương của mình). */
-async function monthOfUser(userId, month, storeHistory, profile, now, bonuses = null, otRates = {}) {
+/** Các khoản phạt còn hiệu lực trong tháng (penalties), Map theo nhân viên. userIds null = cả quán. */
+async function finesOf(userIds, month) {
+  const rows = await Penalty.find({ ...(userIds ? { userId: { $in: userIds } } : {}), date: { $gte: `${month}-01`, $lte: `${month}-31` }, cancelledAt: null }).sort({ date: 1, createdAt: 1 }).lean();
+  const byIds = await User.find({ _id: { $in: rows.map((r) => r.createdBy) } }, { fullName: 1 }).lean();
+  const nameOf = new Map(byIds.map((u) => [String(u._id), u.fullName ?? null]));
+  const out = new Map();
+  for (const r of rows) {
+    const key = String(r.userId);
+    if (!out.has(key)) out.set(key, []);
+    out.get(key).push({ id: String(r._id), kind: 'FINE', date: r.date, amount: r.amount, reason: r.reason, by: nameOf.get(String(r.createdBy)) ?? null });
+  }
+  return out;
+}
+
+async function monthOfUser(userId, month, rates, profile, now, bonuses = null, otRates = {}, finesMap = null) {
+  const fined = (finesMap ?? (await finesOf([userId], month))).get(String(userId)) ?? [];
+  const penaltyItems = [...fined]; // từng khoản phạt kèm lý do, gồm cả bỏ ca (amount null = chưa định mức)
   const bonus = (bonuses ?? (await bonusOf([userId], month))).get(String(userId)) ?? { amount: 0, pending: 0, items: [] };
   const rows = await Attendance.find({ userId, workDate: { $gte: `${month}-01`, $lte: `${month}-31` } }).sort({ checkInAt: 1 }).lean();
   const items = [];
   const pending = { open: 0, missingOut: 0, overtimePending: 0, overtimeMinutes: 0 };
   const warnings = new Set();
+  const walkout = { count: 0, pending: 0, penalty: 0 }; // bỏ ca: pending = chưa đánh giá mức phạt
   const sum = { minutes: 0, dayMinutes: 0, nightMinutes: 0, amount: 0 };
   for (const a of rows) {
     if (a.status === 'OPEN' && new Date(a.checkInAt) > new Date(now - 24 * 3_600_000)) {
@@ -194,7 +221,13 @@ async function monthOfUser(userId, month, storeHistory, profile, now, bonuses = 
       pending.overtimePending += 1;
       pending.overtimeMinutes += a.overtimeMinutes ?? 0;
     }
-    const line = payLine(a, profile?.wageHistory, storeHistory, otRates[String(a._id)] ?? null);
+    if (a.walkout) {
+      walkout.count += 1;
+      walkout.penalty += a.walkout.penalty ?? 0;
+      if (a.walkout.penalty == null) walkout.pending += 1;
+      if (a.walkout.penalty !== 0) penaltyItems.push({ id: String(a._id), kind: 'WALKOUT', date: a.workDate, amount: a.walkout.penalty ?? null, reason: a.walkout.reason, by: null });
+    }
+    const line = payLine(a, profile?.wageHistory, rates, otRates[String(a._id)] ?? null);
     line.warnings.forEach((w) => warnings.add(w));
     sum.minutes += line.minutes;
     sum.dayMinutes += line.dayMinutes;
@@ -204,7 +237,7 @@ async function monthOfUser(userId, month, storeHistory, profile, now, bonuses = 
       id: String(a._id), workDate: a.workDate, shiftName: a.shiftName ?? null, checkInAt: iso(a.checkInAt), checkOutAt: iso(a.checkOutAt), status: 'CLOSED',
       minutes: line.minutes, dayMinutes: line.dayMinutes, nightMinutes: line.nightMinutes, dayRate: line.dayRate, nightRate: line.nightRate, amount: line.amount,
       overtime: line.overtime, parts: line.parts,
-      note: (a.flags ?? []).includes('OVERTIME_PENDING') ? `Có ${a.overtimeMinutes} phút tăng ca chờ duyệt (chưa tính)` : (a.flags ?? []).includes('OVERTIME_APPROVED') ? 'Đã gồm tăng ca được duyệt' : null,
+      note: a.walkout ? `Bỏ ca: ${a.walkout.penalty == null ? 'chờ đánh giá mức phạt' : a.walkout.penalty ? `phạt ${a.walkout.penalty.toLocaleString('vi-VN')}đ` : 'không phạt'}` : (a.flags ?? []).includes('OVERTIME_PENDING') ? `Có ${a.overtimeMinutes} phút tăng ca chờ duyệt (chưa tính)` : (a.flags ?? []).includes('OVERTIME_APPROVED') ? 'Đã gồm tăng ca được duyệt' : null,
     });
   }
   const today = vnDate(now);
@@ -212,10 +245,14 @@ async function monthOfUser(userId, month, storeHistory, profile, now, bonuses = 
   return {
     month,
     wage: wageDTO(effectiveAt(profile?.wageHistory, asOf)),
+    overtimeRate: effectiveAt(profile?.wageHistory, asOf)?.overtimeRate ?? effectiveAt(rates.overtime, asOf)?.rate ?? null, // mức tăng ca đang áp dụng (riêng hoặc chung)
     upcomingWage: wageDTO(upcomingOf(profile?.wageHistory, today)),
-    store: storeDTO(effectiveAt(storeHistory, asOf)),
+    store: storeDTO(effectiveAt(rates.store, asOf)),
     summary: { ...sum, days: new Set(items.filter((i) => i.status === 'CLOSED').map((i) => i.workDate)).size },
     bonus, // thưởng nhiệm vụ: amount đã duyệt, pending chờ duyệt
+    walkout,
+    fines: { count: fined.length, amount: fined.reduce((n, f) => n + f.amount, 0) }, // phạt nhân viên, không gồm bỏ ca
+    penaltyItems: penaltyItems.sort((x, y) => x.date.localeCompare(y.date)),
     pending,
     warnings: [...warnings],
     items,
@@ -257,7 +294,7 @@ export async function getMyPay(actor, { month } = {}, now = new Date()) {
   assertMonth(month);
   const m = month ?? monthOf(now);
   const uid = new mongoose.Types.ObjectId(actor.id);
-  const [profile, storeHistory] = await Promise.all([StaffProfile.findOne({ userId: uid }, { wageHistory: 1 }).lean(), loadStoreHistory()]);
+  const [profile, rates] = await Promise.all([StaffProfile.findOne({ userId: uid }, { wageHistory: 1 }).lean(), loadRates()]);
   const sheet = await loadSheet(m);
   if (sheet?.closedAt) {
     // Tháng đã chốt: số liệu đóng băng + các khoản thưởng phạt, thực nhận
@@ -265,7 +302,7 @@ export async function getMyPay(actor, { month } = {}, now = new Date()) {
     const frozen = sheet.snapshot.details[String(uid)];
     if (row && frozen) return { ...frozen, slip: { ...row.pay, closedAt: iso(sheet.closedAt) } };
   }
-  return { ...(await monthOfUser(uid, m, storeHistory, profile, now, null, sheet?.overtimeRates)), slip: null };
+  return { ...(await monthOfUser(uid, m, rates, profile, now, null, sheet?.overtimeRates)), slip: null };
 }
 
 // ---------------- Quyền + bảng chốt lương tháng ----------------
@@ -284,9 +321,10 @@ const isManagerUser = (u) => {
   const p = resolvePermissions(u.role, u.permissions, u.revokedPermissions, staffTypeOf(u));
   return MANAGER_KEYS.some((k) => p.has(k));
 };
-/** Quản lý chỉ sửa lương / khoản của nhân viên thường, không sửa của mình và quản lý khác. */
-function assertCanEdit(actor, user) {
+/** Quản lý chỉ sửa lương / khoản của nhân viên thường, không sửa của mình và quản lý khác. ownWage: riêng mức lương thì tự đặt cho mình được. */
+function assertCanEdit(actor, user, { ownWage = false } = {}) {
   assertViewer(actor);
+  if (ownWage && String(user._id) === String(actor?.id)) return;
   if (isManagerActor(actor) && (String(user._id) === String(actor.id) || isManagerUser(user))) {
     throw new AppError('FORBIDDEN', 'Lương của quản lý do chủ quán nhập', [{ reason: 'MANAGER_PAY' }]);
   }
@@ -322,11 +360,28 @@ async function patchSheet(month, update) {
   if (!res.matchedCount) throw locked('Lương tháng này đã chốt', 'PAYROLL_CLOSED');
 }
 
+/** Sửa công làm đổi lương tháng (bỏ ca, tiền phạt): chỉ khi tháng chưa chốt; tăng rev trong cùng transaction để chốt lương cùng lúc không bỏ sót. */
+export async function withOpenPayroll(month, actor, now, fn) {
+  await assertOpen(month, actor, now);
+  await patchSheet(month, {}); // có bảng của tháng
+  return mongoose.connection.transaction(async (session) => {
+    const res = await PayrollSheet.updateOne({ month, closedAt: null }, { $inc: { rev: 1 } }, { session });
+    if (!res.matchedCount) throw locked('Lương tháng này đã chốt', 'PAYROLL_CLOSED');
+    return fn(session);
+  });
+}
+/** Lương tháng này còn sửa được không: null / CLOSED / DEADLINE. */
+export async function payrollLock(month, actor, now) {
+  const [sheet, closeDay] = await Promise.all([loadSheet(month), loadCloseDay()]);
+  return lockOf(sheet, month, closeDay, actor, now);
+}
+
 const entryDTO = (e) => ({ ...Object.fromEntries(ENTRY_KEYS.map((k) => [k, e?.[k] ?? 0])), note: e?.note ?? '' });
 /** Các cột của bảng lương tổng. Thực nhận theo đúng công thức của quán, có thể âm. */
-function payOfRow(salary, taskBonus, entry) {
+function payOfRow(salary, taskBonus, entry, autoPenalty = 0) {
   const bonus = taskBonus + entry.bonusExtra;
-  const { penalty, shortage, shirtHold, shirtReturn, advance } = entry;
+  const penalty = entry.penalty + autoPenalty; // nhập tay + bỏ ca + phạt nhân viên
+  const { shortage, shirtHold, shirtReturn, advance } = entry;
   return { salary, bonus, penalty, shortage, shirtHold, shirtReturn, advance, net: salary + bonus - shirtHold + shirtReturn - penalty - shortage - advance };
 }
 const PAY_KEYS = ['salary', 'bonus', 'penalty', 'shortage', 'shirtHold', 'shirtReturn', 'advance', 'net'];
@@ -334,11 +389,11 @@ const PAY_KEYS = ['salary', 'bonus', 'penalty', 'shortage', 'shirtHold', 'shirtR
 // ---------------- Bảng lương (chủ quán, quản lý) ----------------
 
 /** Tính cả quán trong 1 tháng: rows (bảng tổng) + details (bảng chi tiết từng người). */
-async function computeMonth(m, sheet, storeHistory, now) {
+async function computeMonth(m, sheet, rates, now) {
   const today = vnDate(now);
-  const [bonuses, workedIds] = await Promise.all([bonusOf(null, m), Attendance.distinct('userId', { workDate: { $gte: `${m}-01`, $lte: `${m}-31` } })]);
+  const [bonuses, fines, workedIds] = await Promise.all([bonusOf(null, m), finesOf(null, m), Attendance.distinct('userId', { workDate: { $gte: `${m}-01`, $lte: `${m}-31` } })]);
   const users = await User.find(
-    { ...storeFilter(), role: 'STAFF', $or: [{ _id: { $in: [...workedIds, ...bonuses.keys(), ...Object.keys(sheet?.entries ?? {})] } }, { status: 'ACTIVE', staffType: { $ne: 'COUNTER' } }] },
+    { ...storeFilter(), role: 'STAFF', $or: [{ _id: { $in: [...workedIds, ...bonuses.keys(), ...fines.keys(), ...Object.keys(sheet?.entries ?? {})] } }, { status: 'ACTIVE', staffType: { $ne: 'COUNTER' } }] },
     { fullName: 1, status: 1, role: 1, staffType: 1, permissions: 1, revokedPermissions: 1 },
   )
     .sort({ fullName: 1 })
@@ -350,7 +405,7 @@ async function computeMonth(m, sheet, storeHistory, now) {
   for (const u of users) {
     const id = String(u._id);
     const p = profileOf.get(id);
-    const mo = await monthOfUser(u._id, m, storeHistory, p, now, bonuses, sheet?.overtimeRates);
+    const mo = await monthOfUser(u._id, m, rates, p, now, bonuses, sheet?.overtimeRates, fines);
     details[id] = mo;
     const entry = entryDTO(sheet?.entries?.[id]);
     rows.push({
@@ -368,7 +423,9 @@ async function computeMonth(m, sheet, storeHistory, now) {
       pending: mo.pending,
       warnings: mo.warnings,
       entry,
-      pay: payOfRow(mo.summary.amount, mo.bonus.amount, entry),
+      walkout: mo.walkout,
+      fines: mo.fines,
+      pay: payOfRow(mo.summary.amount, mo.bonus.amount, entry, mo.walkout.penalty + mo.fines.amount),
     });
   }
   return { rows, details };
@@ -380,19 +437,20 @@ export async function getPayrollBook({ month } = {}, now = new Date(), actor = n
   assertMonth(month);
   const m = month ?? monthOf(now);
   const today = vnDate(now);
-  const [sheet, storeHistory, closeDay] = await Promise.all([loadSheet(m), loadStoreHistory(), loadCloseDay()]);
-  const { rows: base, details } = sheet?.closedAt ? sheet.snapshot : await computeMonth(m, sheet, storeHistory, now);
+  const [sheet, rates, closeDay] = await Promise.all([loadSheet(m), loadRates(), loadCloseDay()]);
+  const { rows: base, details } = sheet?.closedAt ? sheet.snapshot : await computeMonth(m, sheet, rates, now);
   const lock = lockOf(sheet, m, closeDay, actor, now);
   const manager = isManagerActor(actor);
   const rows = base.map((r) => {
     const mayEdit = !manager || (!r.isManager && r.id !== String(actor.id));
-    return { ...r, canEditWage: mayEdit && r.hasProfile, canEdit: mayEdit && !lock };
+    return { ...r, canEditWage: (mayEdit || r.id === String(actor.id)) && r.hasProfile, canEdit: mayEdit && !lock };
   });
   return {
     details,
     payroll: {
       month: m,
-      store: { current: storeDTO(effectiveAt(storeHistory, today)), upcoming: storeDTO(upcomingOf(storeHistory, today)), defaults: DEFAULT_NIGHT },
+      store: { current: storeDTO(effectiveAt(rates.store, today)), upcoming: storeDTO(upcomingOf(rates.store, today)), defaults: DEFAULT_NIGHT },
+      overtime: { current: overtimeDTO(effectiveAt(rates.overtime, today)), upcoming: overtimeDTO(upcomingOf(rates.overtime, today)) },
       sheet: { lock, closedAt: iso(sheet?.closedAt), closeDay, deadline: deadlineOf(m, closeDay), monthOver: m < monthOf(now) },
       rows,
       totals: {
@@ -402,6 +460,7 @@ export async function getPayrollBook({ month } = {}, now = new Date(), actor = n
         bonus: rows.reduce((n, r) => n + r.bonus.amount, 0),
         noWage: rows.filter((r) => r.warnings.includes('NO_WAGE')).length,
         pending: rows.reduce((n, r) => n + r.pending.missingOut + r.pending.overtimePending, 0),
+        walkoutPending: rows.reduce((n, r) => n + (r.walkout?.pending ?? 0), 0), // lần bỏ ca chưa đánh giá
         pay: Object.fromEntries(PAY_KEYS.map((k) => [k, rows.reduce((n, r) => n + r.pay[k], 0)])),
       },
     },
@@ -427,7 +486,7 @@ export async function getStaffPay(userId, { month } = {}, now = new Date(), acto
   const m = month ?? monthOf(now);
   const { user, profile } = await loadStaffProfile(userId);
   const sheet = await loadSheet(m);
-  const out = (sheet?.closedAt && sheet.snapshot.details[String(user._id)]) || (await monthOfUser(user._id, m, await loadStoreHistory(), profile, now, null, sheet?.overtimeRates));
+  const out = (sheet?.closedAt && sheet.snapshot.details[String(user._id)]) || (await monthOfUser(user._id, m, await loadRates(), profile, now, null, sheet?.overtimeRates));
   return { user: { id: String(user._id), fullName: user.fullName ?? null, employeeCode: profile?.employeeCode ?? null }, history: (profile?.wageHistory ?? []).map(wageDTO).reverse(), ...out };
 }
 
@@ -467,7 +526,7 @@ export async function setClosed({ month, closed }, ctx, now = new Date()) {
   if (closed) {
     await patchSheet(month, {}); // có bảng để chốt (tháng chưa nhập khoản nào)
     const cur = await loadSheet(month);
-    const { rows, details } = await computeMonth(month, cur, await loadStoreHistory(), now);
+    const { rows, details } = await computeMonth(month, cur, await loadRates(), now);
     const res = await PayrollSheet.updateOne({ month, closedAt: null, rev: cur.rev }, { $set: { closedAt: now, closedBy: ctx.actor.id, snapshot: { rows, details } } });
     if (!res.matchedCount) throw locked('Bảng lương vừa có người sửa, hãy xem lại rồi chốt', 'PAYROLL_CHANGED');
   } else {
@@ -507,10 +566,11 @@ export async function notifyMonthEnd(now = new Date()) {
   if (!mine) return 0;
   const deadline = deadlineOf(month, await loadCloseDay());
   const users = await reviewersOf(null);
+  const walkouts = await Attendance.countDocuments({ workDate: { $gte: `${month}-01`, $lte: `${month}-31` }, walkout: { $exists: true }, 'walkout.penalty': null });
   for (const u of users) {
     await notifySafe(u._id, {
       type: 'APPROVAL', title: `Bảng lương tháng ${month.slice(5)}/${month.slice(0, 4)}`, referenceType: 'PAYROLL', referenceId: mine._id, referenceCode: month,
-      message: `Đã có bảng lương tổng của nhân viên. Kiểm tra và nhập thưởng, phạt, ứng${deadline ? ` trước hết ngày ${deadline.slice(8)}/${deadline.slice(5, 7)}` : ''} để chủ quán chốt lương.`,
+      message: `Đã có bảng lương tổng của nhân viên. Kiểm tra và nhập thưởng, phạt, ứng${deadline ? ` trước hết ngày ${deadline.slice(8)}/${deadline.slice(5, 7)}` : ''} để chủ quán chốt lương.${walkouts ? ` Còn ${walkouts} lần bỏ ca chưa đánh giá, xem ở Quản lý chấm công, mục "Phạt".` : ''}`,
     });
   }
   return users.length;
@@ -529,12 +589,12 @@ export function startPayrollJob() {
 const upsertHistory = (history, row) =>
   [...(history ?? []).filter((h) => h.effectiveFrom !== row.effectiveFrom), row].sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? -1 : 1)).slice(-MAX_HISTORY);
 
-/** PUT /payroll/staff/:userId/wage: đặt lương theo giờ của 1 nhân viên, áp dụng từ ngày effectiveFrom. */
+/** PUT /payroll/staff/:userId/wage: đặt lương theo giờ của 1 nhân viên, áp dụng từ ngày effectiveFrom. Quản lý tự đặt được cho mình (31/12/2026), chủ quán nhận thông báo. */
 export async function setStaffWage(userId, { hourlyRate, overtimeRate, nightShift = false, effectiveFrom }, ctx, now = new Date()) {
   const day = effectiveFrom ?? vnDate(now);
   assertEffectiveFrom(day, now);
   const { user, profile } = await loadStaffProfile(userId);
-  assertCanEdit(ctx.actor, user);
+  assertCanEdit(ctx.actor, user, { ownWage: true });
   if (staffTypeOf(user) === 'COUNTER') throw new AppError('VALIDATION_ERROR', 'Tài khoản quầy không chấm công nên không có lương', [{ field: 'userId', reason: 'COUNTER_ACCOUNT' }]);
   if (!profile) throw new AppError('NOT_FOUND', 'Tài khoản này chưa có hồ sơ nhân viên');
   await assertOpen(day.slice(0, 7), ctx.actor, now);
@@ -546,6 +606,12 @@ export async function setStaffWage(userId, { hourlyRate, overtimeRate, nightShif
     actorId: ctx.actor.id, action: 'PAYROLL_WAGE_SET', entityType: 'StaffProfile', entityId: profile._id,
     before, after: wageDTO(row), requestId: ctx.requestId ?? null,
   });
+  if (String(user._id) === String(ctx.actor.id)) {
+    const text = (w) => (w ? `${w.hourlyRate.toLocaleString('vi-VN')}đ/giờ${w.overtimeRate ? `, tăng ca ${w.overtimeRate.toLocaleString('vi-VN')}đ/giờ` : ''}${w.nightShift ? ', nhân viên khuya' : ''}` : 'chưa đặt');
+    for (const r of (await reviewersOf(user._id)).filter((u) => u.role === 'BOSS')) {
+      await notifySafe(r._id, { type: 'APPROVAL', title: 'Quản lý tự đổi mức lương', message: `${user.fullName ?? 'Quản lý'}: từ ${text(before)} thành ${text(row)}, áp dụng từ ${day.slice(8)}/${day.slice(5, 7)}/${day.slice(0, 4)}.`, referenceType: 'PAYROLL', referenceId: profile._id });
+    }
+  }
   return getStaffPay(userId, { month: monthOf(now) }, now, ctx.actor);
 }
 
@@ -554,7 +620,7 @@ export async function setStoreRates({ eveningRate, nightStart = DEFAULT_NIGHT.ni
   const day = effectiveFrom ?? vnDate(now);
   assertEffectiveFrom(day, now);
   if (nightStart === nightEnd) throw new AppError('VALIDATION_ERROR', 'Giờ khuya bắt đầu và kết thúc phải khác nhau', [{ field: 'nightEnd', reason: 'SAME_TIME' }]);
-  const history = await loadStoreHistory();
+  const { store: history } = await loadRates();
   const before = storeDTO(effectiveAt(history, day));
   const row = { effectiveFrom: day, eveningRate, nightStart, nightEnd, setBy: ctx.actor.id, setAt: now };
   await Setting.updateOne({ _id: RATES_KEY() }, { $set: { value: { history: upsertHistory(history, row) }, updatedBy: ctx.actor.id } }, { upsert: true });
@@ -563,4 +629,21 @@ export async function setStoreRates({ eveningRate, nightStart = DEFAULT_NIGHT.ni
     before, after: storeDTO(row), requestId: ctx.requestId ?? null,
   });
   return getPayroll({ month: monthOf(now) }, now);
+}
+
+/** PUT /payroll/default-overtime (chủ quán, quản lý): mức tăng ca chung cho mọi nhân viên từ ngày effectiveFrom. rate null = tính như giờ thường. Người có mức riêng vẫn theo mức riêng. */
+export async function setDefaultOvertime({ rate, effectiveFrom }, ctx, now = new Date()) {
+  assertViewer(ctx.actor);
+  const day = effectiveFrom ?? vnDate(now);
+  assertEffectiveFrom(day, now);
+  await assertOpen(day.slice(0, 7), ctx.actor, now);
+  const { overtime: history } = await loadRates();
+  const before = overtimeDTO(effectiveAt(history, day));
+  const row = { effectiveFrom: day, rate, setBy: ctx.actor.id, setAt: now };
+  await Setting.updateOne({ _id: OVERTIME_KEY() }, { $set: { value: { history: upsertHistory(history, row) }, updatedBy: ctx.actor.id } }, { upsert: true });
+  await AuditLog.create({
+    actorId: ctx.actor.id, action: 'PAYROLL_DEFAULT_OVERTIME_SET', entityType: 'Setting', entityId: new mongoose.Types.ObjectId(ctx.actor.id),
+    before, after: overtimeDTO(row), requestId: ctx.requestId ?? null,
+  });
+  return getPayroll({ month: monthOf(now) }, now, ctx.actor);
 }

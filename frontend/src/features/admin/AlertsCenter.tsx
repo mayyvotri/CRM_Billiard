@@ -83,33 +83,17 @@ export default function AlertsCenter({ user, onLogout, onNavigate = () => {}, on
   const items = loading ? [] : (result?.items ?? [])
   const openCount = result?.openCount ?? null
   return (
-    <AdminLayout page="alerts" user={user} onNavigate={onNavigate} onLogout={logout}>
+    <AdminLayout page="alerts" title="Cảnh báo bất thường" note="Hệ thống tự quét mọi quán mỗi giờ" user={user} onNavigate={onNavigate} onLogout={logout}>
       <div className="flex w-full flex-col space-y-space-xl pb-space-xl">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-headline-xl-mobile text-on-surface md:text-headline-lg">Cảnh báo bất thường</h1>
-            <p className="max-w-3xl text-body-sm text-on-surface-variant">
-              Hệ thống tự quét mọi quán mỗi giờ: điểm phát ra tăng đột biến, điều chỉnh điểm tay nhiều, tỷ lệ hoàn tiền cao, tài khoản bị khoá do nhập sai mật khẩu. Chỉ dùng số liệu
-              tổng hợp.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={scan}
-            disabled={scanning}
-            className="flex cursor-pointer items-center gap-2 rounded-lg bg-primary-container px-4 py-2.5 text-body-sm font-semibold text-on-primary shadow-sm hover:bg-primary disabled:opacity-60"
-          >
-            <Icon name="radar" size={18} />
-            {scanning ? 'Đang quét...' : 'Quét ngay'}
-          </button>
-        </div>
         {toast && (
           <div role="status" className="animate-slide-down rounded-lg bg-primary-fixed px-space-md py-space-sm text-body-sm text-on-primary-fixed">
             {toast}
           </div>
         )}
 
-        <section className="space-y-space-md rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+        <div className="grid grid-cols-1 items-start gap-space-lg xl:grid-cols-3">
+        <section aria-label="Danh sách cảnh báo" className="space-y-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm lg:p-5 xl:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-space-sm">
           <div role="tablist" aria-label="Trạng thái cảnh báo" className="flex w-fit gap-1 rounded-lg bg-surface-container-low p-1">
             {(
               [
@@ -129,6 +113,16 @@ export default function AlertsCenter({ user, onLogout, onNavigate = () => {}, on
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={scan}
+            disabled={scanning}
+            className="flex cursor-pointer items-center gap-2 rounded-lg bg-primary-container px-4 py-2.5 text-body-sm font-semibold text-on-primary shadow-sm hover:bg-primary disabled:opacity-60"
+          >
+            <Icon name="radar" size={18} />
+            {scanning ? 'Đang quét...' : 'Quét ngay'}
+          </button>
+          </div>
           {loading && (
             <p role="status" className="py-space-lg text-center text-body-sm text-on-surface-variant">
               Đang tải cảnh báo…
@@ -140,7 +134,7 @@ export default function AlertsCenter({ user, onLogout, onNavigate = () => {}, on
           )}
           <ul className="space-y-2">
             {items.map((a) => (
-              <li key={a.id} className={`flex flex-col gap-3 rounded-xl p-space-md sm:flex-row sm:items-start ${a.status === 'OPEN' ? 'bg-error-container/40' : 'bg-surface-container-low'}`}>
+              <li key={a.id} className={`flex flex-col gap-3 rounded-xl p-space-md sm:flex-row sm:items-start ${a.status === 'OPEN' ? 'bg-surface-container-low shadow-[inset_3px_0_0_#e8704a]' : 'bg-surface-container-low'}`}>
                 <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${a.status === 'OPEN' ? 'bg-error-container text-on-error-container' : 'bg-surface-container-high text-on-surface-variant'}`}>
                   <Icon name={TYPE_ICON[a.type] ?? 'warning'} size={22} />
                 </div>
@@ -170,7 +164,7 @@ export default function AlertsCenter({ user, onLogout, onNavigate = () => {}, on
                     type="button"
                     onClick={() => setResolving(a)}
                     aria-label={`Đánh dấu đã xử lý: ${a.label}${a.store ? ` – ${a.store.name}` : ''}`}
-                    className="shrink-0 cursor-pointer rounded-lg bg-surface-container-lowest px-3 py-1.5 text-caption font-semibold text-primary shadow-sm hover:bg-surface-container"
+                    className="shrink-0 cursor-pointer rounded-lg bg-primary-container px-3 py-2 text-caption font-semibold text-on-primary shadow-sm"
                   >
                     Đã xử lý
                   </button>
@@ -181,6 +175,7 @@ export default function AlertsCenter({ user, onLogout, onNavigate = () => {}, on
         </section>
 
         <ThresholdSettings onAuthError={logout} onSaved={setToast} />
+        </div>
       </div>
 
       {resolving && (
@@ -301,21 +296,16 @@ function ThresholdSettings({ onAuthError, onSaved }: { onAuthError: () => void; 
   }
 
   return (
-    <form noValidate onSubmit={submit} aria-label="Ngưỡng cảnh báo" className="space-y-space-md rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+    <form noValidate onSubmit={submit} aria-label="Ngưỡng cảnh báo" className="space-y-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm lg:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-body-semibold text-on-surface">Ngưỡng cảnh báo</h2>
-          <p className="text-caption text-on-surface-variant">Áp dụng chung cho mọi quán.</p>
+          <p className="text-caption text-on-surface-variant">Vượt mức nào thì báo. Áp dụng chung cho mọi quán.</p>
         </div>
-        {form && (
-          <button type="submit" disabled={busy} className="cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary disabled:opacity-60">
-            {busy ? 'Đang lưu...' : 'Lưu ngưỡng'}
-          </button>
-        )}
       </div>
       <Banner msg={banner} />
       {form && (
-        <div className="grid grid-cols-1 gap-space-md md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-space-md md:grid-cols-2 xl:grid-cols-1">
           {FIELDS.map((f) => (
             <div key={f.key}>
               <label htmlFor={`th-${f.key}`} className="mb-1 block text-body-sm font-medium text-on-surface">
@@ -351,6 +341,11 @@ function ThresholdSettings({ onAuthError, onSaved }: { onAuthError: () => void; 
           </label>
         </div>
       )}
+      {form && (
+          <button type="submit" disabled={busy} className="w-full cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary disabled:opacity-60">
+            {busy ? 'Đang lưu...' : 'Lưu ngưỡng'}
+          </button>
+        )}
     </form>
   )
 }

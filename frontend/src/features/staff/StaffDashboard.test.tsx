@@ -203,7 +203,7 @@ describe('StaffDashboard (M36, UC-B09)', () => {
     expect(within(bars).getByLabelText('20:00: chưa tới')).toHaveTextContent('--')
     expect(chart).toHaveTextContent('19:00 • Cao điểm')
     expect(chart).toHaveTextContent('16 hóa đơn • 4.350.000đ thu ngân')
-    expect(chart).toHaveTextContent('19:00 (Hiện tại)')
+    expect(within(bars).getByLabelText('19:00: 16 hóa đơn')).toHaveAttribute('aria-current', 'time')
   })
 
   it('biểu đồ rỗng → "Chưa có hóa đơn nào trong phạm vi này"', async () => {

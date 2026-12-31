@@ -138,19 +138,21 @@ export default function RewardManager({ user, onLogout, onNavigate = () => {} }:
   })
 
   useEffect(() => {
+    if (searchText.trim() === q) return // chữ tìm không đổi → giữ nguyên trang đang xem
     const t = setTimeout(() => {
       setQ(searchText.trim())
       setPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(t)
-  }, [searchText])
+  }, [searchText, q])
   useEffect(() => {
+    if (redSearch.trim() === redQ) return // chữ tìm không đổi → giữ nguyên trang đang xem
     const t = setTimeout(() => {
       setRedQ(redSearch.trim())
       setRedPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(t)
-  }, [redSearch])
+  }, [redSearch, redQ])
 
   useEffect(() => {
     if (!isBoss) return
@@ -234,37 +236,22 @@ export default function RewardManager({ user, onLogout, onNavigate = () => {} }:
   const catPages = catalog?.meta ? Math.max(1, Math.ceil(catalog.meta.total / LIMIT)) : 1
   const redPages = reds?.meta ? Math.max(1, Math.ceil(reds.meta.total / RED_LIMIT)) : 1
 
-  return (
-    <AdminLayout page="rewards" user={user} onNavigate={onNavigate} onLogout={logout}>
-      <div className="flex w-full flex-col space-y-space-lg pb-space-xl">
-        {/* Tiêu đề */}
-        <div className="flex flex-col justify-between gap-space-md xl:flex-row xl:items-end">
-          <div>
-            <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 text-caption text-on-surface-variant">
-              <span>Quản lý Loyalty</span>
-              <Icon name="chevron_right" size={14} />
-              <span>Kho vật phẩm</span>
-              <Icon name="chevron_right" size={14} />
-              <span className="text-label-badge text-primary">UC-33 → UC-38</span>
-            </nav>
-            <div className="mt-1 flex flex-wrap items-center gap-3">
-              <h1 className="text-headline-xl tracking-tight text-primary">Quản Lý Danh Mục Quà Tặng &amp; Đổi Thưởng</h1>
-              <span className="rounded-full bg-primary-fixed px-3 py-1 text-label-badge text-on-primary-fixed">CLUB REWARDS</span>
-            </div>
-            <p className="mt-1 max-w-3xl text-body-sm text-on-surface-variant">Thiết lập vật phẩm đổi điểm thưởng, quản lý tồn kho tại quầy, trao quà và xử lý hoàn điểm tự động khi hết hạn nhận.</p>
-          </div>
-          <div className="flex shrink-0 flex-wrap gap-2">
-            <button type="button" onClick={() => saveFile(exportAdminRedemptions({ q: redQ || undefined, status: redStatus || undefined })).catch(fail)} className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface-container-lowest px-4 py-2.5 text-body-sm-medium text-on-surface shadow-sm hover:bg-surface-container-low">
-              <Icon name="file_download" size={18} /> Xuất báo cáo đổi quà
-            </button>
-            {isBoss && (
-              <button type="button" onClick={() => setModal({ kind: 'form', reward: null })} className="flex cursor-pointer items-center gap-2 rounded-xl bg-primary-container px-4 py-2.5 text-body-sm-medium text-on-primary shadow-md">
-                <Icon name="add" size={18} /> Tạo quà tặng mới
-              </button>
-            )}
-          </div>
-        </div>
+  const scanForm = (
+              <form onSubmit={lookup} className="flex w-full gap-2 lg:w-auto" aria-label="Quét QR nhận quà">
+                <label className="relative block min-w-0 flex-1">
+                  <span className="sr-only">Mã nhận quà</span>
+                  <Icon name="qr_code_scanner" size={18} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-outline" />
+                  <input aria-label="Mã nhận quà" value={scan} onChange={(e) => setScan(e.target.value)} placeholder="Quét / nhập mã RED-…" className={`${isBoss ? 'w-56' : 'h-11 w-full'} rounded-lg bg-surface-container-low py-2 pr-3 pl-9 font-mono text-body-sm focus:ring-1 focus:ring-primary-container focus:outline-none`} />
+                </label>
+                <button type="submit" className={`shrink-0 cursor-pointer rounded-lg px-4 py-2 text-body-sm-medium ${isBoss ? 'bg-surface-container-high text-on-surface' : 'bg-primary-container text-on-primary'}`}>
+                  {isBoss ? 'Quét QR nhận quà' : 'Tra mã'}
+                </button>
+              </form>
+  )
 
+  return (
+    <AdminLayout page="rewards" user={user} title={isBoss ? 'Quà tặng & Lượt đổi' : 'Trao quà & Lượt đổi'} note={isBoss ? 'Quà đổi điểm, tồn kho và trao quà tại quầy' : 'Tra mã nhận quà và trao quà cho khách'} onNavigate={onNavigate} onLogout={logout}>
+      <div className="flex w-full flex-col space-y-space-lg pb-space-xl">
         {/* KPI */}
         <section aria-label="Chỉ số quà tặng" className="stagger grid grid-cols-1 gap-space-md md:grid-cols-3">
           {isBoss && (
@@ -287,11 +274,19 @@ export default function RewardManager({ user, onLogout, onNavigate = () => {} }:
               Quy tắc tự động: quá hạn nhận → hết hạn &amp; hoàn điểm (nếu quà bật)
             </p>
           </Kpi>
+          {/* Quầy: ô tra mã to cạnh số chờ nhận */}
+          {!isBoss && (
+            <div className="flex flex-col justify-center gap-space-sm rounded-2xl bg-surface-container-lowest p-5 shadow-sm md:col-span-2">
+              <p className="text-body-sm font-medium text-on-surface-variant">Khách đến nhận quà? Gõ mã RED-… khách đưa để trao ngay.</p>
+              {scanForm}
+            </div>
+          )}
         </section>
 
         {/* Tab + bộ lọc */}
         <section aria-label="Bộ lọc" className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface-container-lowest p-space-sm shadow-sm">
-          <div role="tablist" aria-label="Khu vực" className="flex flex-wrap gap-1 rounded-xl bg-surface-container-low p-1">
+          <div className="flex w-full flex-wrap items-center gap-2">
+<div role="tablist" aria-label="Khu vực" className="flex flex-wrap gap-1 rounded-xl bg-surface-container-low p-1">
             {isBoss && (
               <button type="button" role="tab" aria-selected={tab === 'catalog'} onClick={() => setTab('catalog')} className={`flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-body-sm-medium ${tab === 'catalog' ? 'bg-primary-container text-on-primary shadow-sm' : 'text-on-surface-variant'}`}>
                 <Icon name="card_giftcard" size={18} /> Danh mục quà tặng <span className="rounded-full bg-white/20 px-1.5 text-label-badge">{catalog?.meta?.total ?? 0}</span>
@@ -301,6 +296,17 @@ export default function RewardManager({ user, onLogout, onNavigate = () => {} }:
               <Icon name="history" size={18} /> Lịch sử &amp; Lượt đổi <span className="rounded-full bg-secondary-container px-1.5 text-label-badge text-on-secondary-container">{pendingCount} chờ nhận</span>
             </button>
           </div>
+<div className="flex max-w-full shrink-0 flex-wrap gap-2 lg:ml-auto">
+            <button type="button" onClick={() => saveFile(exportAdminRedemptions({ q: redQ || undefined, status: redStatus || undefined })).catch(fail)} className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface-container-low px-4 py-2.5 text-body-sm-medium text-on-surface shadow-sm hover:bg-surface-container-low">
+              <Icon name="file_download" size={18} /> Xuất báo cáo đổi quà
+            </button>
+            {isBoss && (
+              <button type="button" onClick={() => setModal({ kind: 'form', reward: null })} className="flex cursor-pointer items-center gap-2 rounded-xl bg-primary-container px-4 py-2.5 text-body-sm-medium text-on-primary shadow-md">
+                <Icon name="add" size={18} /> Tạo quà tặng mới
+              </button>
+            )}
+          </div>
+</div>
           {tab === 'catalog' ? (
             <>
               <label className="relative block min-w-56 flex-1">
@@ -408,19 +414,10 @@ export default function RewardManager({ user, onLogout, onNavigate = () => {} }:
           <section aria-label="Lịch sử lượt đổi" className="overflow-hidden rounded-2xl bg-surface-container-lowest shadow-sm">
             <div className="flex flex-col justify-between gap-3 p-space-lg lg:flex-row lg:items-center">
               <div>
-                <h2 className="text-headline-sm text-on-surface">Lịch Sử Giao Dịch &amp; Quản Lý Trao Quà Quầy</h2>
-                <p className="text-caption text-on-surface-variant">Quét mã hoặc đối soát mã nhận quà của khách khi đến nhận tại bàn thu ngân.</p>
+                <h2 className="text-headline-sm text-on-surface">Lượt đổi quà</h2>
+                <p className="text-caption text-on-surface-variant">Mã nhận quà của khách, mới nhất ở trên.</p>
               </div>
-              <form onSubmit={lookup} className="flex gap-2" aria-label="Quét QR nhận quà">
-                <label className="relative block">
-                  <span className="sr-only">Mã nhận quà</span>
-                  <Icon name="qr_code_scanner" size={18} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-outline" />
-                  <input aria-label="Mã nhận quà" value={scan} onChange={(e) => setScan(e.target.value)} placeholder="Quét / nhập mã RED-…" className="w-56 rounded-lg bg-surface-container-low py-2 pr-3 pl-9 font-mono text-body-sm focus:ring-1 focus:ring-primary-container focus:outline-none" />
-                </label>
-                <button type="submit" className="cursor-pointer rounded-lg bg-surface-container-high px-3 py-2 text-body-sm-medium text-on-surface">
-                  Quét QR nhận quà
-                </button>
-              </form>
+              {isBoss && scanForm}
             </div>
             {reds?.error && !redLoading && (
               <div className="px-space-lg pb-space-md">
@@ -517,7 +514,7 @@ function RewardCard({ r, onToggle, onEdit, onRestock, onDelete }: { r: ManagedRe
   const iconBtn = 'flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg'
   return (
     <article aria-label={`Quà ${r.name}`} className={`flex flex-col overflow-hidden rounded-2xl bg-surface-container-lowest shadow-sm ${r.visible ? '' : 'opacity-75'}`}>
-      <div className="relative h-40 bg-gradient-to-br from-primary-container to-primary">
+      <div className="relative h-40 bg-gradient-to-br from-[#8f4026] to-[#4a2015]">
         {r.imageUrl ? <img src={r.imageUrl} alt={r.name} className="h-full w-full object-cover" /> : <Icon name={cat.icon} size={64} className="absolute inset-0 m-auto h-fit w-fit text-white/30" />}
         <span className="absolute top-2 left-2 flex items-center gap-1 rounded-full bg-black/50 px-2.5 py-1 text-label-badge text-white">
           <Icon name={cat.icon} size={14} /> {cat.label}

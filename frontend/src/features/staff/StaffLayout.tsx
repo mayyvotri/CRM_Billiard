@@ -3,6 +3,17 @@ import type { FormEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { clearTokens } from '../../api/client'
 import { Icon } from '../../components/Icon'
+import MobileTabs from '../../components/MobileTabs'
+
+// Nút chính (chấm công / quét mã) đặt giữa thanh
+const isMain = (it: { page?: string }) => it.page === 'counterScan' || it.page === 'myAttendance'
+const midMain = <T extends { page?: string }>(items: T[]) => {
+  const rest = items.filter((it) => !isMain(it))
+  return [...rest.slice(0, 2), ...items.filter(isMain), ...rest.slice(2)]
+}
+
+// Tên ngắn cho thanh nút điện thoại
+const SHORT: Record<string, string> = { employeeDashboard: 'Trang chủ', staffDashboard: 'Trang chủ', myAttendance: 'Chấm công', mySchedule: 'Lịch', shiftSignup: 'Đăng ký', counterScan: 'Quét mã', customers: 'Hội viên', rewards: 'Trao quà', shiftBoard: 'Duyệt công', rosterWeek: 'Xếp lịch' }
 import { COMING_SOON } from '../customer/format'
 import { ComingSoonModal } from '../customer/CustomerLayout'
 import CustomerRail from '../customer/CustomerRail'
@@ -138,15 +149,20 @@ type Props = {
   // Ô tìm nhanh trên header (UC-11): Enter → tìm
   onSearch?: (q: string) => void
   searchMessage?: string | null
+  // Tên trang + dòng phụ trên thanh đầu; không có → hiện ngày hôm nay
+  title?: string
+  note?: string | null
   children: ReactNode
 }
+
+const TODAY = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' })
 
 const initials = (name: string) => {
   const w = name.trim().split(/\s+/)
   return ((w[0]?.[0] ?? '') + (w.length > 1 ? (w[w.length - 1][0] ?? '') : '')).toUpperCase()
 }
 
-export default function StaffLayout({ page, user, position, onNavigate, onLogout, onSearch, searchMessage, children }: Props) {
+export default function StaffLayout({ page, user, position, onNavigate, onLogout, onSearch, searchMessage, title, note, children }: Props) {
   const [drawerOpen, setDrawerOpen] = useState(false)
   // Hộp thoại "Chuẩn bị ra mắt" (tên tính năng đang mở)
   const [preparing, setPreparing] = useState<string | null>(null)
@@ -155,6 +171,8 @@ export default function StaffLayout({ page, user, position, onNavigate, onLogout
   const nav = manager ? managerNav(isStaffManager(user)) : WORKSPACES[workspace]
   const subtitle = position || (manager ? 'Quản lý' : 'Nhân viên')
   const brandName = user.store?.name ?? 'Điểm Hẹn CRM'
+  // Màn chi tiết (tên riêng nằm trong nội dung) → thanh đầu ghi tên mục menu
+  const pageLabel = nav.rail.find((it) => it.page === page)?.label
   return (
     <div className="cust-theme flex min-h-screen pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-body-regular text-on-surface antialiased">
       <LiquidBackground />
@@ -258,10 +276,19 @@ export default function StaffLayout({ page, user, position, onNavigate, onLogout
           onOpenMenu={() => setDrawerOpen(true)}
           onSearch={onSearch}
           searchMessage={searchMessage}
-          counter={workspace === 'counter'}
+          pageLabel={pageLabel}
+          page={page}
+          title={title}
+          note={note}
         />
-        <main className="animate-page-in mx-auto w-full max-w-[1440px] flex-1 space-y-space-md px-space-md py-space-lg lg:px-space-lg">{children}</main>
+        <main key={page} className="animate-page-in mx-auto w-full max-w-[1440px] flex-1 space-y-space-md px-space-md py-space-lg lg:px-space-lg">{children}</main>
       </div>
+      <MobileTabs
+        items={[
+          ...midMain(nav.rail.filter((it) => it.page).slice(0, 4)).map((it) => ({ label: SHORT[it.page as string] ?? it.label, icon: it.icon, active: it.page === page, main: isMain(it), leaves: true, onSelect: () => onNavigate(it.page as AdminPage) })),
+          { label: 'Menu', icon: 'menu', onSelect: () => setDrawerOpen(true) },
+        ]}
+      />
       {preparing && <ComingSoonModal feature={preparing} title={`${PREPARING}!`} onClose={() => setPreparing(null)} />}
     </div>
   )
@@ -275,9 +302,15 @@ function Header({
   onSearch,
   searchMessage,
   onNavigate,
-  counter,
+  pageLabel,
+  page,
+  title,
+  note,
 }: {
-  counter: boolean // ô tìm nhanh + phím tắt chỉ có ở Quầy
+  page: AdminPage
+  title?: string
+  note?: string | null
+  pageLabel?: string
   user: StaffUser
   subtitle: string // chức vụ / "Quản lý" / "Nhân viên"
   onNavigate: (page: AdminPage) => void
@@ -287,6 +320,7 @@ function Header({
   searchMessage?: string | null
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [todayText] = useState(() => TODAY.format(new Date()))
   const [pwOpen, setPwOpen] = useState(false) // hộp thoại đổi mật khẩu
   const [pwDone, setPwDone] = useState<string | null>(null)
   useEffect(() => {
@@ -319,7 +353,7 @@ function Header({
   return (
     <header className="sticky top-0 z-40 box-content h-16 [view-transition-name:app-header] bg-surface/90 pt-[env(safe-area-inset-top)] shadow-[0_1px_0_rgba(255,255,255,0.08),0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl lg:h-20">
       <div className="flex h-16 w-full items-center justify-between gap-space-md px-space-md lg:h-20 lg:px-space-lg">
-        <div className="flex max-w-xl flex-1 items-center gap-space-md">
+        <div className="flex min-w-0 flex-1 items-center gap-space-md">
           <button
             type="button"
             onClick={onOpenMenu}
@@ -328,36 +362,41 @@ function Header({
           >
             <Icon name="menu" size={22} />
           </button>
-          {counter && (
-          <form role="search" onSubmit={submit} className="relative hidden w-full sm:block">
-            <Icon name="search" size={20} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-on-surface-variant" />
-            <input
-              type="search"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              aria-label="Tìm nhanh"
-              placeholder="Tìm kiếm bàn, mã hóa đơn hoặc SĐT hội viên..."
-              className="h-10 w-full rounded-full border border-white/10 bg-surface-container-low pr-space-md pl-10 text-body-sm text-on-surface transition-all placeholder:text-on-surface-variant focus:border-primary/60 focus:bg-surface-container focus:ring-1 focus:ring-primary focus:outline-none"
-            />
+          {title ? (
+            <div key={page} className="g31-title min-w-0">
+              <h1 className="truncate text-body-lg leading-tight font-bold tracking-tight text-on-surface lg:text-headline-sm lg:leading-tight">{title}</h1>
+              <p className="truncate text-caption text-on-surface-variant lg:text-body-sm">{note ?? todayText}</p>
+            </div>
+          ) : (
+            <div key={page} className="g31-title min-w-0">
+              <p className="truncate text-body-sm font-semibold text-on-surface lg:text-body-lg">{pageLabel ?? todayText}</p>
+              {pageLabel && <p className="truncate text-caption text-on-surface-variant lg:text-body-sm">{todayText}</p>}
+            </div>
+          )}
+        </div>
+        {/* Ô tìm nhanh + phím tắt: chỉ màn có xử lý tìm (Dashboard quầy). Điện thoại: nút kính lúp, bấm thì mở ra */}
+        {onSearch && (
+          <>
+            <form role="search" onSubmit={submit} className="g31-find shrink-0 lg:w-72 xl:w-96">
+              <div className="relative">
+                <Icon name="search" size={20} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-on-surface-variant" />
+                <input
+                  type="search"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  aria-label="Tìm nhanh"
+                  placeholder="Tìm bàn, mã hóa đơn, SĐT hội viên..."
+                  className="h-10 w-full rounded-xl border border-white/10 bg-surface-container-low pr-space-md pl-10 text-body-sm text-on-surface transition-all placeholder:text-on-surface-variant focus:border-primary/60 focus:ring-1 focus:ring-primary focus:outline-none"
+                />
+              </div>
+            </form>
             {searchMessage && (
-              <p role="status" className="absolute top-full left-0 mt-1 w-full rounded-lg bg-inverse-surface px-3 py-2 text-caption text-inverse-on-surface shadow-lg">
+              <p role="status" className="animate-slide-down absolute top-full right-3 left-3 mt-2 rounded-xl border border-white/10 bg-[#2a2320] px-4 py-3 text-body-sm text-on-surface shadow-lg lg:left-auto lg:w-96">
                 {searchMessage}
               </p>
             )}
-          </form>
-          )}
-          {counter && (
-          <div className="hidden items-center gap-space-xs whitespace-nowrap xl:flex" aria-label="Phím tắt">
-            {[
-              ['F2', 'Bàn'],
-            ].map(([k, l]) => (
-              <span key={k} className="rounded-full border border-white/10 bg-surface-container-low px-2.5 py-1 text-caption font-medium text-on-surface">
-                <strong className="text-primary">{k}</strong> {l}
-              </span>
-            ))}
-          </div>
-          )}
-        </div>
+          </>
+        )}
         <div className="flex items-center gap-space-sm sm:gap-space-md">
           {/* UC-53: thông báo của nhân viên (vd Boss duyệt / từ chối yêu cầu điều chỉnh điểm – TC-M36-15) */}
           <NotificationBell

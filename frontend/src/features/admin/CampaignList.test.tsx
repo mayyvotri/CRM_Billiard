@@ -80,7 +80,7 @@ describe('CampaignList (M26)', () => {
   it('TC-M26-01/04: KPI, tab đếm, thẻ "Đã phát a/b x%" + "Đã sử dụng tại quầy c lượt y%"', async () => {
     useList()
     renderPage()
-    expect(screen.getByRole('heading', { level: 1, name: 'Chiến Dịch Phát Hành Voucher & Săn Ưu Đãi' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Voucher & Chiến dịch' })).toBeInTheDocument()
     const kpi = await screen.findByRole('region', { name: 'Chỉ số chiến dịch' })
     // chữ ligature của icon nằm trong textContent
     await waitFor(() => expect(kpi).toHaveTextContent('Chiến dịch đang mởplay_circle4 chiến dịch'))
@@ -99,7 +99,7 @@ describe('CampaignList (M26)', () => {
     expect(c).toHaveTextContent('Đã phát: 450 / 500 voucher')
     expect(c).toHaveTextContent('90%')
     expect(c).toHaveTextContent('Đã sử dụng tại quầy: 320 lượt')
-    expect(c).toHaveTextContent('71,1% Burn Rate')
+    expect(c).toHaveTextContent('71,1% đã dùng')
     const s = await card('Cú đêm săn deal')
     expect(s).toHaveTextContent('HẾT LƯỢT')
     expect(s).toHaveTextContent('100% Đầy')
@@ -207,7 +207,7 @@ describe('CampaignList (M26)', () => {
     useList(() => ok([], meta({ total: 0, counts: { all: 0, DRAFT: 0, ACTIVE: 0, UPCOMING: 0, SOLD_OUT: 0, ENDED: 0, PAUSED: 0 } })))
     renderPage('Đã công bố chiến dịch "Hè" (CMP-2026-010) – trạng thái: Đang mở.')
     expect(screen.getByRole('status')).toHaveTextContent('Đã công bố chiến dịch "Hè"')
-    expect(await screen.findByText('Chưa có chiến dịch nào. Bấm "Tạo chiến dịch mới (Wizard)" để bắt đầu.')).toBeInTheDocument()
+    expect(await screen.findByText('Chưa có chiến dịch nào. Bấm "Tạo chiến dịch mới" để bắt đầu.')).toBeInTheDocument()
   })
 
   it('TC-M26-11: 403 → thông báo thiếu quyền; 401 → đăng xuất', async () => {

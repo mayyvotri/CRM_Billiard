@@ -3,6 +3,7 @@ import { actionLabel, listAuditLogs } from '../../api/admin'
 import type { AuditLogEntry, AuditLogMeta } from '../../api/admin'
 import { ApiError, clearTokens } from '../../api/client'
 import { fmtDateTime, fmtPoints } from '../customer/format'
+import { Icon } from '../../components/Icon'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
 import { Banner } from './adminUi'
@@ -16,14 +17,33 @@ const LIMIT = 20
 const dayStart = (d: string) => (d ? new Date(`${d}T00:00:00+07:00`).toISOString() : undefined)
 const dayEnd = (d: string) => (d ? new Date(`${d}T23:59:59.999+07:00`).toISOString() : undefined)
 
-// Giá trị trước/sau dạng "khoá: giá trị" ngắn gọn
+// Tên trường và giá trị trong nhật ký → chữ tiếng Việt (trường lạ giữ nguyên)
+const FIELD_LABEL: Record<string, string> = {
+  name: 'Tên',
+  address: 'Địa chỉ',
+  phone: 'SĐT',
+  email: 'Email',
+  fullName: 'Họ tên',
+  status: 'Trạng thái',
+  code: 'Mã quán',
+  ownerId: 'Tài khoản chủ quán',
+  ownerIds: 'Tài khoản chủ quán cũ',
+  ownerEmployeeCode: 'Mã chủ quán',
+  revokedSessions: 'Số phiên đã đăng xuất',
+  bossTwoFactorRequired: 'Đăng nhập 2 lớp cho chủ quán',
+}
+const VALUE_LABEL: Record<string, string> = { ACTIVE: 'Đang hoạt động', LOCKED: 'Đang khoá', INACTIVE: 'Ngừng hoạt động' }
+
+// Giá trị trước/sau dạng "tên trường: giá trị" ngắn gọn
 function changes(log: AuditLogEntry) {
   const keys = [...new Set([...Object.keys(log.before ?? {}), ...Object.keys(log.after ?? {})])]
   return keys.map((k) => {
     const b = log.before?.[k]
     const a = log.after?.[k]
-    const s = (v: unknown) => (v === undefined || v === null || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v))
-    return log.before && k in (log.before ?? {}) ? `${k}: ${s(b)} → ${s(a)}` : `${k}: ${s(a)}`
+    const s = (v: unknown) =>
+      v === undefined || v === null || v === '' ? '—' : typeof v === 'boolean' ? (v ? 'Bật' : 'Tắt') : typeof v === 'object' ? JSON.stringify(v) : (VALUE_LABEL[String(v)] ?? String(v))
+    const label = FIELD_LABEL[k] ?? k
+    return log.before && k in (log.before ?? {}) ? `${label}: ${s(b)} → ${s(a)}` : `${label}: ${s(a)}`
   })
 }
 
@@ -76,14 +96,10 @@ export default function AuditLogs({ user, onLogout, onNavigate = () => {} }: Pro
   }
 
   return (
-    <AdminLayout page="auditLogs" user={user} onNavigate={onNavigate} onLogout={logout}>
+    <AdminLayout page="auditLogs" title="Nhật ký hoạt động" note="Chỉ xem, không sửa hay xoá được" user={user} onNavigate={onNavigate} onLogout={logout}>
       <div className="flex w-full flex-col space-y-space-xl pb-space-xl">
-        <div>
-          <h1 className="text-headline-xl-mobile text-on-surface md:text-headline-lg">Nhật ký hoạt động</h1>
-          <p className="text-body-sm text-on-surface-variant">Mọi thao tác của quản trị viên: mở / sửa / khoá quán, tài khoản chủ quán, chính sách bảo mật. Nhật ký chỉ được thêm, không sửa hay xoá.</p>
-        </div>
 
-        <section className="space-y-space-md rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+        <section className="space-y-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-sm lg:p-5">
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1 text-caption text-on-surface-variant">
               Loại thao tác
@@ -113,11 +129,19 @@ export default function AuditLogs({ user, onLogout, onNavigate = () => {} }: Pro
             </p>
           )}
           <Banner msg={loading ? null : (result?.error ?? null)} />
-          {!loading && !result?.error && items.length === 0 && <p className="py-space-lg text-center text-body-sm text-on-surface-variant">Không có thao tác nào.</p>}
+          {!loading && !result?.error && items.length === 0 && (
+            <div className="flex flex-col items-center gap-space-sm py-space-xl text-center">
+              <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10 text-primary">
+                <Icon name="history" size={28} />
+              </span>
+              <p className="text-body-semibold text-on-surface">Không có thao tác nào.</p>
+              <p className="max-w-md text-body-sm text-on-surface-variant">Khi mở, sửa, khoá quán, đổi tài khoản chủ quán hay chính sách bảo mật, thao tác sẽ hiện ở đây.</p>
+            </div>
+          )}
           {items.length > 0 && (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left text-body-sm">
-                <thead>
+              <table className="block w-full text-left text-body-sm md:table md:min-w-[760px]">
+                <thead className="hidden md:table-header-group">
                   <tr className="border-b border-surface-container text-caption text-on-surface-variant uppercase">
                     <th className="px-3 py-2 font-semibold">Thời gian</th>
                     <th className="px-3 py-2 font-semibold">Người thực hiện</th>
@@ -126,16 +150,16 @@ export default function AuditLogs({ user, onLogout, onNavigate = () => {} }: Pro
                     <th className="px-3 py-2 font-semibold">Chi tiết</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="block space-y-space-sm md:table-row-group">
                   {items.map((l) => (
-                    <tr key={l.id} className="border-b border-surface-container align-top last:border-0">
-                      <td className="px-3 py-2 whitespace-nowrap text-on-surface-variant">{fmtDateTime(l.createdAt)}</td>
-                      <td className="px-3 py-2">{l.actor?.fullName ?? 'Hệ thống'}</td>
-                      <td className="px-3 py-2 font-semibold text-on-surface">{actionLabel(l.action)}</td>
-                      <td className="px-3 py-2">{l.entityLabel ?? l.entityType}</td>
-                      <td className="px-3 py-2 text-caption text-on-surface-variant">
+                    <tr key={l.id} className="block rounded-xl bg-surface-container-low p-space-sm align-top md:table-row md:rounded-none md:border-b md:border-surface-container md:bg-transparent md:last:border-0">
+                      <td className="block px-1 py-0.5 md:table-cell md:px-3 md:py-2 whitespace-nowrap text-on-surface-variant">{fmtDateTime(l.createdAt)}</td>
+                      <td className="block px-1 py-0.5 md:table-cell md:px-3 md:py-2">{l.actor?.fullName ?? 'Hệ thống'}</td>
+                      <td className="block px-1 py-0.5 md:table-cell md:px-3 md:py-2 font-semibold text-on-surface">{actionLabel(l.action)}</td>
+                      <td className="block px-1 py-0.5 md:table-cell md:px-3 md:py-2">{l.entityLabel ?? l.entityType}</td>
+                      <td className="block px-1 py-0.5 md:table-cell md:px-3 md:py-2 text-caption text-on-surface-variant">
                         {changes(l).map((c) => (
-                          <div key={c} className="break-all">
+                          <div key={c} className="break-words">
                             {c}
                           </div>
                         ))}

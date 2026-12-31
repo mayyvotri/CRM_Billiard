@@ -2,6 +2,7 @@
 @import "./styles/stitch-theme.css";
 @import "./styles/animations.css";
 @import "./styles/customer-theme.css";
+@import "./styles/glass31.css";
 
 /* Token màu + font lấy từ Figma (Login Form - Customer Management) */
 @theme {

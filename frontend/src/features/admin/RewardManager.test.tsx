@@ -99,7 +99,7 @@ describe('RewardManager (M29)', () => {
   it('TC-M29-01: KPI khớp dữ liệu; "Chờ nhận tại quầy N phần"; thẻ quà (tồn kho, hạn nhận, sắp hết)', async () => {
     useApi()
     renderPage()
-    expect(screen.getByRole('heading', { level: 1, name: 'Quản Lý Danh Mục Quà Tặng & Đổi Thưởng' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Quà tặng & Lượt đổi' })).toBeInTheDocument()
     const kpi = screen.getByRole('region', { name: 'Chỉ số quà tặng' })
     await waitFor(() => expect(kpi).toHaveTextContent('18 món'))
     expect(kpi).toHaveTextContent('342 sản phẩm')

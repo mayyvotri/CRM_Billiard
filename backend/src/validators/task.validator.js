@@ -16,7 +16,7 @@ export const settingsSchema = z.object({ maxPerDay: z.number({ error: 'Nhập s�
 export const monthQuerySchema = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Tháng có dạng YYYY-MM').optional() });
 const day = (what) => z.string({ error: `Thiếu ${what}` }).refine(isDate, `${what} có dạng YYYY-MM-DD`);
 export const weekQuerySchema = z.object({ week: day('Tuần').optional() });
-const slot = { date: day('Ngày'), shiftTemplateId: objectId('ca').nullable().optional(), positionId: objectId('khu vực').nullable().optional() };
+const slot = { date: day('Ngày'), shiftTemplateId: objectId('ca'), userIds: z.array(objectId('nhân viên'), { error: 'Chọn nhân viên' }).min(1, 'Chọn ít nhất 1 nhân viên').max(10, 'Tối đa 10 người') };
 export const planSchema = z.object({ templateId: objectId('nhiệm vụ'), ...slot }).strict();
 export const moveSchema = z.object(slot).strict();
 export const takerParamsSchema = z.object({ id: objectId('nhiệm vụ'), userId: objectId('nhân viên') });
@@ -32,9 +32,10 @@ export const templateSchema = z
     date: z.string().refine(isDate, 'Ngày làm có dạng YYYY-MM-DD').nullable().optional(),
     reward: z.number({ error: 'Tiền thưởng là số nguyên' }).int('Tiền thưởng là số nguyên').min(0, 'Tiền thưởng không âm'),
     needed: z.number({ error: 'Số người là số nguyên' }).int('Số người là số nguyên').min(1, 'Cần ít nhất 1 người').max(10, 'Tối đa 10 người'),
-    times: z.number({ error: 'Số lần là số nguyên' }).int('Số lần là số nguyên').min(1, 'Ít nhất 1 lần').max(21, 'Tối đa 21 lần mỗi tuần').optional(),
     positionId: objectId('khu vực').nullable().optional(),
     shiftTemplateId: objectId('ca').nullable().optional(),
+    shiftTemplateIds: z.array(objectId('ca')).max(10, 'Tối đa 10 ca').optional(), // nhiệm vụ mặc định: các ca phải làm, bỏ trống = mọi ca
   })
   .strict()
-  .refine((v) => v.repeat !== 'ONCE' || !!v.date, { path: ['date'], message: 'Chọn ngày làm' });
+  .refine((v) => v.repeat !== 'ONCE' || !!v.date, { path: ['date'], message: 'Chọn ngày làm' })
+  .refine((v) => !v.mandatory || ['DAILY', 'MANUAL'].includes(v.repeat), { path: ['repeat'], message: 'Nhiệm vụ bắt buộc chỉ có mặc định mỗi ngày hoặc quản lý giao' });

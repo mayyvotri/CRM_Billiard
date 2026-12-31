@@ -17,10 +17,9 @@ import { Banner, CancelBtn, Modal, Tabs } from './adminUi'
 import { inputCls } from './adminUiUtils'
 
 // Màn "Quản lý nhiệm vụ" (28/12/2026): chủ quán + quản lý (shift.manage).
-// - Đặt nhiệm vụ: bắt buộc / tự nguyện, mỗi ngày / mỗi tuần / 1 lần, tiền thưởng mỗi người, số người cần (cùng 1 ca),
-//   chung cho mọi người hoặc riêng 1 khu vực (vị trí trong Thiết lập ca) / 1 ca. Việc bắt buộc hệ thống tự chia đều.
+// - 3 loại nhiệm vụ (31/12/2026): mặc định (ngày nào cũng làm, gắn sẵn vào ca) · quản lý giao (kéo vào ca rồi chọn nhân viên, xong thì thôi) · có thưởng, nhân viên tự nhận.
 // - Cài đặt: số việc tự nguyện tối đa mỗi người mỗi ngày, người không được chia việc. Chỉ tiêu tháng: TaskStats.
-// - Chia tab (30/12/2026): Lịch tuần (kéo nhiệm vụ vào ngày, TaskWeek) · Chờ đánh giá · Danh sách nhiệm vụ · Kết quả tháng (bảng như lịch tuần).
+// - Chia tab: Lịch tuần (3 ca × 7 ngày, TaskWeek) · Chờ đánh giá · Danh sách nhiệm vụ (mỗi loại 1 bảng) · Kết quả tháng.
 // - Theo dõi việc đang mở, giao việc cho người trong ca, đánh giá việc đã báo xong (TaskReview), xem 14 ngày qua.
 
 type Props = {
@@ -34,9 +33,26 @@ const primary = `${btn} bg-primary text-on-primary`
 const plain = `${btn} bg-surface-container text-on-surface hover:bg-surface-container-high`
 const step = 'flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high disabled:cursor-not-allowed disabled:opacity-40'
 const field = 'block space-y-1 text-body-sm font-semibold text-on-surface'
-const REPEAT: [TaskRepeat, string][] = [['MANUAL', 'Theo lịch tuần'], ['DAILY', 'Mỗi ngày'], ['WEEKLY', 'Mỗi tuần'], ['ONCE', 'Một lần']]
-const repeatText = (t: TaskTemplate) => (t.repeat === 'MANUAL' && !t.mandatory ? 'Khi đưa lên bảng' : t.repeat === 'ONCE' && t.date ? `Ngày ${dayMonth(t.date)}` : REPEAT.find(([k]) => k === t.repeat)?.[1])
+/** Cách lặp của việc có thưởng */
+const REPEAT: [TaskRepeat, string][] = [['MANUAL', 'Khi đưa lên bảng'], ['DAILY', 'Mỗi ngày'], ['WEEKLY', 'Mỗi tuần'], ['ONCE', 'Một lần']]
+const repeatText = (t: TaskTemplate) => (t.repeat === 'ONCE' && t.date ? `Ngày ${dayMonth(t.date)}` : REPEAT.find(([k]) => k === t.repeat)?.[1])
 const MAX_NEEDED = 10
+type Kind = 'daily' | 'assigned' | 'reward'
+const kindOf = (t: TaskTemplate): Kind => (!t.mandatory ? 'reward' : t.repeat === 'DAILY' ? 'daily' : 'assigned')
+const KINDS: { kind: Kind; title: string; text: string; hint: string }[] = [
+  { kind: 'daily', title: 'Nhiệm vụ mặc định', text: 'Mặc định mỗi ngày', hint: 'Ngày nào cũng làm, có sẵn trong ca. Hệ thống tự chia cho người trong ca.' },
+  { kind: 'assigned', title: 'Nhiệm vụ quản lý giao', text: 'Quản lý giao', hint: 'Bạn kéo vào ca rồi chọn nhân viên. Làm xong thì tuần sau không hiện lại.' },
+  { kind: 'reward', title: 'Nhiệm vụ có thưởng', text: 'Có thưởng, nhân viên tự nhận', hint: 'Đưa lên bảng, ai muốn thì nhận.' },
+]
+/** Mặc định: làm ca nào · Quản lý giao: đã giao, xong chưa · Có thưởng: khi nào có việc */
+function whenText(t: TaskTemplate, shifts: Board['shiftTemplates']) {
+  const kind = kindOf(t)
+  if (kind === 'reward') return repeatText(t)
+  if (kind === 'daily') return !t.shiftTemplateIds?.length || shifts.every((s) => t.shiftTemplateIds.includes(s.id)) ? 'Mọi ca' : shifts.filter((s) => t.shiftTemplateIds.includes(s.id)).map((s) => s.name).join(', ')
+  const { state = 'TODO', date = null } = t.progress ?? {}
+  const day = date ? ` ${dayMonth(date)}` : ''
+  return <Pill tone={state === 'DONE' ? 'good' : state === 'DOING' ? 'mute' : 'bad'}>{state === 'DONE' ? `Đã xong${day}` : state === 'DOING' ? `Đã giao${day}` : date ? `Chưa xong${day}` : 'Chưa giao'}</Pill>
+}
 type Tab = 'week' | 'review' | 'list' | 'result'
 
 export default function TaskBoard({ user, onLogout, onNavigate }: Props) {
@@ -48,6 +64,7 @@ export default function TaskBoard({ user, onLogout, onNavigate }: Props) {
   const [remove, setRemove] = useState<TaskTemplate | null>(null)
   const [assign, setAssign] = useState<TaskItem | null>(null)
   const [tab, setTab] = useState<Tab>('week')
+  const [again, setAgain] = useState<TaskTemplate | null>(null) // bấm "Giao lại": sang Lịch tuần, cầm sẵn nhiệm vụ này
   const [pending, setPending] = useState<number | null>(null) // số việc chờ đánh giá, null = chưa tải xong
   const done = (text: string) => {
     setNotice(text)
@@ -58,12 +75,24 @@ export default function TaskBoard({ user, onLogout, onNavigate }: Props) {
     reload()
   }
   return (
-    <AdminLayout page="taskBoard" user={user} onNavigate={onNavigate} onLogout={onLogout}>
+    <AdminLayout page="taskBoard" title="Quản lý nhiệm vụ" note="Giao việc theo ca, đánh giá và xem kết quả tháng" user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
-        <div className="flex flex-wrap items-end justify-between gap-space-md">
-          <div>
-            <h1 className="text-headline-lg tracking-tight text-on-surface">Quản lý nhiệm vụ</h1>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-space-sm">
+          <Tabs
+            label="Quản lý nhiệm vụ"
+            value={tab}
+            items={[
+              { key: 'week', text: 'Lịch tuần', count: data?.unassigned ?? 0 }, // số việc cần quản lý giao
+              { key: 'review', text: 'Chờ đánh giá', count: pending ?? 0 },
+              { key: 'list', text: 'Danh sách nhiệm vụ' },
+              { key: 'result', text: 'Kết quả tháng' },
+            ]}
+            onChange={(key) => {
+              setTab(key)
+              setAgain(null)
+              setNotice(null)
+            }}
+          />
           <div className="flex flex-wrap gap-space-xs">
             <button type="button" disabled={!data} onClick={() => setSettings(true)} className={plain}>
               <Icon name="tune" size={18} /> Cài đặt chia việc
@@ -73,20 +102,6 @@ export default function TaskBoard({ user, onLogout, onNavigate }: Props) {
             </button>
           </div>
         </div>
-        <Tabs
-          label="Quản lý nhiệm vụ"
-          value={tab}
-          items={[
-            { key: 'week', text: 'Lịch tuần', count: data?.unassigned ?? 0 }, // số việc bắt buộc chưa phân
-            { key: 'review', text: 'Chờ đánh giá', count: pending ?? 0 },
-            { key: 'list', text: 'Danh sách nhiệm vụ' },
-            { key: 'result', text: 'Kết quả tháng' },
-          ]}
-          onChange={(key) => {
-            setTab(key)
-            setNotice(null)
-          }}
-        />
         <Banner msg={error} />
         <Notice text={notice} />
         {!data && !error && tab !== 'review' && (
@@ -99,13 +114,27 @@ export default function TaskBoard({ user, onLogout, onNavigate }: Props) {
           <TaskReview onLogout={onLogout} onPending={setPending} onChanged={reload} />
           {pending === 0 && <p className={`${card} text-center text-body-sm text-on-surface-variant`}>Không có việc nào chờ bạn đánh giá.</p>}
         </div>
-        {data && tab === 'week' && <TaskWeek templates={data.templates} positions={data.positions} onLogout={onLogout} onAssign={setAssign} onDone={done} onAdd={() => setEdit('new')} />}
+        {data && tab === 'week' && <TaskWeek templates={data.templates} start={again} onLogout={onLogout} onAssign={setAssign} onDone={done} onAdd={() => setEdit('new')} />}
         {data && tab === 'list' && (
           <>
-            <p className="text-caption text-on-surface-variant">Việc bắt buộc theo khu vực gắn cho người đăng ký khu đó. Việc tự nguyện để trên bảng {data.rules.mandatoryAfterDays} ngày chưa đủ người nhận sẽ thành bắt buộc, chờ bạn phân trong Lịch tuần.</p>
+            <p className="on-photo text-caption text-on-surface-variant">Việc có thưởng để trên bảng {data.rules.mandatoryAfterDays} ngày chưa đủ người nhận sẽ thành bắt buộc, chờ bạn giao trong Lịch tuần.</p>
             <div className="grid grid-cols-1 items-start gap-space-lg xl:grid-cols-2">
-              <TemplateTable title="Nhiệm vụ bắt buộc" rows={data.templates.filter((t) => t.mandatory)} showPlan onEdit={setEdit} onRemove={setRemove} />
-              <TemplateTable title="Nhiệm vụ tự nguyện" rows={data.templates.filter((t) => !t.mandatory)} onEdit={setEdit} onRemove={setRemove} />
+              {KINDS.map(({ kind, title }) => (
+                <TemplateTable
+                  key={kind}
+                  title={title}
+                  kind={kind}
+                  shifts={data.shiftTemplates}
+                  rows={data.templates.filter((t) => kindOf(t) === kind)}
+                  onEdit={setEdit}
+                  onRemove={setRemove}
+                  onAgain={(t) => {
+                    setAgain(t)
+                    setNotice(null)
+                    setTab('week')
+                  }}
+                />
+              ))}
             </div>
           </>
         )}
@@ -122,8 +151,8 @@ export default function TaskBoard({ user, onLogout, onNavigate }: Props) {
   )
 }
 
-/** Bảng nhiệm vụ đã đặt: bắt buộc và tự nguyện mỗi loại 1 bảng. */
-function TemplateTable({ title, rows, showPlan = false, onEdit, onRemove }: { title: string; rows: TaskTemplate[]; showPlan?: boolean; onEdit: (t: TaskTemplate) => void; onRemove: (t: TaskTemplate) => void }) {
+/** Bảng nhiệm vụ đã đặt: mỗi loại 1 bảng. */
+function TemplateTable({ title, kind, rows, shifts, onEdit, onRemove, onAgain }: { title: string; kind: Kind; rows: TaskTemplate[]; shifts: Board['shiftTemplates']; onEdit: (t: TaskTemplate) => void; onRemove: (t: TaskTemplate) => void; onAgain: (t: TaskTemplate) => void }) {
   const head = 'p-space-sm text-left text-caption font-semibold whitespace-nowrap text-on-surface-variant'
   const cell = 'border-t border-surface-container p-space-sm align-middle whitespace-nowrap'
   const icon = 'inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-on-surface hover:bg-surface-container-high'
@@ -140,7 +169,7 @@ function TemplateTable({ title, rows, showPlan = false, onEdit, onRemove }: { ti
             <thead>
               <tr>
                 <th scope="col" className={head}>Nhiệm vụ</th>
-                <th scope="col" className={head}>Lặp lại</th>
+                <th scope="col" className={head}>{kind === 'daily' ? 'Ca làm' : kind === 'assigned' ? 'Tình trạng' : 'Lặp lại'}</th>
                 <th scope="col" className={`${head} hidden sm:table-cell`}>Số người</th>
                 <th scope="col" className={head}>Thưởng</th>
                 <th scope="col" className={head}>
@@ -159,13 +188,12 @@ function TemplateTable({ title, rows, showPlan = false, onEdit, onRemove }: { ti
                       <span className="sm:hidden"> · {t.needed} người</span>
                     </span>
                   </th>
-                  <td className={cell}>{repeatText(t)}
-                    {showPlan && t.repeat === 'MANUAL' && (
-                      <span className="mt-1 flex">
-                        <Pill tone={(t.plannedThisWeek ?? 0) >= t.times ? 'good' : 'bad'}>
-                          {(t.plannedThisWeek ?? 0) >= t.times ? 'Đã phân' : 'Chưa phân'} {t.plannedThisWeek ?? 0}/{t.times} lần
-                        </Pill>
-                      </span>
+                  <td className={kind === 'daily' ? cell.replace(' whitespace-nowrap', '') : cell}>
+                    {whenText(t, shifts)}
+                    {t.progress?.state === 'DONE' && (
+                      <button type="button" aria-label={`Giao lại ${t.name}`} onClick={() => onAgain(t)} className="mt-1 flex min-h-9 cursor-pointer items-center gap-1 rounded-lg bg-surface-container px-2 text-caption font-semibold hover:bg-surface-container-high">
+                        <Icon name="replay" size={16} /> Giao lại
+                      </button>
                     )}
                   </td>
                   <td className={`${cell} hidden sm:table-cell`}>{t.needed} người</td>
@@ -259,16 +287,20 @@ function Stepper({ value, max, unit, onChange }: { value: number; max: number; u
 function TemplateDialog({ data, template, onClose, onDone, onLogout }: { data: Board; template: TaskTemplate | null; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
   const [name, setName] = useState(template?.name ?? '')
   const [description, setDescription] = useState(template?.description ?? '')
-  const [mandatory, setMandatory] = useState(template?.mandatory ?? false)
-  const [repeat, setRepeat] = useState<TaskRepeat>(template?.repeat ?? 'MANUAL')
+  const [kind, setKind] = useState<Kind>(template ? kindOf(template) : 'daily')
+  const [shiftIds, setShiftIds] = useState(() => {
+    const kept = data.shiftTemplates.filter((s) => template?.shiftTemplateIds?.includes(s.id)).map((s) => s.id)
+    return kept.length ? kept : data.shiftTemplates.map((s) => s.id) // chưa chọn = mọi ca
+  })
+  const [rewardRepeat, setRepeat] = useState<TaskRepeat>(template && !template.mandatory ? template.repeat : 'MANUAL')
   const [date, setDate] = useState(() => template?.date ?? vnDateKey(new Date()))
   const [reward, setReward] = useState(template ? String(template.reward) : '')
   const [positionId, setPositionId] = useState(template?.positionId ?? '')
   const [shiftTemplateId, setShiftTemplateId] = useState(template?.shiftTemplateId ?? '')
-  const [times, setTimes] = useState(template?.times ?? 1)
   const [needed, setNeeded] = useState(template?.needed ?? 1)
   const { busy, error, setError, run } = useAction(onLogout)
   const money = Number(reward || 0)
+  const repeat = kind === 'daily' ? 'DAILY' : kind === 'assigned' ? 'MANUAL' : rewardRepeat
   return (
     <Modal
       title={template ? 'Sửa nhiệm vụ' : 'Thêm nhiệm vụ'}
@@ -280,7 +312,8 @@ function TemplateDialog({ data, template, onClose, onDone, onLogout }: { data: B
         if (!name.trim()) return setError('Nhập tên nhiệm vụ.')
         if (!Number.isInteger(money) || money < 0) return setError('Tiền thưởng là số nguyên, không âm.')
         if (repeat === 'ONCE' && !date) return setError('Chọn ngày làm.')
-        const body = { name: name.trim(), description: description.trim() || null, mandatory, repeat, date: repeat === 'ONCE' ? date : null, reward: money, needed, positionId: positionId || null, shiftTemplateId: shiftTemplateId || null, times: mandatory && repeat === 'MANUAL' ? times : 1 }
+        if (kind === 'daily' && data.shiftTemplates.length > 0 && !shiftIds.length) return setError('Chọn ít nhất 1 ca.')
+        const body = { name: name.trim(), description: description.trim() || null, mandatory: kind !== 'reward', repeat, date: repeat === 'ONCE' ? date : null, reward: money, needed, positionId: positionId || null, shiftTemplateId: (kind === 'reward' && shiftTemplateId) || null, shiftTemplateIds: kind === 'daily' ? shiftIds : [] }
         void run(() => (template ? updateTaskTemplate(template.id, body) : createTaskTemplate(body)), () => onDone(template ? `Đã lưu "${body.name}".` : `Đã thêm "${body.name}".`))
       }}
       footer={
@@ -301,17 +334,47 @@ function TemplateDialog({ data, template, onClose, onDone, onLogout }: { data: B
         Hướng dẫn (không bắt buộc)
         <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} maxLength={500} className={inputCls()} />
       </label>
-      <label className={field}>
-        Lặp lại
-        <select value={repeat} onChange={(e) => setRepeat(e.target.value as TaskRepeat)} className={inputCls()}>
-          {REPEAT.map(([k, text]) => (
-            <option key={k} value={k}>
-              {k === 'MANUAL' && !mandatory ? 'Khi đưa lên bảng' : text}
-            </option>
-          ))}
-        </select>
-        <span className="block text-caption font-normal text-on-surface-variant">{repeat !== 'MANUAL' ? 'Hệ thống tự tạo việc.' : mandatory ? 'Chỉ có việc ở những ngày bạn kéo vào lịch.' : 'Chỉ có việc khi bạn bấm "Đưa lên bảng".'}</span>
-      </label>
+      <fieldset className="space-y-space-xs">
+        <legend className="mb-1 text-body-sm font-semibold text-on-surface">Loại nhiệm vụ</legend>
+        {KINDS.map((k) => (
+          <label key={k.kind} className={`flex cursor-pointer items-start gap-space-sm rounded-lg px-space-md py-2 text-body-sm text-on-surface ${kind === k.kind ? 'bg-surface-container-high' : 'bg-surface-container'}`}>
+            <input type="radio" name="loai-nhiem-vu" checked={kind === k.kind} onChange={() => setKind(k.kind)} className="mt-1 h-4 w-4" />
+            <span>
+              <b>{k.text}</b>
+              <span className="block text-caption text-on-surface-variant">{k.hint}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {kind === 'daily' && (
+        <fieldset>
+          <legend className="mb-1 text-body-sm font-semibold text-on-surface">Làm trong ca nào</legend>
+          <div className="flex flex-wrap gap-space-xs">
+            {data.shiftTemplates.map((s) => (
+              <label key={s.id} className="flex min-h-11 cursor-pointer items-center gap-space-sm rounded-lg bg-surface-container px-space-md text-body-sm font-semibold text-on-surface">
+                <input type="checkbox" checked={shiftIds.includes(s.id)} onChange={(e) => setShiftIds(e.target.checked ? [...shiftIds, s.id] : shiftIds.filter((id) => id !== s.id))} className="h-4 w-4" />
+                {s.name}
+              </label>
+            ))}
+          </div>
+          <p className="mt-1 text-caption text-on-surface-variant">Mỗi ca có một việc riêng, đánh dấu hoàn thành riêng.</p>
+        </fieldset>
+      )}
+      {kind === 'reward' && (
+        <label className={field}>
+          Lặp lại
+          <select value={rewardRepeat} onChange={(e) => setRepeat(e.target.value as TaskRepeat)} className={inputCls()}>
+            {REPEAT.map(([k, text]) => (
+              <option key={k} value={k}>
+                {text}
+              </option>
+            ))}
+          </select>
+          <span className="block text-caption font-normal text-on-surface-variant">
+            {rewardRepeat === 'MANUAL' ? 'Chỉ có việc khi bạn bấm "Đưa lên bảng".' : 'Hệ thống tự tạo việc.'} Sau {data.rules.mandatoryAfterDays} ngày chưa đủ người sẽ thành bắt buộc.
+          </span>
+        </label>
+      )}
       {repeat === 'ONCE' && (
         <label className={field}>
           Ngày làm
@@ -330,32 +393,18 @@ function TemplateDialog({ data, template, onClose, onDone, onLogout }: { data: B
         </select>
         <span className="block text-caption font-normal text-on-surface-variant">Khu vực lấy từ các vị trí trong Thiết lập ca.</span>
       </label>
-      <label className={field}>
-        Ca làm
-        <select value={shiftTemplateId} onChange={(e) => setShiftTemplateId(e.target.value)} className={inputCls()}>
-          <option value="">Ca nào cũng được</option>
-          {data.shiftTemplates.map((s) => (
-            <option key={s.id} value={s.id}>
-              Chỉ {s.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex cursor-pointer items-start gap-space-sm">
-        <input type="checkbox" checked={mandatory} onChange={(e) => setMandatory(e.target.checked)} className="mt-1 h-4 w-4" />
-        <span className="text-body-sm text-on-surface">
-          Bắt buộc phải làm
-          <span className="block text-caption text-on-surface-variant">
-            {mandatory ? 'Gắn cho người đứng khu vực đó. Hết ca chưa làm thì tính vào chỉ tiêu tháng của người đó.' : `Ai muốn thì nhận. Sau ${data.rules.mandatoryAfterDays} ngày chưa đủ người sẽ thành bắt buộc.`}
-          </span>
-        </span>
-      </label>
-      {mandatory && repeat === 'MANUAL' && (
-        <div className="space-y-1">
-          <p className="text-body-sm font-semibold text-on-surface">Số lần thực hiện mỗi tuần</p>
-          <Stepper value={times} max={21} unit="lần" onChange={setTimes} />
-          <p className="text-caption text-on-surface-variant">Chưa xếp đủ số lần thì nhiệm vụ nằm ở "Chưa phân".</p>
-        </div>
+      {kind === 'reward' && (
+        <label className={field}>
+          Ca làm
+          <select value={shiftTemplateId} onChange={(e) => setShiftTemplateId(e.target.value)} className={inputCls()}>
+            <option value="">Ca nào cũng được</option>
+            {data.shiftTemplates.map((s) => (
+              <option key={s.id} value={s.id}>
+                Chỉ {s.name}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
       <label className={field}>
         Tiền thưởng mỗi người (đ)

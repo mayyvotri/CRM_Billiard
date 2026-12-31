@@ -32,7 +32,7 @@ const roster = (name, start, end, list) =>
     assignments: list.map(([u, p]) => ({ userId: u._id, positionId: p })), staffIds: list.map(([u]) => u._id),
   });
 const ask = (time = '17:00', now = NOW, u = an) => createLate(actor(u), { shiftId: String(toi._id), arriveAt: at(time).toISOString(), reason: 'Bận việc nhà' }, now);
-const clockAt = (u, action, t) => clock(actor(u), { action }, t, { ip: IP, deviceId: `device-${u._id}` });
+const clockAt = (u, action, t, reason) => clock(actor(u), { action, reason }, t, { ip: IP, deviceId: `device-${u._id}` });
 const titles = async (u) => (await Notification.find({ userId: u._id }).sort({ createdAt: 1 }).lean()).map((n) => n.title);
 const cover = (id, u = binh, by = qSang, now = NOW) => assignCover(id, { userId: String(u._id), shiftId: String(sang._id) }, ctx(by), now);
 
@@ -165,7 +165,7 @@ describe('Xin đến trễ', () => {
     await cover((await ask()).items[0].id);
     await clockAt(binh, 'IN', at('08:00'));
     assert.equal((await clockAt(an, 'IN', at('16:40'))).excusedLateMinutes, 40);
-    const b = await clockAt(binh, 'OUT', at('17:15'));
+    const b = await clockAt(binh, 'OUT', at('17:15'), 'Khách đông');
     assert.deepEqual([b.workedMinutes, b.overtimeMinutes, b.flags], [535, 20, ['COVER', 'OVERTIME_PENDING']]);
   });
 
@@ -187,7 +187,7 @@ describe('Xin đến trễ', () => {
     await refreshLate(at('17:05'));
     await refreshLate(at('17:30'));
     assert.equal((await titles(qToi)).filter((t) => t === 'Quá giờ xin trễ mà chưa đến').length, 1);
-    const b = await clockAt(binh, 'OUT', at('17:45'));
+    const b = await clockAt(binh, 'OUT', at('17:45'), 'Khách đông');
     assert.deepEqual([b.workedMinutes, b.overtimeMinutes], [555, 30]);
   });
 

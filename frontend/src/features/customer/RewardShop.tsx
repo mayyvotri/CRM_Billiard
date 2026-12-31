@@ -135,12 +135,13 @@ export default function RewardShop({ onLogout, onNavigate }: Props) {
 
   // Gõ tìm kiếm → chờ 300ms rồi mới gọi API
   useEffect(() => {
+    if (searchText.trim() === q) return
     const timer = setTimeout(() => {
       setQ(searchText.trim())
       setPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [searchText])
+  }, [searchText, q])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -247,23 +248,9 @@ export default function RewardShop({ onLogout, onNavigate }: Props) {
           />
 
           {view === 'catalog' ? (
-            <>
-              <section aria-label="Tìm quà" className="rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
-                <div className="relative w-full lg:max-w-md">
-                  <Icon name="search" size={20} className="absolute top-1/2 left-3 -translate-y-1/2 text-outline" />
-                  <input
-                    type="search"
-                    aria-label="Tìm quà tặng"
-                    value={searchText}
-                    maxLength={100}
-                    onChange={(e) => setSearchText(e.target.value)}
-                    placeholder="Tìm tên quà tặng, phụ kiện bida, đồ uống..."
-                    className="w-full rounded-xl bg-surface-container-low py-2.5 pr-3 pl-10 text-body-sm text-on-surface placeholder:text-outline focus:ring-2 focus:ring-primary/20 focus:outline-none"
-                  />
-                </div>
-              </section>
-
               <Catalog
+                searchText={searchText}
+                onSearch={setSearchText}
                 data={catalog?.data ?? null}
                 loading={catalogLoading}
                 error={catalogError}
@@ -272,7 +259,6 @@ export default function RewardShop({ onLogout, onNavigate }: Props) {
                 onRetry={() => setDataReload((k) => k + 1)}
                 onPage={setPage}
               />
-            </>
           ) : (
             <MyRewards
               tab={mineTab}
@@ -351,23 +337,16 @@ function MemberHero({
   const pending = mineMeta?.counts.pending
   return (
     <section aria-label="Thẻ hội viên" className="flex flex-col gap-space-md">
-      <nav aria-label="Đường dẫn" className="flex items-center gap-space-xs text-body-sm text-on-surface-variant">
-        <span>Trang chủ</span>
-        <Icon name="chevron_right" size={16} className="text-outline" />
-        <span aria-current="page" className="text-body-sm-medium text-primary">
-          Đổi quà &amp; Dịch vụ đặc quyền
-        </span>
-      </nav>
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-primary via-primary-container to-[#1a0508] p-space-lg text-on-primary shadow-xl cust-flow">
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#7a2f18] via-[#96401f] to-[#1d1310] p-space-lg text-on-primary shadow-xl cust-flow">
         <div className="pointer-events-none absolute -top-16 -right-16 h-64 w-64 rounded-full bg-secondary-container/15 blur-3xl" />
         <div className="relative z-10 flex flex-col justify-between gap-space-lg lg:flex-row lg:items-center">
           <div className="flex items-center gap-space-md">
-            <div className="hidden h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-secondary-fixed to-secondary-container text-on-secondary-container shadow-lg sm:flex">
+            <div className="hidden h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-white/12 text-white shadow-lg sm:flex">
               <Icon name="sports_bar" size={40} />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-space-sm">
-                <h1 className="text-headline-lg text-white">{customer.fullName}</h1>
+                <h2 className="text-headline-sm text-white sm:text-headline-lg">{customer.fullName}</h2>
                 <span className="flex items-center gap-1 rounded-full bg-secondary-container px-2.5 py-0.5 text-label-badge text-on-secondary-container">
                   <Icon name="stars" size={14} filled />
                   {tierLabel(customer.customerTier)}
@@ -404,7 +383,7 @@ function MemberHero({
               <button
                 type="button"
                 onClick={() => onView('mine')}
-                className="flex cursor-pointer items-center gap-1 rounded-lg bg-on-primary/10 px-2.5 py-1.5 text-caption font-semibold hover:bg-on-primary/20"
+                className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-on-primary/10 px-2.5 py-1.5 text-caption font-semibold hover:bg-on-primary/20"
               >
                 Xem ví <Icon name="arrow_forward" size={14} />
               </button>
@@ -421,11 +400,13 @@ function MemberHero({
                   type="button"
                   aria-pressed={view === t.v}
                   onClick={() => onView(t.v)}
-                  className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-body-sm-medium transition-all ${
+                  className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2 text-body-sm-medium transition-all sm:px-4 ${
                     view === t.v ? 'bg-surface-container-lowest text-primary shadow-sm' : 'text-on-primary hover:text-white'
                   }`}
                 >
-                  <Icon name={t.icon} size={18} />
+                  <span className="hidden sm:flex">
+                    <Icon name={t.icon} size={18} />
+                  </span>
                   {t.label}
                   {t.v === 'mine' && pending !== undefined && pending > 0 && ' '}
                   {t.v === 'mine' && pending !== undefined && pending > 0 && (
@@ -472,6 +453,8 @@ function Pager({ page, total, limit, onPage }: { page: number; total: number; li
 }
 
 function Catalog({
+  searchText,
+  onSearch,
   data,
   loading,
   error,
@@ -480,6 +463,8 @@ function Catalog({
   onRetry,
   onPage,
 }: {
+  searchText: string
+  onSearch: (text: string) => void
   data: CatalogData | null
   loading: boolean
   error: string | null
@@ -490,18 +475,28 @@ function Catalog({
 }) {
   return (
     <section aria-labelledby="catalog-title" className="flex flex-col gap-space-md">
-      <div className="flex flex-col justify-between gap-space-xs sm:flex-row sm:items-end">
+      <div className="flex flex-col justify-between gap-space-sm rounded-2xl bg-surface-container-lowest p-space-md shadow-sm sm:flex-row sm:items-center">
         <div>
           <h2 id="catalog-title" className="text-headline-sm text-on-surface">
-            Danh mục Quà Đổi Điểm Thưởng
+            Quà đổi điểm
           </h2>
-          <p className="text-body-sm text-on-surface-variant">Chọn quà tặng bạn yêu thích và nhận mã QR tại quầy câu lạc bộ Điểm Hẹn</p>
+          <p className="text-body-sm text-on-surface-variant">
+            Chọn quà, nhận mã QR rồi đến quầy lấy.
+            {data && ` Hiển thị ${data.items.length} / ${fmtPoints(data.meta.total)} quà.`}
+          </p>
         </div>
-        {data && (
-          <span className="text-caption text-on-surface-variant">
-            Hiển thị <strong>{data.items.length}</strong> / {fmtPoints(data.meta.total)} quà tặng
-          </span>
-        )}
+        <div className="relative w-full sm:max-w-xs">
+          <Icon name="search" size={20} className="absolute top-1/2 left-3 -translate-y-1/2 text-outline" />
+          <input
+            type="search"
+            aria-label="Tìm quà tặng"
+            value={searchText}
+            maxLength={100}
+            onChange={(e) => onSearch(e.target.value)}
+            placeholder="Tìm tên quà..."
+            className="w-full rounded-xl bg-surface-container-low py-2.5 pr-3 pl-10 text-body-sm text-on-surface placeholder:text-outline focus:ring-2 focus:ring-primary/20 focus:outline-none"
+          />
+        </div>
       </div>
 
       {error ? (
@@ -539,7 +534,7 @@ function RewardImage({ url, className = '' }: { url: string | null; className?: 
   return url ? (
     <div className={`h-full w-full bg-cover bg-center ${className}`} style={{ backgroundImage: `url(${JSON.stringify(url)})` }} />
   ) : (
-    <div className={`flex h-full w-full items-center justify-center bg-gradient-to-br from-primary-container to-tertiary text-on-primary/40 ${className}`}>
+    <div className={`flex h-full w-full items-center justify-center bg-gradient-to-br from-[#7a341c] to-[#241612] text-white/45 ${className}`}>
       <Icon name="redeem" size={48} />
     </div>
   )
@@ -564,14 +559,14 @@ function RewardCard({ reward: r, pointBalance, onRedeem }: { reward: Reward; poi
       aria-label={r.name}
       className="card-hover flex flex-col justify-between overflow-hidden rounded-2xl bg-surface-container-lowest shadow-sm"
     >
-      <div>
-        <div className="relative h-44 w-full overflow-hidden bg-surface-container">
+      <div className="flex sm:block">
+        <div className="relative w-28 shrink-0 overflow-hidden bg-surface-container sm:h-40 sm:w-full">
           <RewardImage url={r.imageUrl} className={r.outOfStock ? 'grayscale' : ''} />
-          <span className={`absolute top-3 right-3 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-sm ${stockBadge.cls}`}>
+          <span className={`absolute top-2 right-2 left-2 rounded-full px-2 py-1 text-center text-[11px] sm:left-auto font-semibold shadow-sm ${stockBadge.cls}`}>
             {stockBadge.text}
           </span>
         </div>
-        <div className="flex flex-col gap-space-xs p-space-md">
+        <div className="flex min-w-0 flex-1 flex-col gap-space-xs p-space-md">
           <span className="text-headline-sm font-bold text-primary">
             {fmtPoints(r.requiredPoints)} <span className="text-caption font-normal text-on-surface-variant">điểm</span>
           </span>
@@ -613,7 +608,7 @@ function RewardCard({ reward: r, pointBalance, onRedeem }: { reward: Reward; poi
           )}
         </div>
       </div>
-      <div className="p-space-md pt-0">
+      <div className="p-space-md max-sm:pt-space-sm sm:pt-0">
         {r.outOfStock ? (
           <button type="button" disabled className="w-full cursor-not-allowed rounded-xl bg-surface-container py-2.5 text-body-sm-medium text-on-surface-variant">
             Hết quà

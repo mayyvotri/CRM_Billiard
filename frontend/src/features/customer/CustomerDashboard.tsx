@@ -20,7 +20,6 @@ import {
   fmtDateTime,
   fmtPoints,
   fmtSigned,
-  greeting,
   tierLabel,
   txMeta,
 } from './format'
@@ -167,20 +166,23 @@ export default function CustomerDashboard({ onLogout, onNavigate, expiringPoints
 
         {state.status === 'ready' && (
           <div className="flex w-full flex-col gap-space-lg">
-            <WelcomeBanner customer={state.data.customer} />
-            <div className="stagger grid grid-cols-1 items-start gap-space-lg lg:grid-cols-12">
-              <div className="flex flex-col gap-space-lg lg:col-span-5">
+            {/* Điện thoại: thẻ → lối tắt → sự kiện. Màn rộng: thẻ + sự kiện một hàng, lối tắt trải ngang bên dưới */}
+            <div className="stagger grid grid-cols-1 gap-space-lg lg:grid-cols-12">
+              <div className="flex flex-col *:flex-1 lg:order-1 lg:col-span-5">
                 <MemberCard customer={state.data.customer} />
+              </div>
+              <div className="lg:order-3 lg:col-span-12">
+                <QuickActions availableVoucherCount={availableVoucherCount} onNavigate={onNavigate} />
+              </div>
+              <div className="flex flex-col *:flex-1 lg:order-2 lg:col-span-7">
+                <CampaignBanner block={campaignBlock} onRetry={retryCampaigns} onViewDetail={() => onNavigate('vouchers')} />
+              </div>
+              <div className="flex min-w-0 flex-col gap-space-lg lg:order-4 lg:col-span-5">
                 <TierProgress />
                 {expiringPoints && expiringPoints.points > 0 && <ExpiringPointsAlert data={expiringPoints} />}
-                <QuickActions availableVoucherCount={availableVoucherCount} onNavigate={onNavigate} />
-                <RecentActivity
-                  transactions={state.data.recentTransactions}
-                  onViewAll={() => onNavigate('wallet')}
-                />
+                <RecentActivity transactions={state.data.recentTransactions} onViewAll={() => onNavigate('wallet')} />
               </div>
-              <div className="flex flex-col gap-space-lg lg:col-span-7">
-                <CampaignBanner block={campaignBlock} onRetry={retryCampaigns} onViewDetail={() => onNavigate('vouchers')} />
+              <div className="min-w-0 lg:order-5 lg:col-span-7">
                 <SuggestedRewards block={rewardBlock} onRetry={retryRewards} onOpenShop={() => onNavigate('rewards')} />
               </div>
             </div>
@@ -190,42 +192,16 @@ export default function CustomerDashboard({ onLogout, onNavigate, expiringPoints
   )
 }
 
-function WelcomeBanner({ customer }: { customer: MyCustomer }) {
-  return (
-    <section className="cust-flow relative overflow-hidden rounded-xl bg-gradient-to-r from-primary via-primary-container to-tertiary p-space-lg text-on-primary shadow-md">
-      <div className="pointer-events-none absolute -top-12 -right-12 h-64 w-64 rounded-full bg-secondary-container/15 blur-3xl" />
-      <div className="pointer-events-none absolute right-1/4 -bottom-16 h-56 w-56 rounded-full bg-tertiary-fixed/10 blur-2xl" />
-      <div className="relative z-10 space-y-1">
-        <div className="flex flex-wrap items-center gap-space-xs">
-          <h1 className="text-headline-lg tracking-tight">
-            {greeting()}, {customer.fullName}
-          </h1>
-          <span aria-hidden="true" className="text-[22px]">
-            👋
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary-container px-3 py-1 text-label-badge text-on-secondary-container shadow-sm">
-            <Icon name="military_tech" size={15} filled />
-            {tierLabel(customer.customerTier)}
-          </span>
-        </div>
-        <p className="max-w-2xl text-body-regular text-on-primary-container">
-          Chúc bạn có những đường cơ chuẩn xác và phút giây thư giãn tuyệt vời tại cụm bàn Điểm Hẹn hôm nay!
-        </p>
-      </div>
-    </section>
-  )
-}
-
 function MemberCard({ customer }: { customer: MyCustomer }) {
   return (
     <section
       aria-label="Thẻ hội viên"
-      className="relative flex min-h-[260px] flex-col justify-between overflow-hidden rounded-xl bg-gradient-to-br from-[#1c0a0e] via-[#7f1d1d] to-[#0b0b0f] p-6 text-on-primary shadow-[0_24px_60px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.14)]"
+      className="relative flex min-h-[260px] flex-col justify-between overflow-hidden rounded-xl bg-gradient-to-br from-[#3a170c] via-[#a3421f] to-[#1d100b] p-6 text-on-primary shadow-[0_24px_60px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.14)]"
     >
       {/* Lớp kim loại lỏng gợn chảy qua thẻ */}
       <div aria-hidden="true" className="cust-liquid-metal" />
       <div className="absolute -top-16 -right-16 h-48 w-48 rounded-full bg-secondary-container/20 blur-2xl" />
-      <div className="absolute right-1/3 bottom-0 h-36 w-36 rounded-full bg-tertiary-container/30 blur-xl" />
+      <div className="absolute right-1/3 bottom-0 h-36 w-36 rounded-full bg-[#f59a78]/20 blur-xl" />
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(254,191,20,0.18),transparent_60%)]" />
 
       <div className="relative z-10 flex items-start justify-between">
@@ -246,7 +222,7 @@ function MemberCard({ customer }: { customer: MyCustomer }) {
       <div className="relative z-10 my-4">
         <span className="text-caption font-medium tracking-wider text-on-primary/75 uppercase">Số dư khả dụng</span>
         <div className="mt-0.5 flex items-baseline gap-2">
-          <span data-testid="point-balance" className="text-kpi-number tracking-tight text-secondary-fixed drop-shadow-sm">
+          <span data-testid="point-balance" className="text-[44px] leading-none font-bold tracking-tight text-white drop-shadow-sm">
             <CountUp value={customer.pointBalance} format={fmtPoints} />
           </span>
           <span className="text-headline-sm font-bold text-on-primary">ĐIỂM</span>
@@ -285,7 +261,10 @@ function RecentActivity({ transactions, onViewAll }: { transactions: PointTransa
           onClick={onViewAll}
           className="flex cursor-pointer items-center gap-0.5 text-body-sm-medium text-primary hover:underline"
         >
-          Xem tất cả lịch sử
+          <span className="whitespace-nowrap">
+            Xem tất cả{' '}
+            <span className="max-sm:sr-only">lịch sử</span>
+          </span>
           <Icon name="arrow_forward" size={16} />
         </button>
       </div>
@@ -367,7 +346,7 @@ function ExpiringPointsAlert({ data }: { data: ExpiringPoints }) {
   )
 }
 
-// 4 phím tắt tròn gradient theo Stitch; "Săn voucher", "Đổi quà", "Lịch sử" mở màn tương ứng; "Ví của tôi" (M11) tạm "Sắp ra mắt"
+// 4 lối tắt cùng một kiểu thẻ kính; "Săn voucher", "Đổi quà", "Lịch sử" mở màn tương ứng; "Ví của tôi" (M11) tạm "Sắp ra mắt"
 function QuickActions({
   availableVoucherCount,
   onNavigate,
@@ -380,21 +359,18 @@ function QuickActions({
       label: 'Săn voucher',
       hint: 'Ưu đãi hot',
       icon: 'confirmation_number',
-      bg: 'from-purple-600 to-pink-500 text-white',
       page: 'vouchers' as CustomerPage,
     },
     {
       label: 'Đổi quà',
       hint: 'Kho quà VIP',
       icon: 'featured_seasonal_and_gifts',
-      bg: 'from-emerald-600 to-teal-400 text-white',
       page: 'rewards' as CustomerPage,
     },
     {
       label: 'Ví của tôi',
       hint: availableVoucherCount > 0 ? `${fmtPoints(availableVoucherCount)} mã sẵn sàng` : 'Voucher của tôi',
       icon: 'account_balance_wallet',
-      bg: 'from-amber-500 to-yellow-400 text-on-secondary-fixed',
       badge: availableVoucherCount,
       page: 'my-vouchers' as CustomerPage,
     },
@@ -402,22 +378,19 @@ function QuickActions({
       label: 'Lịch sử',
       hint: 'Sao kê điểm',
       icon: 'history',
-      bg: 'from-blue-600 to-cyan-500 text-white',
       page: 'wallet' as CustomerPage,
     },
   ]
   return (
-    <nav aria-label="Lối tắt" className="stagger grid grid-cols-4 gap-space-xs rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+    <nav aria-label="Lối tắt" className="stagger grid grid-cols-4 gap-space-xs lg:gap-space-lg">
       {items.map((it) => (
         <button
           key={it.label}
           type="button"
           {...('page' in it && it.page ? { onClick: () => onNavigate(it.page) } : COMING_SOON)}
-          className="group flex cursor-pointer flex-col items-center text-center"
+          className="card-hover group flex cursor-pointer flex-col items-center gap-space-xs rounded-2xl bg-surface-container-lowest px-1 py-space-sm text-center shadow-sm lg:flex-row lg:gap-space-md lg:p-space-md lg:text-left"
         >
-          <span
-            className={`relative flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-tr shadow-md transition-transform group-hover:scale-105 ${it.bg}`}
-          >
+          <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-primary transition-transform group-hover:scale-105">
             <Icon name={it.icon} size={24} />
             {!!it.badge && (
               <span
@@ -428,8 +401,10 @@ function QuickActions({
               </span>
             )}
           </span>
-          <span className="mt-2 text-body-sm-medium text-on-surface transition-colors group-hover:text-primary">{it.label}</span>
-          <span className="text-[11px] text-on-surface-variant">{it.hint}</span>
+          <span className="min-w-0">
+            <span className="block text-caption font-semibold text-on-surface transition-colors group-hover:text-primary lg:text-body-semibold">{it.label}</span>
+            <span className="hidden text-caption text-on-surface-variant sm:block">{it.hint}</span>
+          </span>
         </button>
       ))}
     </nav>
@@ -507,7 +482,7 @@ function CampaignBanner({
     <section
       aria-label="Sự kiện nổi bật"
       aria-busy={block.status === 'loading' || undefined}
-      className="relative flex min-h-[320px] flex-col justify-between overflow-hidden rounded-xl bg-gradient-to-br from-tertiary via-tertiary-container to-primary-container p-6 text-on-primary shadow-lg lg:p-8"
+      className="relative flex min-h-[320px] flex-col justify-between overflow-hidden rounded-xl bg-gradient-to-br from-[#8a3719] via-[#4a2014] to-[#1d1310] p-6 text-on-primary shadow-lg lg:p-8"
     >
       <div className="pointer-events-none absolute -right-10 -bottom-10 h-80 w-80 rounded-full bg-secondary-container/20 blur-3xl" />
       <div className="pointer-events-none absolute -top-12 -left-12 h-64 w-64 rounded-full bg-primary-fixed/15 blur-2xl" />
@@ -566,7 +541,7 @@ function CampaignBanner({
                 </div>
               )}
             </div>
-            <h2 className="max-w-xl text-headline-xl tracking-tight text-on-primary uppercase">{campaign.name}</h2>
+            <h2 className="max-w-xl text-headline-xl-mobile tracking-tight text-on-primary sm:text-headline-xl">{campaign.name}</h2>
             {campaign.description && (
               <p className="mt-2 max-w-lg text-body-regular text-on-primary-container">{campaign.description}</p>
             )}
@@ -614,7 +589,7 @@ function CampaignBanner({
               <button
                 type="button"
                 onClick={onViewDetail}
-                className="ml-auto flex cursor-pointer items-center gap-2 rounded-lg bg-gradient-to-r from-secondary-container to-secondary-fixed-dim px-5 py-3 text-body-semibold text-on-secondary-container shadow-md transition-all hover:brightness-105 active:scale-95"
+                className="ml-auto flex cursor-pointer items-center gap-2 rounded-lg bg-primary-container px-5 py-3 text-body-semibold text-on-primary shadow-md transition-all hover:brightness-105 active:scale-95"
               >
                 Xem chi tiết
                 <Icon name="sports_score" size={18} />
@@ -660,7 +635,10 @@ function SuggestedRewards({
           onClick={onOpenShop}
           className="flex shrink-0 cursor-pointer items-center gap-0.5 text-body-sm-medium text-primary hover:underline"
         >
-          Xem toàn bộ kho quà
+          <span className="whitespace-nowrap">
+            Xem toàn bộ{' '}
+            <span className="max-sm:sr-only">kho quà</span>
+          </span>
           <Icon name="chevron_right" size={16} />
         </button>
       </div>
@@ -686,7 +664,7 @@ function SuggestedRewards({
       )}
 
       {block.status === 'ready' && block.data.items.length > 0 && (
-        <div className="stagger grid grid-cols-1 gap-space-md sm:grid-cols-2">
+        <div className="stagger -mx-space-md flex snap-x scroll-px-space-md gap-space-md overflow-x-auto px-space-md pb-1 sm:mx-0 sm:grid sm:grid-cols-2 sm:px-0">
           {block.data.items.map((r) => (
             <RewardCard key={r.id} reward={r} pointBalance={block.data.pointBalance} onRedeem={onOpenShop} />
           ))}
@@ -698,21 +676,29 @@ function SuggestedRewards({
 
 function RewardCard({ reward, pointBalance, onRedeem }: { reward: Reward; pointBalance: number; onRedeem: () => void }) {
   // canRedeem / outOfStock do backend tính; frontend chỉ hiển thị
-  const reason = reward.outOfStock ? 'Đã hết quà' : !reward.canRedeem ? 'Chưa đủ điểm' : null
+  const reason = reward.outOfStock
+    ? 'Đã hết quà'
+    : reward.canRedeem
+      ? null
+      : reward.blockedReason === 'HOLDING_UNUSED'
+        ? 'Đang giữ quà'
+        : reward.blockedReason
+          ? 'Đã đổi đủ lượt'
+          : 'Chưa đủ điểm'
   const missing = reward.requiredPoints - pointBalance
   return (
     <article
       aria-label={reward.name}
-      className="card-hover group relative flex flex-col justify-between overflow-hidden rounded-xl bg-surface-container-low p-space-md"
+      className="card-hover group relative flex w-[74%] shrink-0 snap-start flex-col justify-between sm:w-auto overflow-hidden rounded-xl bg-surface-container-low p-space-md"
     >
-      <div className="relative mb-3 h-36 w-full overflow-hidden rounded-lg bg-surface-variant">
+      <div className="relative mb-3 h-28 w-full sm:h-32 overflow-hidden rounded-lg bg-surface-variant">
         {reward.imageUrl ? (
           <div
             className="h-full w-full bg-cover bg-center transition-transform duration-300 group-hover:scale-105"
             style={{ backgroundImage: `url(${JSON.stringify(reward.imageUrl)})` }}
           />
         ) : (
-          <div className="flex h-full w-full items-center justify-center text-outline">
+          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#7a341c] to-[#241612] text-white/45">
             <Icon name="redeem" size={40} />
           </div>
         )}

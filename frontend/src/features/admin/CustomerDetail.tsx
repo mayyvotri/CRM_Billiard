@@ -265,7 +265,7 @@ export default function CustomerDetail({
       <div className="flex w-full flex-col space-y-6 pb-space-xl">
         {/* Đường dẫn + nút quay lại / làm mới */}
         <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-          <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 text-caption text-on-surface-variant">
+          <nav aria-label="Đường dẫn" className="on-photo flex flex-wrap items-center gap-2 text-caption text-on-surface-variant">
             <span>Khách hàng</span>
             <Icon name="chevron_right" size={14} />
             <button type="button" onClick={() => onNavigate('customers')} className="cursor-pointer hover:text-primary">
@@ -329,7 +329,7 @@ export default function CustomerDetail({
           <>
             {/* Thẻ hồ sơ */}
             <section aria-label="Hồ sơ khách hàng" className="relative overflow-visible rounded-2xl bg-surface-container-lowest shadow-sm">
-              <div className="relative h-[110px] w-full overflow-hidden rounded-t-2xl bg-gradient-to-r from-primary-container via-[#1a4a6e] to-[#43235b]">
+              <div className="relative h-[110px] w-full overflow-hidden rounded-t-2xl bg-gradient-to-r from-primary-container via-[#6b2d18] to-[#3a1a10]">
                 <div className="absolute top-3 right-6 hidden text-right sm:block">
                   <span className="rounded bg-black/25 px-2.5 py-1 text-caption font-semibold tracking-wider text-white/90 uppercase backdrop-blur-sm">
                     Điểm Hẹn Billiards &amp; Lounge VIP Club
@@ -340,7 +340,7 @@ export default function CustomerDetail({
                 {/* Chỉ avatar đè lên dải banner (relative z-10); tên + thông tin nằm ở vùng trắng bên dưới như Stitch */}
                 <div className="relative z-10 flex flex-col justify-between gap-6 pt-3 lg:flex-row lg:items-start">
                   <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-                    <div className="relative -mt-14 flex h-[88px] w-[88px] shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-secondary-container via-primary-container to-tertiary-container text-headline-lg font-bold text-white shadow-md ring-4 ring-surface-container-lowest">
+                    <div className="relative -mt-14 flex h-[88px] w-[88px] shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#e8704a] to-[#7a3018] text-headline-lg font-bold text-white shadow-md ring-4 ring-surface-container-lowest">
                       {data.status === 'ANONYMIZED' ? <Icon name="person_off" size={36} /> : initials(data.fullName)}
                     </div>
                     <div className="space-y-1.5">
@@ -442,7 +442,7 @@ export default function CustomerDetail({
                         type="button"
                         onClick={() => setModal('adjust')}
                         aria-haspopup="dialog"
-                        className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-gradient-to-r from-primary-container via-[#1f4e79] to-[#512da8] px-4 py-2 text-body-sm font-medium text-white shadow-md hover:opacity-95"
+                        className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#b5502f] to-[#7a3018] px-4 py-2 text-body-sm font-medium text-white shadow-md hover:opacity-95"
                       >
                         <Icon name="bolt" size={18} className="text-secondary-container" />
                         Điều chỉnh điểm
@@ -506,7 +506,7 @@ export default function CustomerDetail({
 
             {/* 4 KPI */}
             <section aria-label="Chỉ số khách hàng" className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#1e1b4b] via-[#312e81] to-[#4c1d95] p-5 text-white shadow-md">
+              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#5a2310] via-[#7a3018] to-[#a3401f] p-5 text-white shadow-md">
                 <div aria-hidden="true" className="pointer-events-none absolute -right-4 -bottom-4 h-28 w-28 rounded-full bg-white/5" />
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-caption font-semibold tracking-wider text-purple-200 uppercase">Điểm thưởng hiện có</span>
@@ -907,17 +907,17 @@ function BalanceChart({ history }: { history: { month: string; balance: number }
       <svg viewBox={`0 0 ${W} ${H}`} className="h-40 w-full" role="img" aria-label="Biểu đồ số dư điểm 6 tháng">
         <defs>
           <linearGradient id="balance-fill" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="#0f5132" stopOpacity="0.35" />
-            <stop offset="100%" stopColor="#0f5132" stopOpacity="0" />
+            <stop offset="0%" stopColor="#e8704a" stopOpacity="0.35" />
+            <stop offset="100%" stopColor="#e8704a" stopOpacity="0" />
           </linearGradient>
         </defs>
         {[0.25, 0.5, 0.75].map((f) => (
-          <line key={f} x1="10" x2={W - 10} y1={H - 15 - f * (H - 35)} y2={H - 15 - f * (H - 35)} stroke="#d9e3f6" strokeDasharray="4 4" />
+          <line key={f} x1="10" x2={W - 10} y1={H - 15 - f * (H - 35)} y2={H - 15 - f * (H - 35)} stroke="rgba(255,255,255,0.16)" />
         ))}
         <path d={area} fill="url(#balance-fill)" />
-        <path d={line} fill="none" stroke="#0f5132" strokeWidth="3" strokeLinejoin="round" />
+        <path d={line} fill="none" stroke="#e8704a" strokeWidth="3" strokeLinejoin="round" />
         {pts.map(([x, y], i) => (
-          <circle key={i} cx={x} cy={y} r={i === pts.length - 1 ? 6 : 4.5} fill={i === pts.length - 1 ? '#febf14' : '#ffffff'} stroke="#0f5132" strokeWidth="2.5" />
+          <circle key={i} cx={x} cy={y} r={i === pts.length - 1 ? 6 : 4.5} fill={i === pts.length - 1 ? '#febf14' : '#ffffff'} stroke="#e8704a" strokeWidth="2.5" />
         ))}
       </svg>
       <div className="mt-1 grid text-center text-caption text-on-surface-variant" style={{ gridTemplateColumns: `repeat(${history.length}, minmax(0, 1fr))` }}>

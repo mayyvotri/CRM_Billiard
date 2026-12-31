@@ -7,8 +7,11 @@ import { Attendance } from '../src/models/Attendance.js';
 import { Shift } from '../src/models/Shift.js';
 import { Store } from '../src/models/Store.js';
 import { User } from '../src/models/User.js';
+import { AttendanceRequest } from '../src/models/AttendanceRequest.js';
+import { Notification } from '../src/models/Notification.js';
+import { getPayroll, setClosed } from '../src/services/payroll.service.js';
 import { Setting } from '../src/models/Setting.js';
-import { approveRequest, clock, createCorrection, getDayBoard, getMyToday, requestUnscheduled } from '../src/services/attendance.service.js';
+import { approveRequest, clock, createCorrection, endForWalkout, getDayBoard, getMyToday, listWalkouts, requestUnscheduled, reviewWalkout, undoWalkout } from '../src/services/attendance.service.js';
 import { runWithStore, storeSettingKey } from '../src/utils/tenant.js';
 
 // Chấm công: /api/v1/attendance
@@ -171,11 +174,87 @@ describe('Chấm công bằng Wi-Fi quán', () => {
     assert.equal((await Attendance.findById(c.id)).workedMinutes, 480);
   });
 
+  it('bỏ ca: cho ra ca từ lúc rời đi, đánh dấu cuối tháng đánh giá; phạt vào bảng lương; chốt rồi không sửa được', async () => {
+    const manager = await User.create({ fullName: 'Quân', email: 'quan@t.vn', role: 'STAFF', status: 'ACTIVE', staffType: 'EMPLOYEE', permissions: ['shift.manage'] });
+    const by = (u) => ({ actor: { ...actor(u), staffType: 'EMPLOYEE', permissions: new Set(u.role === 'BOSS' ? ['shift.manage', 'payroll.manage'] : u.permissions) }, requestId: 'r' });
+    const now = at('2026-12-22T12:00:00.000Z');
+    await plan(at('2026-12-22T09:00:00.000Z'), at('2026-12-22T16:00:00.000Z'), [staff._id, other._id]);
+    const a = await clockAt(staff, 'IN', at('2026-12-22T09:00:00.000Z'));
+    const m = await clock({ ...actor(manager), permissions: manager.permissions }, { action: 'IN' }, at('2026-12-22T09:00:00.000Z'), { ip: IP, deviceId: dev(manager) });
+    const mark = (who, id, o = {}) => endForWalkout(id, { reason: 'Không thấy ở quán', ...o }, by(who), now);
+    const board = await getDayBoard({}, now, by(manager).actor);
+    assert.deepEqual(board.rows.filter((r) => r.status === 'WORKING').map((r) => [r.staff.fullName, r.canEnd]).sort(), [['Lê Mai', true], ['Quân', false]]);
+    // Không tự làm cho mình; quản lý khác do chủ quán; giờ rời phải trong khoảng vào ca → bây giờ
+    await assert.rejects(mark(manager, m.id), reasonIs('OWN_ATTENDANCE'));
+    const manager2 = await User.create({ fullName: 'Quỳnh', email: 'quynh@t.vn', role: 'STAFF', status: 'ACTIVE', staffType: 'EMPLOYEE', permissions: ['shift.manage'] });
+    await assert.rejects(mark(manager2, m.id), reasonIs('MANAGER_ATTENDANCE'));
+    for (const leftAt of ['2026-12-22T08:00:00.000Z', '2026-12-22T12:30:00.000Z']) await assert.rejects(mark(manager, a.id, { leftAt }), reasonIs('LEFT_AT_INVALID'));
+    const out = await mark(manager, a.id, { leftAt: '2026-12-22T11:00:00.000Z' });
+    assert.deepEqual([out.status, out.workedMinutes, out.earlyMinutes, out.flags], ['CLOSED', 120, 300, ['WALKOUT']]);
+    await assert.rejects(mark(manager, a.id), reasonIs('ALREADY_CLOSED'));
+    assert.match((await Notification.findOne({ userId: staff._id })).message, /từ 18:00 22\/12.*cuối tháng/);
+    assert.equal(await Notification.countDocuments({ userId: boss._id, title: 'Nhân viên bỏ ca' }), 1);
+    let list = await listWalkouts({}, by(manager).actor, now);
+    assert.deepEqual([list.pending, list.items[0].penalty, list.items[0].markedBy, list.items[0].canEdit], [1, null, 'Quân', true]);
+    const penalty = async () => { const p = await getPayroll({ month: '2026-12' }, now); const r = p.rows.find((x) => x.id === String(staff._id)); return [r.pay.penalty, r.pay.net, r.walkout.pending, p.totals.walkoutPending]; };
+    assert.deepEqual(await penalty(), [0, 0, 1, 1]);
+    list = await reviewWalkout(a.id, { penalty: 100000, note: 'Lần 2' }, by(boss), now);
+    assert.deepEqual([list.pending, list.items[0].penalty, list.items[0].reviewedBy], [0, 100000, 'Boss']);
+    assert.deepEqual(await penalty(), [100000, -100000, 0, 0]);
+    // Chốt lương → khoá
+    const jan = at('2027-01-02T03:00:00.000Z');
+    await setClosed({ month: '2026-12', closed: true }, by(boss), jan);
+    await assert.rejects(reviewWalkout(a.id, { penalty: 0 }, by(boss), jan), reasonIs('PAYROLL_CLOSED'));
+    list = await listWalkouts({ month: '2026-12' }, by(boss).actor, jan);
+    assert.deepEqual([list.lock, list.items[0].canEdit], ['CLOSED', false]);
+  });
+
+  it('bỏ ca: đánh dấu nhầm thì trở lại đang làm; đã vào ca lại thì không bỏ được; quên tan ca cũng ghi được', async () => {
+    const ctx = { actor: { ...actor(boss), permissions: new Set(['shift.manage']) }, requestId: 'r' };
+    const start = at('2026-12-22T09:00:00.000Z');
+    await plan(start, at('2026-12-22T16:00:00.000Z'), [staff._id, other._id]);
+    const a = await clockAt(staff, 'IN', start);
+    const now = at('2026-12-22T12:00:00.000Z');
+    await endForWalkout(a.id, { reason: 'Không thấy', penalty: 50000 }, ctx, now);
+    await undoWalkout(a.id, ctx, now);
+    let doc = await Attendance.findById(a.id).lean();
+    assert.deepEqual([doc.status, doc.checkOutAt, doc.walkout, doc.flags], ['OPEN', null, undefined, []]);
+    await endForWalkout(a.id, { reason: 'Không thấy', penalty: 50000 }, ctx, now);
+    await clockAt(staff, 'IN', at('2026-12-22T13:00:00.000Z'));
+    await assert.rejects(undoWalkout(a.id, ctx, at('2026-12-22T13:05:00.000Z')), reasonIs('ALREADY_BACK'));
+    // Bỏ về không bấm tan ca: hôm sau vẫn ghi được, phải nêu giờ rời; đang có đơn sửa công thì xử lý đơn trước
+    const b = await clockAt(other, 'IN', start);
+    const next = at('2026-12-23T05:00:00.000Z');
+    await assert.rejects(endForWalkout(b.id, { reason: 'Bỏ về' }, ctx, next), reasonIs('LEFT_AT_REQUIRED'));
+    const req = await createCorrection(actor(other), { attendanceId: b.id, checkOutAt: '2026-12-22T16:00:00.000Z', reason: 'Quên bấm' }, next);
+    await assert.rejects(endForWalkout(b.id, { reason: 'Bỏ về', leftAt: '2026-12-22T10:00:00.000Z' }, ctx, next), reasonIs('REQUEST_PENDING'));
+    await AttendanceRequest.updateOne({ _id: req.id }, { $set: { status: 'REJECTED' } });
+    assert.equal((await endForWalkout(b.id, { reason: 'Bỏ về', leftAt: '2026-12-22T10:00:00.000Z' }, ctx, next)).workedMinutes, 60);
+    await undoWalkout(b.id, ctx, next);
+    doc = await Attendance.findById(b.id).lean();
+    assert.equal(doc.status, 'MISSING_OUT');
+  });
+
+  it('bảng công hôm nay: sau 0h vẫn thấy người ca khuya hôm qua đang làm', async () => {
+    const start = at('2026-12-22T15:00:00.000Z'); // 22h
+    await plan(start, at('2026-12-22T21:00:00.000Z'), [staff._id], { name: 'Ca khuya' });
+    await clockAt(staff, 'IN', start);
+    const night = at('2026-12-22T19:00:00.000Z'); // 2h sáng 23/12
+    assert.deepEqual((await getDayBoard({}, night)).rows.map((r) => [r.staff.fullName, r.status]), [['Lê Mai', 'WORKING']]);
+    assert.equal((await getDayBoard({ date: '2026-12-24' }, night)).rows.length, 0);
+  });
+
   it('phân quyền: chưa đăng nhập 401; Boss không chấm công; Staff không xem bảng công; khách 403', async () => {
     assert.equal((await request(app).get('/api/v1/attendance/me')).status, 401);
     assert.equal((await post(boss, { action: 'IN' })).status, 403);
     assert.equal((await get('/', staff)).status, 403);
     assert.equal((await get('/', boss)).status, 200);
+    assert.equal((await get('/walkouts', staff)).status, 403);
+    assert.equal((await get('/walkouts', boss)).status, 200);
+    const end = (u, body) => request(app).post(`/api/v1/attendance/${'a'.repeat(24)}/end`).set('Authorization', auth(u)).send(body);
+    assert.equal((await end(staff, { reason: 'Không thấy' })).status, 403);
+    assert.equal((await end(boss, { reason: 'Không thấy', penalty: -1 })).status, 400);
+    assert.equal((await end(boss, { reason: 'Không thấy' })).status, 404);
     assert.equal((await get('/me/today', { role: 'CUSTOMER', _id: staff._id })).status, 403);
     assert.equal((await post(staff, { action: 'X' })).status, 400);
   });

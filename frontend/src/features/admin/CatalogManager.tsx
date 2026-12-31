@@ -79,12 +79,13 @@ export default function CatalogManager({ user, onLogout, onNavigate = () => {} }
   })
 
   useEffect(() => {
+    if (searchText.trim() === q) return // chữ tìm không đổi → giữ nguyên trang đang xem
     const t = setTimeout(() => {
       setQ(searchText.trim())
       setPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(t)
-  }, [searchText])
+  }, [searchText, q])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -143,25 +144,8 @@ export default function CatalogManager({ user, onLogout, onNavigate = () => {} }
   const totalItemsCount = stats?.totalItems ?? 0
 
   return (
-    <AdminLayout page="catalog" user={user} onNavigate={onNavigate} onLogout={() => { clearTokens(); onLogout() }}>
+    <AdminLayout page="catalog" user={user} title="Bảng giá & Bàn chơi" note={isBoss ? 'Giá bàn, đồ uống, món ăn và phụ kiện' : 'Giá bàn, đồ uống, phụ kiện · chỉ xem'} onNavigate={onNavigate} onLogout={() => { clearTokens(); onLogout() }}>
       <div className="flex w-full flex-col space-y-space-lg pb-space-xl">
-        <div className="flex flex-col justify-between gap-space-md xl:flex-row xl:items-end">
-          <div>
-            <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 text-caption text-on-surface-variant">
-              <span>Hệ thống</span>
-              <Icon name="chevron_right" size={14} />
-              <span>Bảng giá &amp; Bàn chơi</span>
-              <Icon name="chevron_right" size={14} />
-              <span className="text-label-badge text-on-surface">Danh mục cấu hình</span>
-            </nav>
-            <h1 className="mt-1 text-headline-xl tracking-tight text-primary">Danh mục dịch vụ &amp; Bàn bida</h1>
-            <p className="mt-1 max-w-2xl text-body-sm text-on-surface-variant">
-              Quản lý đơn giá bàn Carom, Pocket, menu đồ uống, phụ kiện cơ bida đồng bộ toàn quầy POS.
-              {!isBoss && ' Bạn đang ở chế độ chỉ xem.'}
-            </p>
-          </div>
-        </div>
-
         {toast && (
           <div role={toast.error ? 'alert' : 'status'} className={`flex items-start gap-space-sm rounded-xl px-space-md py-space-sm text-body-sm ${toast.error ? 'bg-error-container text-on-error-container' : 'bg-primary-fixed text-on-primary-fixed'}`}>
             <Icon name={toast.error ? 'error' : 'check'} size={18} />
@@ -188,7 +172,7 @@ export default function CatalogManager({ user, onLogout, onNavigate = () => {} }
         </section>
 
         {/* Tab */}
-        <div role="tablist" aria-label="Danh mục" className="flex gap-space-sm border-b border-surface-container">
+        <div role="tablist" aria-label="Danh mục" className="flex gap-1 overflow-x-auto">
           {(
             [
               ['items', 'local_cafe', 'Dịch vụ & Menu F&B', totalItemsCount],
@@ -201,8 +185,8 @@ export default function CatalogManager({ user, onLogout, onNavigate = () => {} }
               role="tab"
               aria-selected={tab === value}
               onClick={() => setTab(value)}
-              className={`-mb-px flex cursor-pointer items-center gap-2 border-b-2 px-space-md py-space-sm text-body-sm font-semibold ${
-                tab === value ? 'border-primary text-primary' : 'border-transparent text-on-surface-variant hover:text-on-surface'
+              className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-xl px-space-md py-1.5 text-body-sm font-semibold whitespace-nowrap ${
+                tab === value ? 'bg-primary-container text-on-primary' : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
               <Icon name={icon} size={18} />
@@ -348,7 +332,7 @@ export default function CatalogManager({ user, onLogout, onNavigate = () => {} }
               </table>
             </div>
             {meta && meta.total > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-on-surface-variant">
+              <div className="on-photo flex flex-wrap items-center justify-between gap-space-md text-caption text-on-surface-variant">
                 <span>
                   Hiển thị {(page - 1) * LIMIT + 1} - {Math.min(page * LIMIT, meta.total)} trên {meta.total} mục dịch vụ
                 </span>

@@ -6,6 +6,7 @@ import { ApiError, clearTokens } from '../../api/client'
 import { getProfile, onStoreBrandChanged } from '../../api/profile'
 import type { AppNotification } from '../../api/notifications'
 import { Icon } from '../../components/Icon'
+import MobileTabs from '../../components/MobileTabs'
 import { COMING_SOON, emitNotificationsChanged } from '../customer/format'
 import AccountMenu from '../customer/AccountMenu'
 import CustomerRail from '../customer/CustomerRail'
@@ -53,7 +54,7 @@ const ADMIN_NAV: NavGroup[] = [
       { label: 'Cảnh báo bất thường', icon: 'warning', page: 'alerts' },
     ],
   },
-  { title: 'Quản lý', icon: 'storefront', items: [{ label: 'Quản lý quán & Chủ quán', icon: 'storefront', page: 'stores' }] },
+  { title: 'Quản lý', icon: 'storefront', items: [{ label: 'Quán & Chủ quán', icon: 'storefront', page: 'stores' }] },
   {
     title: 'Hệ thống',
     icon: 'settings',
@@ -141,6 +142,9 @@ type Props = {
   user: LayoutUser
   onNavigate: (page: AdminPage) => void
   onLogout: () => void
+  /** Tên trang + ghi chú ngắn: hiện trên thanh đầu */
+  title?: string
+  note?: string
   children: ReactNode
 }
 
@@ -155,9 +159,9 @@ function navGroups(role: string) {
 // Nhân viên quầy (STAFF): mọi màn dùng chung khung thu ngân (StaffLayout) → 1 menu trái duy nhất, không đổi giao diện
 export default function AdminLayout(props: Props) {
   if (props.user.role === 'STAFF') {
-    const { page, user, onNavigate, onLogout, children } = props
+    const { page, user, onNavigate, onLogout, title, note, children } = props
     return (
-      <StaffLayout page={page} user={user} onNavigate={onNavigate} onLogout={onLogout}>
+      <StaffLayout page={page} user={user} title={title} note={note} onNavigate={onNavigate} onLogout={onLogout}>
         {children}
       </StaffLayout>
     )
@@ -165,7 +169,7 @@ export default function AdminLayout(props: Props) {
   return <ManagerLayout {...props} />
 }
 
-function ManagerLayout({ page, user, onNavigate, onLogout, children }: Props) {
+function ManagerLayout({ page, user, onNavigate, onLogout, title, note, children }: Props) {
   // Mobile/tablet: sidebar mở dạng ngăn kéo
   const [drawerOpen, setDrawerOpen] = useState(false)
   const brand = useStoreBrand(user.role, user.store ?? null)
@@ -212,9 +216,20 @@ function ManagerLayout({ page, user, onNavigate, onLogout, children }: Props) {
       )}
 
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <Header user={user} onLogout={onLogout} onNavigate={onNavigate} onOpenMenu={() => setDrawerOpen(true)} />
-        <main className="animate-page-in w-full flex-1 px-space-md py-space-lg lg:px-space-lg">{children}</main>
+        <Header page={page} title={title} note={note} user={user} onLogout={onLogout} onNavigate={onNavigate} onOpenMenu={() => setDrawerOpen(true)} />
+        <main className="animate-page-in w-full flex-1 px-space-md py-space-lg lg:px-space-lg">
+          {children}
+        </main>
       </div>
+      <MobileTabs
+        items={[
+          ...(user.role === 'ADMIN'
+            ? ([['Tổng quan', 'grid_view', 'adminDashboard'], ['Cảnh báo', 'warning', 'alerts'], ['Quán', 'storefront', 'stores']] as const)
+            : ([['Tổng quan', 'grid_view', 'dashboard'], ['Hội viên', 'group', 'customers'], ['Quét mã', 'qr_code_scanner', 'counterScan'], ['Chấm công', 'fingerprint', 'shiftBoard']] as const)
+          ).map(([label, icon, p]) => ({ label, icon, active: p === page, main: p === 'counterScan', leaves: true, onSelect: () => onNavigate(p) })),
+          { label: 'Menu', icon: 'menu', onSelect: () => setDrawerOpen(true) },
+        ]}
+      />
     </div>
   )
 }
@@ -308,13 +323,22 @@ function Header({
   onLogout,
   onNavigate,
   onOpenMenu,
+  page,
+  title,
+  note,
 }: {
+  page: AdminPage
+  title?: string
+  note?: string
   user: LayoutUser
   onLogout: () => void
   onNavigate: (page: AdminPage) => void
   onOpenMenu: () => void
 }) {
   const isBoss = user.role === 'BOSS'
+  // Trang chi tiết có tên riêng trong nội dung → thanh đầu chỉ ghi tên mục menu
+  const name = title ?? navGroups(user.role).flatMap((g) => g.items).find((it) => it.page === page)?.label
+  const Name = title ? 'h1' : 'p'
   // Chuông M14 bản quản trị: bấm thông báo → màn liên quan; Boss duyệt / từ chối ngay trong dropdown (TC-M14-08)
   const openNotification = (n: AppNotification) => {
     if (n.referenceType === 'CUSTOMER') return onNavigate('customers')
@@ -335,7 +359,7 @@ function Header({
 
   return (
     <header className="sticky top-0 z-40 box-content flex h-16 items-center [view-transition-name:app-header] pt-[env(safe-area-inset-top)] justify-between gap-space-sm bg-surface/90 px-space-md shadow-[0_1px_0_rgba(255,255,255,0.08),0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl lg:h-20 lg:px-space-lg">
-      <div className="flex max-w-xl flex-1 items-center gap-space-sm">
+      <div className="flex min-w-0 flex-1 items-center gap-space-sm">
         <button
           type="button"
           onClick={onOpenMenu}
@@ -344,18 +368,28 @@ function Header({
         >
           <Icon name="menu" size={22} />
         </button>
-        {/* Tìm nhanh toàn cục ⌘K / Ctrl+K (UC-11) */}
+        {name && (
+          <div key={page} className="g31-title min-w-0">
+            <Name className="truncate text-body-lg leading-tight font-bold tracking-tight text-on-surface lg:text-headline-sm lg:leading-tight">{name}</Name>
+            {note && <p className="truncate text-caption text-on-surface-variant lg:text-body-sm">{note}</p>}
+          </div>
+        )}
+      </div>
+      {/* Tìm nhanh toàn cục ⌘K / Ctrl+K (UC-11). Điện thoại: chỉ còn nút kính lúp, chạm vào thì mở rộng hết thanh đầu */}
+      <div className="g31-find shrink-0 lg:w-64 xl:w-80">
         <GlobalSearch role={user.role} onLogout={onLogout} onNavigate={onNavigate} />
       </div>
       <div className="flex shrink-0 items-center gap-space-sm sm:gap-space-md">
+        {user.role !== 'ADMIN' && (
         <button
           type="button"
           {...COMING_SOON}
-          className="hidden h-10 cursor-pointer items-center gap-space-xs rounded-lg bg-primary-container px-space-md text-body-sm font-semibold text-on-primary shadow-sm transition-colors hover:bg-primary md:flex"
+          className="hidden h-10 cursor-pointer items-center gap-space-xs rounded-lg bg-primary-container px-space-md text-body-sm font-semibold whitespace-nowrap text-on-primary shadow-sm transition-colors hover:bg-primary xl:flex"
         >
           <Icon name="add" size={18} />
           Tạo mới
         </button>
+        )}
         <NotificationBell
           onOpenItem={openNotification}
           onViewAll={() => onNavigate('notifications')}
@@ -379,7 +413,7 @@ function Header({
         />
         <div className="hidden h-8 w-px bg-surface-container-highest sm:block" />
         {/* Vai trò + tên cạnh ảnh đại diện (như chip điểm của khách); điện thoại chỉ còn ảnh */}
-        <span data-testid="header-role" className="hidden h-10 items-center gap-1.5 rounded-full bg-surface-container-low px-space-sm sm:flex">
+        <span data-testid="header-role" className="hidden h-10 items-center gap-1.5 rounded-full bg-surface-container-low px-space-sm xl:flex">
           <span className="max-w-[130px] truncate text-body-sm font-semibold text-on-surface">{user.fullName}</span>
           <span className="rounded bg-surface-container-high px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-primary uppercase">{role.badge}</span>
         </span>

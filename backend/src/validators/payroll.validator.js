@@ -20,6 +20,8 @@ export const wageSchema = z
 export const storeRatesSchema = z
   .object({ eveningRate: rate('Mức ca tối thường'), nightStart: hhmm.optional(), nightEnd: hhmm.optional(), effectiveFrom: day.optional() })
   .strict();
+// Mức tăng ca chung cho mọi nhân viên; null = tính như giờ thường
+export const defaultOvertimeSchema = z.object({ rate: rate('Lương tăng ca').nullable(), effectiveFrom: day.optional() }).strict();
 // Bảng chốt lương tháng (30/12/2026)
 const amount = z.number({ error: 'Nhập số tiền' }).int('Số tiền là số nguyên (đồng)').min(0, 'Số tiền không được âm').max(100_000_000, 'Số tiền tối đa 100.000.000đ').optional();
 export const entrySchema = z

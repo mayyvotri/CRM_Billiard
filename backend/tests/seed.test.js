@@ -496,6 +496,7 @@ describe('Dữ liệu mẫu', () => {
       let res = await get();
       assert.equal(res.status, 200);
       assert.equal(res.body.data.store.current.eveningRate, 25000);
+      assert.equal(res.body.data.overtime.current.rate, 40000);
       const huy = res.body.data.rows.find((r) => r.fullName.startsWith('Đặng Quốc Huy'));
       assert.deepEqual(huy.wage.hourlyRate, 30000);
       assert.equal(huy.wage.nightShift, true);
@@ -511,6 +512,7 @@ describe('Dữ liệu mẫu', () => {
       await runReset({ only: ['payroll'] });
       res = await get();
       assert.equal(res.body.data.store.current, null);
+      assert.equal(res.body.data.overtime.current, null);
       assert.ok(res.body.data.rows.every((r) => r.wage === null && r.pay.advance === 0));
       assert.equal(await mongoose.model('PayrollSheet').countDocuments(), 0);
     });

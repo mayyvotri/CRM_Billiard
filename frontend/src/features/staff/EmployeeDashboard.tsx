@@ -7,6 +7,7 @@ import { getMyWeek } from '../../api/shifts'
 import type { Shift } from '../../api/shifts'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
+import { useSocketEvent } from '../../realtime/useSocketEvent'
 import type { AdminPage } from '../admin/AdminLayout'
 import { Banner } from '../admin/adminUi'
 import { fmtTime, greeting, vnDateKey } from '../customer/format'
@@ -14,6 +15,7 @@ import { CorrectionDialog } from './AttendanceRequests'
 import ClockDialog from './ClockDialog'
 import type { ClockAction } from './ClockDialog'
 import { LatePanel } from './LateArrival'
+import { HoursChart, MonthCalendar, MonthSpark, Ring, TotalChart } from './employeeCharts'
 import ManagerToday from './ManagerToday'
 import { TaskReminder } from './MyTasks'
 import { SignupReminder } from './ShiftSignup'
@@ -47,6 +49,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
   // Đang chờ duyệt vào ca đột xuất: tự tải lại để thấy kết quả
   const waiting = !!today.data?.unscheduled
   const reloadToday = today.reload
+  useSocketEvent('attendance:changed', reloadToday) // có người vào thay mình, đơn đột xuất vừa duyệt…
   useEffect(() => {
     if (!waiting) return
     const t = window.setInterval(reloadToday, 20_000)
@@ -59,13 +62,19 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
   const [fixing, setFixing] = useState<Attendance | null>(null)
   const records = { pendingFix, onFix: setFixing }
   const manager = isShiftManager(user)
+  const [todayKey] = useState(() => vnDateKey(new Date()))
+  const [hello] = useState(() => greeting(new Date()))
 
   const done = (a: Attendance) => {
     setNotice(
       a.status === 'OPEN'
         ? `Đã vào ca lúc ${fmtTime(a.checkInAt)}${a.lateMinutes ? `, trễ ${a.lateMinutes} phút` : ''}.`
         : `Đã tan ca lúc ${fmtTime(a.checkOutAt ?? '')}, tính công ${fmtDuration(a.workedMinutes)}.${
-            a.overtimeMinutes ? ` Phần ngoài giờ ca ${fmtOvertime(a.overtimeMinutes)} đang chờ chủ quán duyệt tăng ca.` : ''
+            a.overtimeMinutes
+              ? ` Đã gửi quản lý duyệt thêm ${fmtOvertime(a.overtimeMinutes)} ở lại.`
+              : a.payUntil && a.checkOutAt && Date.parse(a.checkOutAt) - Date.parse(a.payUntil) >= 60_000
+                ? ` Giờ công tính tới ${fmtTime(a.payUntil)}.`
+                : ''
           }`,
     )
     setClock(null)
@@ -80,9 +89,16 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
     </section>
   )
 
+  const clockPanel = <ClockPanel today={today.data} onClock={(a) => (today.reload(), setClock(a))} manager={manager} wide={manager && page === 'myAttendance'} />
+
   return (
-    <StaffLayout page={page} user={user} onNavigate={onNavigate} onLogout={onLogout}>
-      {page !== 'mySchedule' && <ClockHero name={user.fullName} today={today.data} onClock={setClock} manager={manager} />}
+    <StaffLayout
+      page={page}
+      user={user}
+      title={page === 'employeeDashboard' ? `${hello}, ${user.fullName.trim().split(/\s+/).pop()}` : page === 'myAttendance' ? 'Chấm công' : 'Lịch làm việc'}
+      onNavigate={onNavigate}
+      onLogout={onLogout}
+    >
       {notice && (
         <div role="status" className="animate-slide-down flex items-center justify-between gap-space-sm rounded-xl bg-emerald-500/15 px-space-md py-2.5 text-body-sm text-on-surface">
           {notice}
@@ -93,41 +109,61 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
       )}
       {page !== 'mySchedule' && <Banner msg={today.error ?? history.error} />}
 
+      {manager && page === 'myAttendance' && clockPanel}
       {page === 'employeeDashboard' && manager && (
-        <ManagerToday meId={user.id} onLogout={onLogout} onOpenBoard={() => onNavigate('shiftBoard')}>
-          <MonthKpis data={history.data} manager />
+        <ManagerToday meId={user.id} onLogout={onLogout} onOpenBoard={() => onNavigate('shiftBoard')} clock={clockPanel}>
+          <MonthKpis data={history.data} manager month={month} today={todayKey} />
           {recent}
         </ManagerToday>
       )}
       {page === 'employeeDashboard' && !manager && (
         <>
-          <SignupReminder onLogout={onLogout} onOpen={() => onNavigate('shiftSignup')} />
-          <TaskReminder onLogout={onLogout} onOpen={() => onNavigate('myTasks')} />
-          <LatePanel onLogout={onLogout} />
-          <MonthKpis data={history.data} manager={false} />
-          <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-2">
-            <WeekSchedule userId={user.id} onLogout={onLogout} />
+          <div className="flex flex-col gap-space-md">
+            <MonthKpis data={history.data} manager={false} month={month} today={todayKey} />
+            <div className="grid grid-cols-1 gap-space-md max-xl:order-first xl:grid-cols-[2fr_1fr]">
+              <div className="flex min-w-0 max-xl:order-last [&>*]:flex-1">
+                <HoursCard month={month} items={history.data?.items ?? []} today={todayKey} onLogout={onLogout} onOpen={() => onNavigate('myAttendance')} />
+              </div>
+              {clockPanel}
+            </div>
+          </div>
+          <WeekSchedule userId={user.id} onLogout={onLogout} />
+          <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-[3fr_2fr]">
             {recent}
+            <div className="flex flex-col gap-space-md empty:hidden">
+              <TaskReminder onLogout={onLogout} onOpen={() => onNavigate('myTasks')} />
+              <SignupReminder onLogout={onLogout} onOpen={() => onNavigate('shiftSignup')} />
+              <LatePanel onLogout={onLogout} limit={3} />
+            </div>
           </div>
         </>
       )}
       {page === 'myAttendance' && (
         <>
           <Stepper label={`Tháng ${month.slice(5)}/${month.slice(0, 4)}`} unit="tháng" onStep={(n) => setMonth((m) => addMonths(m, n))} />
-          <MonthKpis data={history.data} manager={manager} />
+          <MonthKpis data={history.data} manager={manager} month={month} today={todayKey} />
+          <div className={`grid grid-cols-1 items-start gap-space-md ${manager ? '' : 'xl:grid-cols-[2fr_1fr]'}`}>
+            <section aria-label="Bảng công tháng" className={`${cardCls} max-xl:order-last`}>
+              <CardHead title="Bảng công tháng" />
+              <MonthCalendar month={month} items={history.data?.items ?? []} today={todayKey} />
+            </section>
+            {!manager && clockPanel}
+          </div>
           <section aria-label="Lịch sử chấm công" className={cardCls}>
             <CardHead title="Lịch sử chấm công" />
             <Records items={history.data?.items ?? null} failed={!!history.error} {...records} />
           </section>
         </>
       )}
-      {page === 'mySchedule' && <LatePanel onLogout={onLogout} />}
       {page === 'mySchedule' && <WeekSchedule userId={user.id} onLogout={onLogout} onSignup={() => onNavigate('shiftSignup')} />}
+      {page === 'mySchedule' && <LatePanel onLogout={onLogout} />}
 
       {clock && (
         <ClockDialog
           action={clock}
           manager={manager}
+          today={today.data}
+          onStale={today.reload}
           onClose={() => setClock(null)}
           onDone={done}
           onRequested={() => {
@@ -156,7 +192,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
 
 // ---------------- Khối chấm công ----------------
 
-function ClockHero({ name, today, onClock, manager = false }: { name: string; today: MyToday | null; onClock: (a: ClockAction) => void; manager?: boolean }) {
+function ClockPanel({ today, onClock, manager = false, wide = false }: { today: MyToday | null; onClock: (a: ClockAction) => void; manager?: boolean; wide?: boolean }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 30_000)
@@ -170,70 +206,144 @@ function ClockHero({ name, today, onClock, manager = false }: { name: string; to
   // Quản lý vào ca lúc nào cũng được (máy chủ trả canCheckIn). Nhân viên: chỉ người có ca mới vào ca được, từ 30 phút trước giờ bắt đầu (máy chủ kiểm tra lại)
   const canCheckIn = !!today && (today.canCheckIn || (!!next && now >= Date.parse(next.checkInFrom)))
   const action: ClockAction = current ? 'OUT' : canCheckIn ? 'IN' : 'UNSCHEDULED'
+  // Thanh giờ: đang làm = đi được bao nhiêu phần của ca; chưa vào = đếm ngược 3 tiếng cuối trước giờ ca
+  const endAt = current?.plannedEndAt ? Date.parse(current.plannedEndAt) : null
+  const startIn = next ? Math.floor((Date.parse(next.startAt) - now) / 60_000) : null
+  const soon = !current && startIn !== null && startIn > 0 && startIn < 1440
+  const value = current ? (endAt ? (now - Date.parse(current.checkInAt)) / Math.max(1, endAt - Date.parse(current.checkInAt)) : 1) : soon ? 1 - startIn / 180 : 0
+  const pct = Math.min(1, Math.max(0, value)) * 100
+  const big = current ? fmtDuration(worked) : soon ? fmtDuration(startIn) : fmtTime(new Date(now).toISOString())
+  const small = current ? 'đã làm' : soon ? 'nữa tới ca' : 'bây giờ'
+  const title = current ? (current.shiftName ?? 'Ngoài lịch') : waiting ? 'Chờ quản lý duyệt' : next ? next.name : manager ? 'Quản lý ca' : 'Chưa có ca'
+  const label = action === 'OUT' ? 'Tan ca' : action === 'IN' ? 'Vào ca' : 'Xin vào ca đột xuất'
   return (
-    <section aria-label="Chấm công hôm nay" className="relative overflow-hidden rounded-[24px] bg-gradient-to-r from-[#4f46e5] via-[#6366f1] to-[#8b5cf6] p-space-lg text-white shadow-lg lg:p-space-xl">
-      <div aria-hidden="true" className="pointer-events-none absolute -top-20 -right-16 h-80 w-80 rounded-full bg-white/10 blur-3xl" />
-      <div className="relative z-10 flex flex-col gap-space-lg md:flex-row md:items-center md:justify-between">
-        <div className="space-y-space-xs">
-          {manager && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-caption font-semibold text-white">
-              <Icon name="manage_history" size={14} /> Quản lý ca
-            </span>
-          )}
-          <h1 className="text-headline-xl-mobile tracking-tight text-white lg:text-headline-xl">
-            {greeting(new Date(now))}, {name.trim().split(/\s+/).pop()}
-          </h1>
-          <p className="text-body-regular text-white/90">
-            {!today
-              ? 'Đang tải…'
-              : current
-                ? `Đang làm từ ${fmtTime(current.checkInAt)}${current.shiftName ? ` · ${current.shiftName}` : ' · Ngoài lịch'} · đã được ${fmtDuration(worked)}`
-                : waiting
-                  ? `Đã xin vào ca đột xuất lúc ${fmtTime(waiting.requestedAt)}, đang chờ quản lý duyệt. Duyệt xong giờ công tính từ lúc gửi.`
-                  : next && nextDay
-                  ? `Ca sắp tới: ${next.name}, ${nextDay === vnDateKey(new Date(now)) ? 'hôm nay' : `${weekdayOf(nextDay)} ${dayMonth(nextDay)}`} ${fmtRange(next.startAt, next.endAt)}${canCheckIn ? '' : `. Vào ca được từ ${fmtTime(next.checkInFrom)}`}`
+    <section aria-label="Chấm công hôm nay" className={`flex min-w-0 flex-col gap-space-md ${wide ? 'lg:flex-row lg:[&>*]:flex-1' : ''}`}>
+      <div className={`${cardCls} flex-1`}>
+        <div className="flex items-center gap-space-md">
+          <Ring value={value} className="h-24 w-24">
+            <span className="text-body-lg leading-tight font-bold tabular-nums">{big}</span>
+            <span className="text-[11px] leading-tight text-on-surface-variant">{small}</span>
+          </Ring>
+          <div className="min-w-0">
+            <h2 className="text-headline-sm text-on-surface">{title}</h2>
+            <p className="text-body-sm text-on-surface-variant">
+              {current ? `${fmtTime(current.checkInAt)} – ${endAt ? fmtTime(current.plannedEndAt!) : 'hết khách'}` : next && !waiting ? fmtRange(next.startAt, next.endAt) : ''}
+            </p>
+          </div>
+        </div>
+        <p className="mt-space-md text-body-sm text-on-surface">
+          {!today
+            ? 'Đang tải…'
+            : current
+              ? `Vào ca lúc ${fmtTime(current.checkInAt)}${today.relievedBy ? `. ${today.relievedBy} đã vào thay bạn, bàn giao xong hãy bấm "Tan ca"` : ''}`
+              : waiting
+                ? `Đã xin vào ca đột xuất lúc ${fmtTime(waiting.requestedAt)}, đang chờ quản lý duyệt. Duyệt xong giờ công tính từ lúc gửi.`
+                : next && nextDay
+                  ? `Ca sắp tới: ${nextDay === vnDateKey(new Date(now)) ? 'hôm nay' : `${weekdayOf(nextDay)} ${dayMonth(nextDay)}`}${canCheckIn ? '' : `. Vào ca được từ ${fmtTime(next.checkInFrom)}`}`
                   : manager
                     ? 'Bấm "Vào ca" khi bắt đầu làm và "Tan ca" khi về. Giờ công tính theo giờ thật.'
                     : 'Bạn chưa có ca nào sắp tới nên chưa vào ca được.'}
-          </p>
-        </div>
-        {today && !waiting && (
-          <button
-            type="button"
-            onClick={() => onClock(action)}
-            className="flex shrink-0 cursor-pointer items-center justify-center gap-space-sm rounded-xl bg-white px-space-xl py-3.5 text-body-semibold text-[#4338ca] shadow-lg transition-transform hover:scale-[1.02]"
-          >
-            <Icon name={action === 'OUT' ? 'logout' : action === 'IN' ? 'login' : 'add_alert'} size={22} />
-            {action === 'OUT' ? 'Tan ca' : action === 'IN' ? 'Vào ca' : 'Xin vào ca đột xuất'}
-          </button>
-        )}
+        </p>
       </div>
+      {today && !waiting && (
+        <div className={cardCls}>
+          <div aria-hidden="true" className="relative mb-space-sm h-1.5 rounded-full bg-white/15">
+            <i className="absolute inset-y-0 left-0 rounded-full bg-[#e8704a] transition-[width] duration-700" style={{ width: `${pct}%` }} />
+            <i className="absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow transition-[left] duration-700" style={{ left: `${pct}%` }} />
+          </div>
+          <button type="button" onClick={() => onClock(action)} className="group mx-auto flex cursor-pointer flex-col items-center gap-2 pt-1 text-body-semibold text-on-surface">
+            <span className="grid h-16 w-16 place-items-center rounded-full bg-white shadow-lg transition-transform group-hover:scale-105 group-active:scale-90">
+              <Icon name={action === 'OUT' ? 'logout' : action === 'IN' ? 'fingerprint' : 'add_alert'} size={28} />
+            </span>
+            {label}
+          </button>
+        </div>
+      )}
     </section>
   )
 }
 
-function MonthKpis({ data, manager }: { data: MyMonth | null; manager: boolean }) {
-  const s = data?.summary
-  const cards: [string, string, string, string][] = [
-    ['Ngày công', 'event_available', s ? String(s.workDays) : '–', 'ngày'],
-    ['Tổng giờ làm', 'schedule', s ? fmtDuration(s.workedMinutes) : '–', ''],
-    // Quản lý không có giờ ca nên không tính trễ
-    ...(manager ? [] : [['Đi trễ', 'running_with_errors', s ? String(s.lateCount) : '–', s?.lateMinutes ? `lần · ${s.lateMinutes} phút` : 'lần'] as [string, string, string, string]]),
-    ['Quên chấm tan ca', 'notification_important', s ? String(s.missingCount) : '–', 'lần'],
-  ]
+// Biểu đồ lớn trên Dashboard: tổng giờ cộng dồn so với tháng trước, hoặc từng ngày
+function HoursCard({ month, items, today, onLogout, onOpen }: { month: string; items: Attendance[]; today: string; onLogout: () => void; onOpen: () => void }) {
+  const [daily, setDaily] = useState(false)
+  const before = addMonths(month, -1)
+  const prev = useLoad(before, (s) => getMyMonth(before, s), onLogout)
   return (
-    <section aria-label="Tổng hợp công trong tháng" className={`stagger grid grid-cols-2 gap-space-md ${manager ? 'xl:grid-cols-3' : 'xl:grid-cols-4'}`}>
-      {cards.map(([label, icon, value, unit]) => (
-        <div key={label} aria-label={label} className="card-hover rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
-          <div className="flex items-start justify-between gap-space-xs">
-            <span className="text-body-sm font-medium text-on-surface-variant">{label}</span>
-            <Icon name={icon} size={22} className="text-primary" />
-          </div>
-          <p className="pt-space-sm">
-            <span className="text-kpi-number text-on-surface">{value}</span> <span className="text-body-sm text-on-surface-variant">{unit}</span>
-          </p>
+    <section aria-label="Giờ làm trong tháng" className={`${cardCls} flex min-w-0 flex-col`}>
+      <div className="mb-space-md flex flex-wrap items-center gap-space-sm">
+        <span aria-hidden="true" className="grid h-10 w-10 place-items-center rounded-xl bg-white/10">
+          <Icon name="trending_up" size={20} />
+        </span>
+        <div className="mr-auto">
+          <h2 className="text-body-lg font-semibold text-on-surface">Giờ làm tháng {month.slice(5)}</h2>
+          <button type="button" onClick={onOpen} className="cursor-pointer text-caption text-on-surface-variant hover:underline">
+            Xem bảng công
+          </button>
         </div>
-      ))}
+        <div role="group" aria-label="Kiểu xem giờ làm" className="flex rounded-full bg-white/10 p-1">
+          {(['Cộng dồn', 'Từng ngày'] as const).map((t, i) => (
+            <button key={t} type="button" aria-pressed={daily === !!i} onClick={() => setDaily(!!i)} className={`cursor-pointer rounded-full px-3 py-1.5 text-caption font-semibold ${daily === !!i ? 'bg-white/20 text-on-surface' : 'text-on-surface-variant'}`}>
+              {t}
+            </button>
+          ))}
+        </div>
+      </div>
+      {daily ? <HoursChart month={month} items={items} today={today} /> : <TotalChart month={month} items={items} prev={prev.data ? { month: before, items: prev.data.items } : null} today={today} />}
+    </section>
+  )
+}
+
+function MonthKpis({ data, manager, month, today }: { data: MyMonth | null; manager: boolean; month: string; today: string }) {
+  const s = data?.summary
+  const spark = { month, items: data?.items ?? [], today }
+  const onTime = s && s.workDays ? Math.max(0, 1 - s.lateCount / s.workDays) : 0
+  const cell = 'card-hover flex min-h-32 flex-col justify-between rounded-2xl bg-surface-container-lowest p-space-md shadow-sm'
+  const head = (label: string, icon: string) => (
+    <span className="flex items-center gap-1.5 text-body-sm font-medium text-on-surface">
+      <Icon name={icon} size={17} className="text-on-surface-variant" /> {label}
+    </span>
+  )
+  const big = 'text-[28px] leading-none font-bold tracking-tight tabular-nums text-on-surface lg:text-[32px]'
+  return (
+    <section aria-label="Tổng hợp công trong tháng" className={`grid grid-cols-2 gap-space-md ${manager ? 'xl:grid-cols-3' : 'xl:grid-cols-4'}`}>
+      <div aria-label="Ngày công" className={cell}>
+        {head('Ngày công', 'event_available')}
+        <div className="flex items-end justify-between gap-1">
+          <p className="whitespace-nowrap">
+            <span className={big}>{s ? s.workDays : '–'}</span> <span className="text-body-sm text-on-surface-variant">ngày</span>
+          </p>
+          <span className="max-sm:hidden"><MonthSpark {...spark} kind="days" color="#f08a63" /></span>
+        </div>
+      </div>
+      <div aria-label="Tổng giờ làm" className={cell}>
+        {head('Tổng giờ làm', 'schedule')}
+        <div className="flex items-end justify-between gap-1">
+          <p className={big}>{s ? fmtDuration(s.workedMinutes) : '–'}</p>
+          <span className="max-sm:hidden"><MonthSpark {...spark} kind="hours" color="#6fb1ea" /></span>
+        </div>
+      </div>
+      {/* Quản lý không có giờ ca nên không tính trễ */}
+      {!manager && (
+        <div aria-label="Đi trễ" className={cell}>
+          {head('Đi trễ', 'running_with_errors')}
+          <div className="flex items-center gap-space-sm">
+            <Ring value={onTime} className="h-16 w-16 lg:h-18 lg:w-18">
+              <span className="text-body-sm font-bold">{s?.workDays ? `${Math.round(onTime * 100)}%` : '–'}</span>
+            </Ring>
+            <p className="text-caption text-on-surface">
+              <b>{s ? s.lateCount : '–'}</b> {s?.lateMinutes ? `lần · ${s.lateMinutes} phút` : 'lần'}
+              <span className="block text-on-surface-variant max-sm:hidden">còn lại đúng giờ</span>
+            </p>
+          </div>
+        </div>
+      )}
+      <div aria-label="Quên chấm tan ca" className={cell}>
+        {head('Quên tan ca', 'notification_important')}
+        <p>
+          <span className={big}>{s ? s.missingCount : '–'}</span> <span className="text-body-sm text-on-surface-variant">lần</span>
+          <span className="block pt-1 text-caption text-on-surface-variant">{!s ? '' : s.missingCount ? 'Gửi sửa công để được tính giờ' : 'Không có lượt nào'}</span>
+        </p>
+      </div>
     </section>
   )
 }
@@ -269,7 +379,9 @@ function Records({ items, failed, pendingFix, onFix }: RecordsProps) {
     <ul className="divide-y divide-surface-container">
       {items.map((a) => (
         <li key={a.id} className="flex flex-wrap items-center justify-between gap-space-sm py-space-sm">
-          <div>
+          <div className="flex min-w-0 items-center gap-space-sm">
+            <span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/10 text-body-lg font-bold text-on-surface">{a.workDate.slice(8)}</span>
+            <div className="min-w-0">
             <p className="text-body-sm font-semibold text-on-surface">
               {weekdayOf(a.workDate)}, {dayMonth(a.workDate)} · {a.shiftName ?? 'Ngoài lịch'}
             </p>
@@ -277,6 +389,7 @@ function Records({ items, failed, pendingFix, onFix }: RecordsProps) {
               Vào {fmtTime(a.checkInAt)}
               {a.checkOutAt ? ` · Ra ${fmtTime(a.checkOutAt)} · ${fmtDuration(a.workedMinutes)}` : ''}
             </p>
+            </div>
           </div>
           <div className="flex flex-wrap gap-1">
             {a.status === 'OPEN' && <Tag tone="ok">Đang làm</Tag>}
@@ -308,7 +421,7 @@ function Records({ items, failed, pendingFix, onFix }: RecordsProps) {
 function Stepper({ label, unit, onStep }: { label: string; unit: string; onStep: (n: number) => void }) {
   const btn = 'flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high'
   return (
-    <div className="flex items-center gap-space-sm">
+    <div className="on-photo flex items-center gap-space-sm">
       <button type="button" aria-label={`Xem ${unit} trước`} onClick={() => onStep(-1)} className={btn}>
         <Icon name="chevron_left" size={20} />
       </button>
@@ -334,14 +447,12 @@ function toGridShift(s: Shift, userId: string) {
 function WeekSchedule({ userId, onLogout, onSignup }: { userId: string; onLogout: () => void; onSignup?: () => void }) {
   const [monday, setMonday] = useState(() => mondayOf(vnDateKey(new Date())))
   const { data, error, reload } = useLoad(monday, (s) => getMyWeek(monday, s), onLogout)
-  const heading = !!onSignup
-  const Title = heading ? 'h1' : 'h2'
   return (
     <section aria-label="Lịch làm việc" className={cardCls}>
       <div className="mb-space-md flex flex-wrap items-center justify-between gap-space-sm">
         <div>
-          <Title className={heading ? 'text-headline-lg text-on-surface' : 'text-headline-sm text-on-surface'}>Lịch làm việc</Title>
-          {data && <p className="text-caption text-on-surface-variant">Cả tuần: {fmtDuration(data.totalMinutes)}</p>}
+          <h2 className="text-headline-sm text-on-surface">{onSignup ? 'Cả tuần' : 'Lịch làm việc'}</h2>
+          {data && <p className="text-caption text-on-surface-variant">Tổng giờ xếp: {fmtDuration(data.totalMinutes)}</p>}
         </div>
         <Stepper label={`${dayMonth(monday)} – ${dayMonth(addDays(monday, 6))}`} unit="tuần" onStep={(n) => setMonday((m) => addDays(m, n * 7))} />
       </div>
@@ -367,23 +478,29 @@ function WeekSchedule({ userId, onLogout, onSignup }: { userId: string; onLogout
         </SwapArea>
       )}
       {data && !onSignup && (
-        <ul className="space-y-1">
+        <ul className="stagger grid gap-2 lg:grid-cols-7">
           {data.days.map((d) => (
-            <li key={d.date} aria-label={`${weekdayOf(d.date)} ${dayMonth(d.date)}`} className={`flex gap-space-md rounded-xl p-space-sm ${d.isToday ? 'bg-primary-container/20' : ''}`}>
-              <div className="w-20 shrink-0">
-                <p className={`text-body-sm font-semibold ${d.isToday ? 'text-primary' : 'text-on-surface'}`}>{d.isToday ? 'Hôm nay' : weekdayOf(d.date)}</p>
-                <p className="text-caption text-on-surface-variant">{dayMonth(d.date)}</p>
+            <li
+              key={d.date}
+              aria-label={`${weekdayOf(d.date)} ${dayMonth(d.date)}`}
+              className={`flex gap-space-md rounded-2xl p-space-sm lg:min-h-36 lg:flex-col lg:gap-space-sm ${d.isToday ? 'bg-gradient-to-b from-[#a8482a] to-[#7d3420] shadow-lg' : d.shifts.length ? 'bg-white/10' : 'bg-white/[0.04]'}`}
+            >
+              <div className="flex w-20 shrink-0 flex-col lg:w-auto lg:flex-row lg:items-baseline lg:justify-between">
+                <p className={`text-body-sm font-semibold ${d.isToday ? 'text-white' : 'text-on-surface'}`}>{d.isToday ? 'Hôm nay' : weekdayOf(d.date)}</p>
+                <p className={`text-caption ${d.isToday ? 'text-white/90' : 'text-on-surface-variant'}`}>{dayMonth(d.date)}</p>
               </div>
-              <div className="min-w-0 flex-1 space-y-space-xs">
+              <div className="min-w-0 flex-1 space-y-space-sm">
                 {d.shifts.length === 0 && <p className="text-body-sm text-on-surface-variant">Nghỉ</p>}
                 {d.shifts.map((s) => {
                   const mates = s.staff.filter((x) => x.id !== userId && x.fullName).map((x) => x.fullName)
                   return (
                     <div key={s.id}>
                       <p className="text-body-sm font-semibold text-on-surface">
-                        {fmtRange(s.plannedStartAt ?? s.startAt, s.plannedEndAt)} · {s.name}
+                        <span className="whitespace-nowrap">{fmtRange(s.plannedStartAt ?? s.startAt, s.plannedEndAt)}</span>
+                        <span className="lg:sr-only"> · </span>
+                        <span className="lg:block lg:font-normal">{s.name}</span>
                       </p>
-                      <p className="text-caption text-on-surface-variant">{mates.length ? `Cùng ca: ${mates.join(', ')}` : 'Làm một mình'}</p>
+                      <p className={`text-caption ${d.isToday ? 'text-white/90' : 'text-on-surface-variant'}`}>{mates.length ? `Cùng ca: ${mates.join(', ')}` : 'Làm một mình'}</p>
                     </div>
                   )
                 })}

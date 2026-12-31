@@ -5,9 +5,8 @@ import { getSavedSession } from '../../api/client'
 import type { MyCustomer } from '../../api/me'
 import { listMyStores } from '../../api/stores'
 import { Icon } from '../../components/Icon'
-import { COMING_SOON, fmtPoints, greeting, tierLabel } from './format'
-import { getMyTier } from '../../api/tiers'
-import type { MyTier } from '../../api/tiers'
+import MobileTabs from '../../components/MobileTabs'
+import { COMING_SOON, fmtPoints, greeting } from './format'
 import AccountMenu from './AccountMenu'
 import NotificationBell from './NotificationBell'
 import CustomerRail from './CustomerRail'
@@ -75,6 +74,15 @@ export default function CustomerLayout({ page, customer, onNavigate, onLogout, c
       <main className="animate-page-in mx-auto w-full max-w-[1360px] flex-1 px-space-md py-space-lg lg:px-space-lg">{children}</main>
       <Footer />
       </div>
+      <MobileTabs
+        items={[
+          { label: 'Trang chủ', icon: 'home', active: page === 'home', leaves: true, onSelect: () => onNavigate('home') },
+          { label: 'Ví điểm', icon: 'account_balance_wallet', active: page === 'wallet', leaves: true, onSelect: () => onNavigate('wallet') },
+          { label: 'Voucher', icon: 'confirmation_number', active: page === 'vouchers', main: true, leaves: true, onSelect: () => onNavigate('vouchers') },
+          { label: 'Đổi quà', icon: 'redeem', active: page === 'rewards', leaves: true, onSelect: () => onNavigate('rewards') },
+          { label: 'Đặt bàn', icon: 'table_restaurant', onSelect: () => setComingSoon('Đặt bàn') },
+        ]}
+      />
       {comingSoon && <ComingSoonModal feature={comingSoon} onClose={() => setComingSoon(null)} />}
     </div>
   )
@@ -89,6 +97,16 @@ const NAV_ITEMS: { label: string; icon: string; page?: CustomerPage; popup?: boo
   { label: 'Đặt bàn', icon: 'table_restaurant', popup: true },
   { label: 'Hỗ trợ', icon: 'support_agent' },
 ]
+
+// Tiêu đề + ghi chú ngắn trên thanh đầu của từng màn (Trang chủ dùng lời chào)
+const TITLES: Record<Exclude<CustomerPage, 'home'>, [string, string]> = {
+  wallet: ['Ví điểm & Tích lũy', 'Số dư và lịch sử điểm của bạn'],
+  vouchers: ['Săn Voucher', 'Giờ vàng, ưu đãi và voucher của bạn'],
+  'my-vouchers': ['Săn Voucher', 'Giờ vàng, ưu đãi và voucher của bạn'],
+  rewards: ['Đổi quà & Dịch vụ', 'Dùng điểm đổi quà, nhận tại quầy'],
+  notifications: ['Trung tâm thông báo', 'Điểm, voucher, quà và ưu đãi mới'],
+  profile: ['Hồ sơ cá nhân', 'Họ tên, số điện thoại và địa chỉ của bạn'],
+}
 
 function Header({
   page,
@@ -110,20 +128,19 @@ function Header({
   return (
     <header className="sticky top-0 z-40 bg-surface/90 [view-transition-name:app-header] pt-[env(safe-area-inset-top)] shadow-[0_1px_0_rgba(255,255,255,0.08),0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-space-sm px-space-md lg:h-20 lg:px-space-lg">
-        {/* Màn rộng: logo đã nằm trên menu dọc → chỗ này hiện lời chào + hạng thẻ */}
-        {/* Trang chủ đã có lời chào trong banner → không lặp lại ở header */}
-        {customer && page !== 'home' ? <HeaderGreeting customer={customer} /> : <span className="hidden xl:block" />}
-        <div className="flex shrink-0 items-center gap-space-sm xl:hidden">
-          <StoreLogo brand={brand} />
-          <div className="flex min-w-0 flex-col">
-            <div className="flex items-center gap-space-xs">
-              <span className="max-w-[180px] truncate text-headline-sm font-bold tracking-tight text-primary uppercase sm:max-w-[260px]" title={brand?.name ?? 'Điểm Hẹn'}>
-                {brand?.name ?? 'ĐIỂM HẸN'}
-              </span>
-              <span className="hidden rounded-full bg-secondary-fixed px-space-xs py-0.5 text-label-badge leading-none text-on-secondary-fixed sm:inline">
-                CLUB VIP
-              </span>
-            </div>
+        <div className="flex min-w-0 flex-1 items-center gap-space-sm lg:flex-none">
+          {/* Màn rộng: logo đã nằm trên menu dọc */}
+          <div className="shrink-0 xl:hidden">
+            <StoreLogo brand={brand} />
+          </div>
+          <div className="min-w-0">
+            <h1 className="truncate text-body-semibold font-bold text-on-surface sm:text-headline-sm">
+              {page !== 'home' ? TITLES[page][0] : customer ? greeting() : 'Trang chủ'}
+              {/* Điện thoại không đủ chỗ cho cả tên (tên đã có trên thẻ hội viên ngay dưới) → chỉ trình đọc màn hình đọc */}
+              {page === 'home' && customer && <span className="max-sm:sr-only">, {customer.fullName}</span>}
+              {page === 'home' && customer && <span aria-hidden="true"> 👋</span>}
+            </h1>
+            <p className="truncate text-caption text-on-surface-variant">{page === 'home' ? `Chào mừng đến ${brand?.name ?? 'Điểm Hẹn'}` : TITLES[page][1]}</p>
           </div>
         </div>
 
@@ -135,15 +152,15 @@ function Header({
           <StoreSwitcher />
           <NotificationBell onNavigate={onNavigate} />
           {customer && (
-            // Số điểm hiện sẵn cạnh ảnh đại diện (điện thoại: chỉ icon + số)
+            // Số điểm cạnh ảnh đại diện (điện thoại ẩn, vì trong trang đã có số to)
             <span
               data-testid="header-points"
               title="Điểm hiện có"
-              className="flex h-10 items-center gap-1 rounded-full bg-surface-container-low px-space-sm text-body-sm-medium font-semibold text-secondary"
+              className="hidden h-10 items-center gap-1 rounded-full bg-surface-container-low px-space-sm sm:flex text-body-sm-medium font-semibold text-secondary"
             >
               <Icon name="stars" size={16} />
               {fmtPoints(customer.pointBalance)}
-              <span className="hidden sm:inline">{' điểm'}</span>
+              {' điểm'}
             </span>
           )}
           {customer ? (
@@ -170,7 +187,7 @@ function Header({
         </div>
       </div>
       {/* Mobile/tablet: menu ngang cuộn được (desktop dùng menu ở trên) */}
-      <nav aria-label="Menu di động" className="flex gap-space-xs overflow-x-auto px-space-md pb-space-sm xl:hidden">
+      <nav aria-label="Menu di động" className="hidden gap-space-xs overflow-x-auto px-space-md pb-space-sm lg:flex xl:hidden">
         {NAV_ITEMS.filter((i) => i.page || i.popup).map((item) => {
           const target = item.page
           const current = target === page
@@ -290,61 +307,6 @@ function HeaderBilliards() {
           <circle cx="250" cy="22" r="6" fill="url(#hdr-shine)" />
         </g>
       </svg>
-    </div>
-  )
-}
-
-// Lời chào theo giờ Việt Nam + hạng thẻ + thanh tiến độ lên hạng thu nhỏ (chỉ màn ≥ xl).
-// Tiến độ đọc /me/tier; chưa tải được thì chỉ hiện hạng của hồ sơ.
-function HeaderGreeting({ customer }: { customer: MyCustomer }) {
-  const [tier, setTier] = useState<MyTier | null>(null)
-  useEffect(() => {
-    const ctrl = new AbortController()
-    getMyTier(ctrl.signal)
-      .then(setTier)
-      .catch(() => setTier(null))
-    return () => ctrl.abort()
-  }, [])
-  const next = tier?.next ?? null
-  const pct =
-    tier && next
-      ? Math.max(0, Math.min(100, Math.round(((tier.tierPoints - tier.current.minPoints) / (next.minPoints - tier.current.minPoints)) * 100)))
-      : 100
-  return (
-    <div data-testid="header-greeting" className="hidden min-w-0 flex-col gap-1 xl:flex">
-      <p className="truncate text-body-semibold text-on-surface">
-        {greeting()}, {customer.fullName} <span aria-hidden="true">👋</span>
-      </p>
-      <div className="flex items-center gap-2 text-caption text-on-surface-variant">
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-secondary-container px-2 py-0.5 text-label-badge leading-none text-on-secondary-container">
-          <Icon name="workspace_premium" size={13} filled />
-          {tierLabel(tier?.current.code ?? customer.customerTier)}
-        </span>
-        {tier && (
-          <>
-            <div
-              role="progressbar"
-              aria-label="Tiến độ lên hạng"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={pct}
-              className="cust-wave-track w-28 shrink-0"
-              style={{ height: 6 }}
-            >
-              <div className="cust-wave-fill" style={{ width: `${pct}%` }} />
-            </div>
-            <span className="truncate">
-              {next ? (
-                <>
-                  Còn <strong className="text-on-surface tabular-nums">{fmtPoints(tier.pointsToNext)}</strong> điểm lên {tierLabel(next.code)}
-                </>
-              ) : (
-                'Hạng cao nhất'
-              )}
-            </span>
-          </>
-        )}
-      </div>
     </div>
   )
 }

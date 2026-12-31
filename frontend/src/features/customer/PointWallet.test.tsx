@@ -97,7 +97,7 @@ describe('PointWallet (M10: GET /me/points/summary + /me/points/transactions)', 
     const { user } = setup()
     expect(screen.getByRole('status', { name: 'Đang tải ví điểm' })).toBeInTheDocument()
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Ví Điểm Thưởng & Lịch Sử Tích Lũy' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Ví điểm & Tích lũy' })).toBeInTheDocument()
     expect(screen.getByTestId('wallet-balance')).toHaveTextContent('150')
     expect(screen.getByText('Hạng thẻ Member')).toBeInTheDocument()
     expect(screen.getByText('Đang hoạt động')).toBeInTheDocument()
@@ -105,8 +105,6 @@ describe('PointWallet (M10: GET /me/points/summary + /me/points/transactions)', 
     // Menu tài khoản (ảnh đại diện trên header): tên + mã hội viên · điểm
     await user.click(screen.getByRole('button', { name: 'Mở menu tài khoản' }))
     expect(screen.getByRole('menu', { name: 'Tài khoản' })).toHaveTextContent('KH000001 · 150 điểm')
-    // Màn khác Trang chủ: header có lời chào theo giờ + tên khách (màn rộng)
-    expect(screen.getByTestId('header-greeting')).toHaveTextContent(/Chào buổi (sáng|trưa|chiều|tối), /)
     expect(within(screen.getByRole('navigation', { name: 'Menu chính' })).getByRole('button', { name: 'Ví điểm & Tích lũy' })).toHaveAttribute('aria-current',
       'page',
     )
@@ -148,7 +146,7 @@ describe('PointWallet (M10: GET /me/points/summary + /me/points/transactions)', 
     expect(screen.queryByText(/hết hạn/)).not.toBeInTheDocument()
     expect(screen.queryByText(/VNĐ|10\.000đ/)).not.toBeInTheDocument()
     expect(screen.queryByText(/\d đ$/)).not.toBeInTheDocument()
-    expect(screen.getByText(/Tỷ lệ quy đổi/)).toHaveTextContent('Tỷ lệ quy đổi: —')
+    expect(screen.queryByText(/Tỷ lệ quy đổi/)).not.toBeInTheDocument()
   })
 
   it.each([
@@ -272,7 +270,7 @@ describe('PointWallet (M10: GET /me/points/summary + /me/points/transactions)', 
     const { user } = setup()
     await screen.findByTestId('wallet-balance')
 
-    await user.click(screen.getByRole('button', { name: 'Biểu phí & Quy chế' }))
+    await user.click(screen.getByRole('button', { name: 'Quy tắc tích lũy' }))
     const dialog = screen.getByRole('dialog', { name: 'Quy Chế Tích & Tiêu Điểm' })
     expect(dialog).toHaveTextContent('Quán chưa công bố quy chế tích & tiêu điểm.')
     await user.click(within(dialog).getByRole('button', { name: 'Đã hiểu quy chế' }))
@@ -283,11 +281,12 @@ describe('PointWallet (M10: GET /me/points/summary + /me/points/transactions)', 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('chức năng chưa làm (xuất Excel, đổi voucher) gắn "Sắp ra mắt"; menu Trang chủ chuyển màn', async () => {
+  it('chức năng chưa làm (xuất Excel) gắn "Sắp ra mắt"; "Săn voucher" mở màn Săn Voucher; menu Trang chủ chuyển màn', async () => {
     const { onNavigate, user } = setup()
     await screen.findByTestId('wallet-balance')
     expect(screen.getByRole('button', { name: 'Xuất sao kê Excel' })).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByRole('button', { name: 'Đổi Voucher Ngay' })).toHaveAttribute('title', 'Sắp ra mắt')
+    await user.click(within(screen.getByRole('region', { name: 'Số dư điểm' })).getByRole('button', { name: 'Săn voucher' }))
+    expect(onNavigate).toHaveBeenCalledWith('vouchers')
 
     await user.click(within(screen.getByRole('navigation', { name: 'Menu chính' })).getByRole('button', { name: 'Trang chủ' }))
     expect(onNavigate).toHaveBeenCalledWith('home')

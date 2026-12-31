@@ -99,7 +99,7 @@ describe('NotificationCenter (M14 Trung tâm thông báo)', () => {
   it('hiển thị tiêu đề, tab có số đếm, pill nhóm, feed chia "Hôm nay" / "Trước đó", tóm tắt', async () => {
     useList(() => HttpResponse.json(listBody([redeem, earn, oldVoucher])))
     renderCenter()
-    expect(screen.getByRole('heading', { level: 1, name: 'Trung Tâm Thông Báo' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Trung tâm thông báo' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: `Hôm nay - ${fmtDate(new Date())}` })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Trước đó' })).toBeInTheDocument()
     expect(screen.getByText('2 chưa đọc')).toBeInTheDocument()

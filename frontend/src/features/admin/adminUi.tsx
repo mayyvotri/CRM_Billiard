@@ -281,3 +281,29 @@ export function FilterChips<T extends string | null>({ label, items, value, onCh
     </div>
   )
 }
+
+/** Thẻ số liệu của các màn quản trị hệ thống: nhãn, số to, ghi chú, hình nhỏ bên phải (biểu tượng hoặc biểu đồ con). */
+export function StatCard({ label, value, note, up, icon, figure }: { label: string; value: ReactNode; note?: string; up?: boolean; icon?: string; figure?: ReactNode }) {
+  return (
+    <div className="card-hover flex min-w-0 flex-col justify-between gap-space-sm rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
+      <div className="flex items-start justify-between gap-space-sm">
+        <div className="min-w-0">
+          <div className="text-body-sm font-medium text-on-surface-variant">{label}</div>
+          <div className="mt-1 text-body-semibold font-bold whitespace-nowrap text-on-surface tabular-nums min-[420px]:text-headline-sm sm:text-headline-lg">{value}</div>
+        </div>
+        {figure ??
+          (icon && (
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-primary">
+              <Icon name={icon} size={22} />
+            </span>
+          ))}
+      </div>
+      {note && (
+        <div className="flex items-center gap-1 text-caption text-on-surface-variant">
+          {up !== undefined && <Icon name={up ? 'trending_up' : 'trending_down'} size={14} className={up ? 'text-emerald-300' : 'text-error'} />}
+          {note}
+        </div>
+      )}
+    </div>
+  )
+}

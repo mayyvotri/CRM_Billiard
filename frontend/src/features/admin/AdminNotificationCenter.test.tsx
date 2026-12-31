@@ -110,7 +110,7 @@ describe('AdminNotificationCenter (M14 bản Boss / Staff)', () => {
     expect(screen.getByLabelText('Chưa đọc: 2')).toBeInTheDocument()
     expect(screen.getByLabelText('Lưu trữ: 3')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Lưu trữ (3)' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Thao tác nhanh quản trị' })).toHaveTextContent('BOSS ONLY')
+    expect(screen.getByRole('region', { name: 'Thao tác nhanh quản trị' })).toHaveTextContent('Chủ quán')
     expect(screen.getByRole('button', { name: /Tải file log lỗi import/ })).toHaveAttribute('aria-disabled', 'true')
     await user.click(screen.getByRole('button', { name: 'Chờ phê duyệt: 2' }))
     expect(onNavigate).toHaveBeenCalledWith('pointApprovals')

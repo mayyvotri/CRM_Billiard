@@ -8,10 +8,37 @@ export const ATTENDANCE_STATUS = ['OPEN', 'CLOSED', 'MISSING_OUT'];
 // Cờ cho chủ quán xem lại (22/12/2026):
 // OFF_SCHEDULE làm ngoài lịch (lượt cũ; từ 26/12/2026 phải có ca hoặc được duyệt) · UNSCHEDULED vào ca đột xuất đã duyệt · OVERTIME_PENDING / OVERTIME_APPROVED / OVERTIME_REJECTED tăng ca · CORRECTED đã sửa công
 // COVER: ở lại hỗ trợ người ca sau xin đến trễ (28/12/2026)
+// WALKOUT: bỏ ca, quản lý cho ra ca (31/12/2026)
 // SELF_QR: chỉ còn ở lượt chấm cũ thời dùng mã QR (bỏ 26/12/2026), giữ lại để đọc / duyệt được dữ liệu cũ
-export const ATTENDANCE_FLAGS = ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'OVERTIME_APPROVED', 'OVERTIME_REJECTED', 'CORRECTED', 'SELF_QR', 'UNSCHEDULED', 'COVER'];
+export const ATTENDANCE_FLAGS = ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'OVERTIME_APPROVED', 'OVERTIME_REJECTED', 'CORRECTED', 'SELF_QR', 'UNSCHEDULED', 'COVER', 'WALKOUT'];
 
 const minutes = { type: Number, default: 0, min: 0, validate: Number.isInteger };
+
+// Bỏ ca (31/12/2026): quản lý / chủ quán cho ra ca từ lúc rời đi. penalty null = đánh dấu, cuối tháng xem lại rồi mới định mức phạt; 0 = không phạt.
+// Tiền phạt tự cộng vào cột PHẠT của bảng lương tháng.
+const walkoutSchema = new mongoose.Schema(
+  {
+    reason: { type: String, required: true, trim: true, maxlength: 300 },
+    penalty: { type: Number, default: null, min: 0, validate: (v) => v == null || Number.isInteger(v) }, // VND
+    from: { type: String, enum: ['OPEN', 'MISSING_OUT'], default: 'OPEN' }, // trạng thái trước đó, để huỷ khi đánh dấu nhầm
+    markedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    markedAt: { type: Date, required: true },
+    note: { type: String, trim: true, maxlength: 300, default: '' }, // ghi chú lúc đánh giá
+    reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    reviewedAt: { type: Date, default: null },
+  },
+  { _id: false },
+);
+
+// Giao ca (31/12/2026): người ca sau vào ca và xác nhận thay mình. Giờ công của mình tính tới lúc đó + 15 phút (không sớm hơn giờ hết ca).
+const reliefSchema = new mongoose.Schema(
+  {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }, // người vào thay
+    attendanceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Attendance', required: true }, // lượt vào ca của người đó
+    at: { type: Date, required: true },
+  },
+  { _id: false },
+);
 
 const attendanceSchema = new mongoose.Schema(
   {
@@ -28,12 +55,14 @@ const attendanceSchema = new mongoose.Schema(
     excusedLateMinutes: minutes, // trễ có phép (đơn xin đến trễ đã được chấp nhận)
     coverUntil: { type: Date, default: null }, // ở lại hỗ trợ tới lúc này: khung ca tính công kéo dài theo
     earlyMinutes: minutes,
-    // Giờ công được tính: chỉ trong khung ca (giờ bắt đầu → giờ kết thúc + 15 phút); phần ngoài khung = overtimeMinutes,
-    // chỉ cộng vào workedMinutes khi chủ quán duyệt tăng ca
+    // Giờ công được tính: chỉ trong khung ca (giờ bắt đầu → giờ kết thúc + 15 phút, hoặc lúc có người vào thay + 15 phút).
+    // overtimeMinutes = phần ở lại thêm mà nhân viên có ghi lý do, chỉ cộng vào workedMinutes khi được duyệt
     workedMinutes: minutes,
     overtimeMinutes: minutes,
     flags: { type: [{ type: String, enum: ATTENDANCE_FLAGS }], default: [] },
     status: { type: String, enum: ATTENDANCE_STATUS, default: 'OPEN' },
+    walkout: { type: walkoutSchema, default: undefined },
+    relief: { type: reliefSchema, default: undefined },
   },
   { timestamps: true, collection: 'attendances' },
 );

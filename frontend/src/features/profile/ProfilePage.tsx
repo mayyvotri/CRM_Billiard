@@ -81,11 +81,7 @@ export default function ProfilePage({ user, onLogout, onUserUpdated, onNavigateA
   }
 
   const body = (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-space-lg pb-space-xl">
-      <div>
-        <h1 className="text-headline-xl-mobile text-on-surface md:text-headline-lg">Hồ sơ cá nhân</h1>
-        <p className="text-body-sm text-on-surface-variant">Cập nhật họ tên, số điện thoại và địa chỉ của bạn.</p>
-      </div>
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-space-lg pb-space-xl">
       {toast && (
         <div role="status" className="animate-slide-down rounded-lg bg-primary-fixed px-space-md py-space-sm text-body-sm text-on-primary-fixed">
           {toast}
@@ -98,7 +94,7 @@ export default function ProfilePage({ user, onLogout, onUserUpdated, onNavigateA
         </p>
       )}
       {profile && (
-        <>
+        <div className="gap-space-lg space-y-space-lg md:columns-2 *:break-inside-avoid">
           <Card title="Ảnh đại diện" icon="account_circle">
             <ImagePicker
               kind="avatar"
@@ -140,7 +136,7 @@ export default function ProfilePage({ user, onLogout, onUserUpdated, onNavigateA
           <AccountCard profile={profile} />
           <InfoForm profile={profile} onAuthError={logout} onSaved={(p, changed) => applied(p, changed ? 'Đã lưu thông tin cá nhân.' : 'Không có thay đổi nào.')} />
           <PhoneSection profile={profile} onAuthError={logout} onChanged={(p) => applied(p, 'Đã đổi số điện thoại.')} />
-        </>
+        </div>
       )}
     </div>
   )
@@ -152,7 +148,7 @@ export default function ProfilePage({ user, onLogout, onUserUpdated, onNavigateA
       </CustomerLayout>
     )
   return (
-    <AdminLayout page="profile" user={profile ? { ...user, fullName: profile.fullName, avatarUrl: profile.avatarUrl, store: profile.store ?? user.store } : user} onNavigate={onNavigateAdmin} onLogout={logout}>
+    <AdminLayout page="profile" title="Hồ sơ cá nhân" note="Họ tên, số điện thoại và địa chỉ của bạn" user={profile ? { ...user, fullName: profile.fullName, avatarUrl: profile.avatarUrl, store: profile.store ?? user.store } : user} onNavigate={onNavigateAdmin} onLogout={logout}>
       {body}
     </AdminLayout>
   )

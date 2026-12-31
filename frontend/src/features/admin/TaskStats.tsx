@@ -33,7 +33,7 @@ export default function TaskStats({ onLogout }: { onLogout: () => void }) {
     <section aria-label="Chỉ tiêu tháng" className="space-y-space-md">
       <div className="flex flex-wrap items-center justify-between gap-space-sm">
         {shown && <MonthStepper month={shown} onChange={setMonth} />}
-        <p className="flex flex-wrap items-center gap-space-xs text-caption text-on-surface-variant">
+        <p className="on-photo flex flex-wrap items-center gap-space-xs text-caption text-on-surface-variant">
           <Pill tone="good">80–100%</Pill>
           <Pill tone="warn">50–79%</Pill>
           <Pill tone="bad">Dưới 50% hoặc chưa làm</Pill>
@@ -58,7 +58,7 @@ export default function TaskStats({ onLogout }: { onLogout: () => void }) {
           ))}
         </div>
       )}
-      <p className="text-caption text-on-surface-variant">Phần trăm cạnh tên là mức hoàn thành trung bình cả tháng của việc bắt buộc. Việc chưa làm tính 0%, việc bạn đồng ý bỏ qua thì không tính.</p>
+      <p className="on-photo text-caption text-on-surface-variant">Phần trăm cạnh tên là mức hoàn thành trung bình cả tháng của việc bắt buộc. Việc chưa làm tính 0%, việc bạn đồng ý bỏ qua thì không tính.</p>
     </section>
   )
 }

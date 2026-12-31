@@ -13,6 +13,8 @@ import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, fmtPoints, fmtTime, TZ } fr
 import type { AdminPage } from '../admin/AdminLayout'
 import AttachCustomerDialog from './AttachCustomerDialog'
 import type { AttachTarget } from './AttachCustomerDialog'
+import { FilterChips } from '../admin/adminUi'
+import { Ring, TwoBars } from './employeeCharts'
 import StaffLayout from './StaffLayout'
 
 // Màn M36 "Dashboard nhân viên" (UC-B09) theo Stitch "Dashboard Nhân Viên (Staff)" (dfc01b9b945843b195641a0491f5f4b5).
@@ -86,6 +88,7 @@ const greeting = (d: Date) => {
   const h = vnHour(d)
   return h < 11 ? 'Chào buổi sáng' : h < 13 ? 'Chào buổi trưa' : h < 18 ? 'Chào buổi chiều' : 'Chào buổi tối'
 }
+const TODAY = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: TZ })
 const firstName = (name: string) => name.trim().split(/\s+/).pop() ?? name
 const AREA_LABEL: Record<string, string> = { POCKET: 'Pocket', CARAM: 'Carom', LOUNGE: 'Lounge' }
 const tableLabel = (area: string | null | undefined, table: string | null | undefined) =>
@@ -148,6 +151,13 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
       window.clearInterval(clock)
     }
   }, [])
+
+  // Kết quả tìm nhanh nằm đè lên nội dung → tự ẩn sau 8 giây
+  useEffect(() => {
+    if (!searchMessage) return
+    const timer = window.setTimeout(() => setSearchMessage(null), 8000)
+    return () => window.clearTimeout(timer)
+  }, [searchMessage])
 
   // Phím tắt F2 (bàn chưa có màn)
   useEffect(() => {
@@ -220,9 +230,9 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
       onLogout={onLogout}
       onSearch={search}
       searchMessage={searchMessage}
+      title={`${greeting(new Date(now))}, ${firstName(displayName)} 👋`}
+      note={data?.staff.position ? `${TODAY.format(new Date(now))} · ${data.staff.position}` : null}
     >
-      <Hero name={displayName} data={data} now={now} onNotice={setNotice} onScan={() => onNavigate('counterScan')} />
-
       {notice && (
         <div role="status" className="animate-slide-down flex items-center justify-between gap-space-sm rounded-xl bg-secondary-fixed/60 px-space-md py-2.5 text-body-sm text-on-surface">
           <span className="flex items-center gap-space-sm">
@@ -235,8 +245,8 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
         </div>
       )}
 
-      {/* Bộ lọc phạm vi số liệu */}
-      <div className="flex flex-col justify-between gap-space-sm rounded-xl bg-surface-container-lowest p-space-sm shadow-sm md:flex-row md:items-center">
+      {/* Phạm vi số liệu + 2 việc hay làm nhất ở quầy */}
+      <section aria-label="Tổng quan của tôi" className="flex flex-wrap items-center gap-space-sm rounded-2xl bg-surface-container-lowest p-space-sm shadow-sm">
         <div role="group" aria-label="Phạm vi số liệu" className="inline-flex rounded-lg bg-surface-container p-1">
           {RANGES.map((r) => (
             <button
@@ -252,7 +262,27 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
             </button>
           ))}
         </div>
-      </div>
+        <p className="px-1 text-caption text-on-surface-variant">
+          Thu ngân: {displayName}
+          {data?.staff.employeeCode ? ` (#${data.staff.employeeCode})` : ''} · Số liệu cá nhân
+        </p>
+        <div className="ml-auto flex max-w-full flex-wrap gap-2">
+          <button
+            type="button"
+            {...COMING_SOON}
+            onClick={() => setNotice(`F2 · Mở bàn (sơ đồ bàn UC-B02): ${PREPARING}`)}
+            className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface-container-low px-4 py-2.5 text-body-sm font-medium text-on-surface hover:bg-surface-container"
+          >
+            <Icon name="table_bar" size={18} />
+            Mở bàn
+            <kbd className="rounded bg-white/10 px-1.5 py-0.5 text-caption text-on-surface-variant">F2</kbd>
+          </button>
+          <button type="button" onClick={() => onNavigate('counterScan')} className="flex cursor-pointer items-center gap-2 rounded-xl bg-primary-container px-4 py-2.5 text-body-sm font-semibold text-on-primary hover:bg-primary">
+            <Icon name="qr_code_scanner" size={18} />
+            Quét QR
+          </button>
+        </div>
+      </section>
 
       {loading && (
         <p role="status" className="rounded-2xl bg-surface-container-lowest p-space-lg text-center text-body-sm text-on-surface-variant shadow-sm">
@@ -272,12 +302,12 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
         <>
           <Kpis data={data} onNavigate={onNavigate} />
 
-          <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-12">
+          <div className="grid grid-cols-1 gap-space-md xl:grid-cols-12">
             <HourlyChart data={data} name={firstName(displayName)} />
             <TableStatus summary={data.tables} />
           </div>
 
-          <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-12">
+          <div className="grid grid-cols-1 gap-space-md xl:grid-cols-12">
             <Tasks
               tasks={data.tasks}
               now={now}
@@ -289,7 +319,7 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
             <Activities items={data.activities} />
           </div>
 
-          <div className="grid grid-cols-1 items-start gap-space-md pb-space-lg xl:grid-cols-12">
+          <div className="grid grid-cols-1 gap-space-md pb-space-lg xl:grid-cols-12">
             <Campaigns items={data.campaigns} />
           </div>
         </>
@@ -310,61 +340,13 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
   )
 }
 
-// ---------------- Hero ----------------
-
-function Hero({ name, data, now, onNotice, onScan }: { name: string; data: Dashboard | null; now: number; onNotice: (m: string) => void; onScan: () => void }) {
-  const code = data?.staff.employeeCode
-  return (
-    <section aria-label="Tổng quan của tôi" className="relative overflow-hidden rounded-[24px] bg-gradient-to-r from-[#4f46e5] via-[#6366f1] to-[#8b5cf6] p-space-lg text-white shadow-lg lg:p-space-xl">
-      <div aria-hidden="true" className="pointer-events-none absolute -top-20 -right-16 h-80 w-80 rounded-full bg-white/10 blur-3xl" />
-      <div aria-hidden="true" className="pointer-events-none absolute right-48 -bottom-24 h-72 w-72 rounded-full bg-amber-400/15 blur-2xl" />
-      <div className="relative z-10 flex flex-col gap-space-lg xl:flex-row xl:items-center xl:justify-between">
-        <div className="max-w-xl space-y-space-xs">
-          <div className="flex flex-wrap items-center gap-space-sm">
-            <span className="rounded-full bg-black/20 px-2.5 py-0.5 text-caption text-white/90">
-              Thu ngân: {name}
-              {code ? ` (#${code})` : ''}
-            </span>
-          </div>
-          <h1 className="pt-1 text-headline-xl-mobile tracking-tight text-white drop-shadow-sm lg:text-headline-xl">
-            {greeting(new Date(now))}, {firstName(name)} 👋
-          </h1>
-          <p className="text-body-regular text-white/90">
-            Phân quyền: <span className="text-white/80 italic">Số liệu cá nhân</span>
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-space-sm">
-          <button
-            type="button"
-            onClick={onScan}
-            className="flex cursor-pointer items-center gap-space-sm rounded-xl bg-white/20 px-space-md py-3 text-body-sm font-medium text-white backdrop-blur-md transition-all hover:scale-[1.02] hover:bg-white/30"
-          >
-            <Icon name="qr_code_scanner" size={20} />
-            Quét QR
-          </button>
-          <button
-            type="button"
-            {...COMING_SOON}
-            onClick={() => onNotice(`F2 · Mở bàn (sơ đồ bàn UC-B02): ${PREPARING}`)}
-            className="flex cursor-pointer items-center gap-space-sm rounded-xl bg-white/20 px-space-md py-3 text-body-sm font-medium text-white backdrop-blur-md transition-all hover:scale-[1.02] hover:bg-white/30"
-          >
-            <Icon name="table_bar" size={20} />
-            Mở bàn
-            <kbd className="rounded bg-black/20 px-1.5 py-0.5 text-caption text-white/90">F2</kbd>
-          </button>
-        </div>
-      </div>
-    </section>
-  )
-}
-
 // ---------------- KPI ----------------
 
 function ChangeBadge({ value }: { value: number | null }) {
   if (value === null) return null // kỳ trước = 0 → không hiện % (TC-M36-07)
   const up = value >= 0
   return (
-    <span className={`ml-2 inline-flex items-center text-caption font-semibold ${up ? 'text-primary-container' : 'text-error'}`}>
+    <span className={`mr-2 inline-flex items-center align-bottom text-caption font-semibold ${up ? 'text-emerald-300' : 'text-error'}`}>
       <Icon name={up ? 'arrow_upward' : 'arrow_downward'} size={14} />
       {up ? '+' : ''}
       {String(value).replace('.', ',')}%
@@ -374,23 +356,19 @@ function ChangeBadge({ value }: { value: number | null }) {
 
 function KpiCard({
   label,
-  icon,
-  iconCls,
+  figure,
   value,
   unit,
   change,
   footer,
-  footerCls = '',
   onClick,
 }: {
   label: string
-  icon: string
-  iconCls: string
+  figure: ReactNode
   value: ReactNode
   unit: string
   change: number | null
   footer: ReactNode
-  footerCls?: string
   onClick?: () => void
 }) {
   const Tag = onClick ? 'button' : 'div'
@@ -398,26 +376,40 @@ function KpiCard({
     <Tag
       {...(onClick ? { type: 'button' as const, onClick } : {})}
       aria-label={label}
-      className={`card-hover flex flex-col justify-between rounded-2xl bg-surface-container-lowest p-space-md text-left shadow-sm ${onClick ? 'cursor-pointer' : ''}`}
+      className={`card-hover flex min-h-32 flex-col justify-between gap-2 rounded-2xl bg-surface-container-lowest p-5 text-left shadow-sm ${onClick ? 'cursor-pointer' : ''}`}
     >
-      <div className="flex w-full items-start justify-between">
-        <span className="text-body-sm font-medium text-on-surface-variant">{label}</span>
-        <div className={`flex h-10 w-10 items-center justify-center rounded-xl ${iconCls}`}>
-          <Icon name={icon} size={22} />
+      <div className="flex w-full items-start justify-between gap-2">
+        <div className="min-w-0">
+          <span className="text-body-sm font-medium text-on-surface-variant">{label}</span>
+          <div className="flex flex-wrap items-baseline gap-x-1.5 pt-1">
+            <span className="text-kpi-number text-on-surface">{value}</span>
+            <span className="text-body-sm text-on-surface-variant">{unit}</span>
+          </div>
         </div>
+        {figure}
       </div>
-      <div className="pt-space-md pb-space-xs">
-        <div className="flex items-baseline gap-space-xs">
-          <span className="text-kpi-number text-on-surface">{value}</span>
-          <span className="text-body-sm text-on-surface-variant">{unit}</span>
-          <ChangeBadge value={change} />
-        </div>
-      </div>
-      <div className="flex w-full items-center justify-between border-t border-surface-container pt-2 text-caption text-on-surface-variant">
-        <span className={`truncate ${footerCls}`}>{footer}</span>
-        {onClick && <Icon name="chevron_right" size={16} />}
-      </div>
+      <p className="text-caption text-on-surface-variant">
+        <ChangeBadge value={change} />
+        {footer}
+      </p>
     </Tag>
+  )
+}
+
+/** Cột kỳ trước / kỳ này; kỳ trước suy từ % thay đổi, không có → không vẽ. */
+function Bars({ value, change }: { value: number; change: number | null }) {
+  if (change === null || change <= -100) return null
+  return <TwoBars before={Math.round(value / (1 + change / 100))} now={value} />
+}
+
+/** Vòng tỷ lệ chuyển khoản trên tổng tiền đã thu. */
+function TransferShare({ part, total }: { part: number; total: number }) {
+  if (!total) return null
+  return (
+    <Ring value={part / total} className="h-16 w-16">
+      <span className="text-body-sm leading-none font-bold">{pct(part, total)}%</span>
+      <span className="pt-0.5 text-[10px] leading-none text-on-surface-variant">CK</span>
+    </Ring>
   )
 }
 
@@ -432,18 +424,15 @@ function Kpis({ data, onNavigate }: { data: Dashboard; onNavigate: (p: AdminPage
     <section aria-label="Chỉ số cá nhân" className="stagger grid grid-cols-1 gap-space-md sm:grid-cols-2 xl:grid-cols-4">
       <KpiCard
         label="Hóa đơn đã thanh toán"
-        icon="receipt_long"
-        iconCls="bg-primary-fixed/30 text-primary"
+        figure={<Bars value={paidInvoices.value} change={paidInvoices.changePercent} />}
         value={<CountUp value={paidInvoices.value} format={fmtPoints} />}
         unit="bills"
         change={paidInvoices.changePercent}
         footer={`${pad2(paidInvoices.pendingCount)} đơn đang lưu tạm`}
-        footerCls="font-medium text-secondary"
       />
       <KpiCard
         label={data.period.effectiveRange === 'shift' ? 'Tiền đã thu trong ca' : 'Tiền đã thu'}
-        icon="payments"
-        iconCls="bg-secondary-fixed/50 text-secondary"
+        figure={<TransferShare part={revenue.transfer} total={revenue.value} />}
         value={<CountUp value={revenue.value} format={fmtPoints} />}
         unit="đ"
         change={revenue.changePercent}
@@ -451,19 +440,20 @@ function Kpis({ data, onNavigate }: { data: Dashboard; onNavigate: (p: AdminPage
       />
       <KpiCard
         label="Hội viên đã phục vụ"
-        icon="badge"
-        iconCls="bg-tertiary-fixed text-tertiary"
+        figure={<Bars value={membersServed.value} change={membersServed.changePercent} />}
         value={<CountUp value={membersServed.value} format={fmtPoints} />}
         unit="khách"
         change={membersServed.changePercent}
         footer={`${pad2(membersServed.newMembers)} hội viên mới tạo tại quầy`}
-        footerCls="font-medium text-primary"
         onClick={() => onNavigate('customers')}
       />
       <KpiCard
         label="Voucher & Quà đã giao"
-        icon="featured_seasonal_and_gifts"
-        iconCls="bg-rose-100 text-rose-700"
+        figure={
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-primary">
+            <Icon name="featured_seasonal_and_gifts" size={24} />
+          </span>
+        }
         value={<CountUp value={handedOut.value} format={fmtPoints} />}
         unit="lượt"
         change={handedOut.changePercent}
@@ -478,63 +468,48 @@ function Kpis({ data, onNavigate }: { data: Dashboard; onNavigate: (p: AdminPage
 
 function HourlyChart({ data, name }: { data: Dashboard; name: string }) {
   const { chart } = data
+  const [picked, setPicked] = useState<string | null>(null)
   const max = Math.max(1, ...chart.buckets.map((b) => b.invoices))
   const peak = chart.buckets.find((b) => b.startAt === chart.peakStartAt) ?? null
+  const shown = chart.buckets.find((b) => b.startAt === picked && !b.future) ?? peak
   const daily = chart.granularity === 'day'
-  const first = chart.buckets[0]
-  const last = chart.buckets[chart.buckets.length - 1]
   const title = daily ? 'Hóa đơn theo ngày' : data.period.effectiveRange === 'shift' ? 'Hóa đơn theo giờ trong ca' : 'Hóa đơn theo giờ hôm nay'
   const total = chart.buckets.reduce((s, b) => s + b.invoices, 0)
+  const many = chart.buckets.length > 12
   return (
-    <section aria-label={title} className="flex flex-col justify-between rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm xl:col-span-8">
-      <div className="mb-space-md flex flex-wrap items-center justify-between gap-space-sm">
+    <section aria-label={title} className="flex flex-col rounded-2xl bg-surface-container-lowest p-5 shadow-sm lg:p-6 xl:col-span-8">
+      <div className="mb-space-md flex flex-wrap items-start justify-between gap-space-sm">
         <div>
-          <h2 className="text-headline-sm text-on-surface">{title}</h2>
+          <h2 className="text-headline-sm font-bold text-on-surface">{title}</h2>
           <p className="text-caption text-on-surface-variant">
-            Số lượng bills {name} chốt theo {daily ? 'ngày' : 'khung giờ'} ({first?.label} – {last?.label})
+            {name} đã chốt {fmtPoints(total)} hóa đơn
           </p>
         </div>
-        <div className="flex items-center gap-space-sm text-caption text-on-surface-variant">
-          <span className="inline-flex items-center gap-1">
-            <span className="h-3 w-3 rounded-sm bg-gradient-to-t from-[#6366f1] to-[#8b5cf6]" /> Số hóa đơn
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Giờ cao điểm
-          </span>
-        </div>
+        {shown && total > 0 && (
+          <div className="rounded-xl bg-surface-container-low px-3 py-2 text-right">
+            <p className="text-caption text-on-surface-variant">
+              {shown.label}
+              {shown === peak ? ' • Cao điểm' : ''}
+            </p>
+            <p className="text-body-sm font-semibold text-on-surface">
+              {shown.invoices} hóa đơn • {fmtVnd(shown.revenue)} thu ngân
+            </p>
+          </div>
+        )}
       </div>
       {total === 0 ? (
-        <p className="flex h-56 items-center justify-center rounded-xl bg-surface-container-low text-body-sm text-on-surface-variant">
-          Chưa có hóa đơn nào trong phạm vi này
-        </p>
+        <p className="flex min-h-56 flex-1 items-center justify-center rounded-xl bg-surface-container-low text-body-sm text-on-surface-variant">Chưa có hóa đơn nào trong phạm vi này</p>
       ) : (
-        <div className="relative pt-12">
-          {peak && (
-            <div className="absolute top-0 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-surface-container bg-surface/95 px-3 py-1.5 text-on-surface shadow-lg backdrop-blur-md">
-              <div className="flex items-center gap-1 text-caption font-semibold text-primary">
-                <span className="h-1.5 w-1.5 animate-ping rounded-full bg-primary" />
-                {peak.label} • Cao điểm
-              </div>
-              <div className="text-caption font-medium text-on-surface">
-                {peak.invoices} hóa đơn • {fmtVnd(peak.revenue)} thu ngân
-              </div>
-            </div>
-          )}
-          <ul aria-label="Số hóa đơn từng khung" className="flex h-48 items-end gap-1 border-b border-surface-dim sm:gap-2">
-            {chart.buckets.map((b) => (
-              <Bar key={b.startAt} b={b} max={max} peak={b.startAt === chart.peakStartAt} />
+        <div className="flex flex-1 flex-col">
+          <ul aria-label="Số hóa đơn từng khung" className="flex min-h-56 flex-1 items-stretch gap-[2px] border-b border-white/20 sm:gap-1" onMouseLeave={() => setPicked(null)}>
+            {chart.buckets.map((b, i) => (
+              <Bar key={b.startAt} b={b} i={i} max={max} strong={b === shown} onPick={() => setPicked(b.startAt)} />
             ))}
           </ul>
-          <div className="flex gap-1 pt-2 text-center text-caption text-on-surface-variant sm:gap-2">
+          <div aria-hidden="true" className="flex gap-[2px] pt-1.5 text-caption text-on-surface-variant sm:gap-1">
             {chart.buckets.map((b, i) => (
-              <span
-                key={b.startAt}
-                className={`flex-1 truncate ${b.current ? 'font-semibold text-tertiary-container' : b.future ? 'text-outline' : b.startAt === chart.peakStartAt ? 'font-semibold text-primary' : ''} ${
-                  chart.buckets.length > 12 && i % 3 !== 0 && !b.current ? 'invisible' : ''
-                }`}
-              >
+              <span key={b.startAt} className={`flex min-w-0 flex-1 justify-center whitespace-nowrap ${b.current ? 'font-semibold text-primary' : ''} ${many && i % 4 !== 0 ? 'invisible' : ''}`}>
                 {b.label}
-                {b.current && chart.buckets.length <= 12 ? ' (Hiện tại)' : ''}
               </span>
             ))}
           </div>
@@ -544,21 +519,28 @@ function HourlyChart({ data, name }: { data: Dashboard; name: string }) {
   )
 }
 
-function Bar({ b, max, peak }: { b: ChartBucket; max: number; peak: boolean }) {
+function Bar({ b, i, max, strong, onPick }: { b: ChartBucket; i: number; max: number; strong: boolean; onPick: () => void }) {
   const label = b.future ? `${b.label}: chưa tới` : `${b.label}: ${b.invoices} hóa đơn`
   return (
-    <li aria-label={label} className="flex h-full flex-1 flex-col items-center justify-end">
-      <span className={`mb-1 text-[11px] font-semibold ${peak ? 'text-primary' : 'text-on-surface-variant'}`}>{b.future ? '--' : b.invoices || ''}</span>
-      <div
-        className={`w-full max-w-[46px] rounded-md ${
-          b.future
-            ? 'h-2.5 border border-dashed border-tertiary-fixed bg-surface-container'
-            : peak
-              ? 'bg-gradient-to-b from-[#10b981] to-[#0f5132]'
-              : 'bg-gradient-to-b from-[#8b5cf6] to-[#4f46e5]'
-        } ${b.current ? 'opacity-90' : ''}`}
-        style={b.future ? undefined : { height: `${Math.max(b.invoices ? 6 : 0, (b.invoices / max) * 100)}%` }}
-      />
+    <li
+      aria-label={label}
+      aria-current={b.current ? 'time' : undefined}
+      tabIndex={b.invoices ? 0 : undefined}
+      onMouseEnter={onPick}
+      onFocus={onPick}
+      onClick={onPick}
+      className="flex flex-1 flex-col items-center justify-end rounded-t-lg pt-2 outline-none hover:bg-white/5 focus-visible:bg-white/10"
+    >
+      {b.future ? (
+        <span className="mb-1 text-caption text-on-surface-variant">--</span>
+      ) : (
+        b.invoices > 0 && (
+          <span className="flex w-full flex-col items-center justify-end" style={{ height: `${Math.max(14, (b.invoices / max) * 100)}%` }}>
+            <span className={`mb-1 text-caption ${strong ? 'font-bold text-on-surface' : 'text-on-surface-variant'}`}>{b.invoices}</span>
+            <span className="g31-up w-full max-w-7 flex-1 rounded-t bg-[#e8704a] transition-opacity" style={{ opacity: strong ? 1 : 0.6, animationDelay: `${i * 25}ms` }} />
+          </span>
+        )
+      )}
     </li>
   )
 }
@@ -566,38 +548,43 @@ function Bar({ b, max, peak }: { b: ChartBucket; max: number; peak: boolean }) {
 // ---------------- Tình trạng bàn chơi (TC-M36-10) ----------------
 
 const AREA_ROWS = [
-  { key: 'POCKET', label: 'Bàn Pocket (Lỗ)', dot: 'bg-emerald-500', bar: 'bg-emerald-500' },
-  { key: 'CARAM', label: 'Bàn Carom (3 Băng)', dot: 'bg-amber-500', bar: 'bg-amber-500' },
+  { key: 'POCKET', label: 'Bàn Pocket (Lỗ)' },
+  { key: 'CARAM', label: 'Bàn Carom (3 Băng)' },
 ] as const
+
+const TABLE_TONES = { playing: 'bg-[#e8704a]', reserved: 'bg-[#5b9bd5]', maintenance: 'border border-dashed border-white/40', available: 'bg-white/20' }
 
 function TableStatus({ summary }: { summary: TableSummary }) {
   return (
-    <section aria-label="Tình trạng bàn chơi" className="flex flex-col justify-between rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm xl:col-span-4">
+    <section aria-label="Tình trạng bàn chơi" className="flex flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-5 shadow-sm lg:p-6 xl:col-span-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-headline-sm text-on-surface">Tình trạng bàn chơi</h2>
-        <span className="rounded-full bg-primary-fixed/40 px-2 py-0.5 text-caption font-semibold text-primary">
+        <h2 className="text-headline-sm font-bold text-on-surface">Tình trạng bàn chơi</h2>
+        <span className="text-body-sm font-semibold text-on-surface">
           {summary.available}/{summary.total} Trống
         </span>
       </div>
       {summary.total === 0 ? (
-        <p className="my-space-md rounded-xl bg-surface-container-low p-space-md text-center text-body-sm text-on-surface-variant">Chưa có bàn chơi nào trong danh mục.</p>
+        <p className="rounded-xl bg-surface-container-low p-space-md text-center text-body-sm text-on-surface-variant">Chưa có bàn chơi nào trong danh mục.</p>
       ) : (
-        <div className="my-space-md space-y-space-md">
+        <>
           {AREA_ROWS.map((r) => {
             const a = summary.areas[r.key]
             if (!a) return null
+            const cells = (['playing', 'reserved', 'maintenance'] as const).flatMap((k) => Array.from({ length: a[k] }, () => k as keyof typeof TABLE_TONES))
+            while (cells.length < a.total) cells.push('available')
             return (
-              <div key={r.key} aria-label={`${r.label}: ${a.available}/${a.total} trống`} className="space-y-space-xs rounded-xl bg-surface-container-low p-space-sm">
+              <div key={r.key} aria-label={`${r.label}: ${a.available}/${a.total} trống`} className="space-y-2.5 rounded-xl bg-surface-container-low p-space-md">
                 <div className="flex items-center justify-between text-body-sm">
-                  <span className="flex items-center gap-1.5 font-semibold text-on-surface">
-                    <span className={`h-2.5 w-2.5 rounded-full ${r.dot}`} /> {r.label}
-                  </span>
+                  <span className="font-semibold text-on-surface">{r.label}</span>
                   <span className="text-on-surface-variant">
                     <strong className="text-on-surface">{a.available}</strong> / {a.total} trống
                   </span>
                 </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-surface-container-highest">
-                  <div className={`h-full rounded-full ${r.bar}`} style={{ width: `${pct(a.available, a.total)}%` }} />
+                {/* Mỗi ô = 1 bàn */}
+                <div aria-hidden="true" className="flex flex-wrap gap-1.5">
+                  {cells.map((k, i) => (
+                    <span key={i} className={`h-5 w-7 rounded-md ${TABLE_TONES[k]}`} />
+                  ))}
                 </div>
                 <p className="text-caption text-on-surface-variant">
                   Đang chơi {a.playing} • Giữ chỗ {a.reserved}
@@ -606,7 +593,15 @@ function TableStatus({ summary }: { summary: TableSummary }) {
               </div>
             )
           })}
-        </div>
+          <p aria-hidden="true" className="mt-auto flex flex-wrap gap-x-4 gap-y-1 text-caption text-on-surface-variant">
+            {([['playing', 'Đang chơi'], ['reserved', 'Giữ chỗ'], ['available', 'Trống'], ['maintenance', 'Bảo trì']] as const).map(([k, t]) => (
+              <span key={k} className="flex items-center gap-1.5">
+                <span className={`h-2.5 w-3.5 rounded-sm ${TABLE_TONES[k]}`} />
+                {t}
+              </span>
+            ))}
+          </p>
+        </>
       )}
     </section>
   )
@@ -635,8 +630,8 @@ function TaskRow({ icon, iconCls, title, detail, detailCls = 'text-on-surface-va
           <Icon name={icon} size={18} />
         </div>
         <div className="min-w-0">
-          <p className="truncate text-body-sm font-medium text-on-surface">{title}</p>
-          <p className={`truncate text-caption ${detailCls}`}>{detail}</p>
+          <p className="line-clamp-2 text-body-sm font-medium text-on-surface sm:line-clamp-1">{title}</p>
+          <p className={`line-clamp-2 text-caption sm:line-clamp-1 ${detailCls}`}>{detail}</p>
         </div>
       </div>
       {action}
@@ -645,6 +640,13 @@ function TaskRow({ icon, iconCls, title, detail, detailCls = 'text-on-surface-va
 }
 
 const actionCls = 'shrink-0 cursor-pointer rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors'
+
+const TASK_GROUPS: { key: string; text: string; types: StaffTask['type'][] }[] = [
+  { key: 'invoice', text: 'Hóa đơn', types: ['PENDING_INVOICE', 'UNATTACHED_INVOICE'] },
+  { key: 'gift', text: 'Trao quà', types: ['REDEMPTION_PICKUP'] },
+  { key: 'table', text: 'Giữ chỗ', types: ['RESERVATION_SOON'] },
+  { key: 'points', text: 'Yêu cầu điểm', types: ['ADJUSTMENT_REQUEST'] },
+]
 
 function Tasks({
   tasks,
@@ -663,27 +665,36 @@ function Tasks({
 }) {
   // Hóa đơn hết hạn gắn khách trong lúc đang mở màn → ẩn ngay (TC-M36-12)
   const visible = tasks.filter((t) => t.type !== 'UNATTACHED_INVOICE' || countdown(t.attachDeadline, now))
+  const [group, setGroup] = useState<string | null>(null)
+  const groups = TASK_GROUPS.map((g) => ({ ...g, n: visible.filter((t) => g.types.includes(t.type)).length })).filter((g) => g.n)
+  const current = groups.find((g) => g.key === group) ?? null
+  const rows = current ? visible.filter((t) => current.types.includes(t.type)) : visible
   return (
-    <section aria-label="Việc cần làm" className="rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm xl:col-span-7">
+    <section aria-label="Việc cần làm" className="rounded-2xl bg-surface-container-lowest p-5 shadow-sm lg:p-6 xl:col-span-7">
       <div className="flex items-center justify-between border-b border-surface-container pb-space-sm">
         <div className="flex items-center gap-space-sm">
-          <h2 className="text-headline-sm text-on-surface">Việc cần làm</h2>
+          <h2 className="text-headline-sm font-bold text-on-surface">Việc cần làm</h2>
           <span className={`rounded-full px-2 py-0.5 text-label-badge ${visible.length ? 'bg-error-container text-on-error-container' : 'bg-surface-container text-on-surface-variant'}`}>
             {pad2(visible.length)} việc
           </span>
         </div>
       </div>
+      {groups.length > 1 && (
+        <div className="py-space-sm">
+          <FilterChips label="Lọc việc" value={current?.key ?? null} onChange={setGroup} items={[{ key: null as string | null, text: 'Tất cả' }, ...groups.map((g) => ({ key: g.key as string | null, text: g.text, note: String(g.n) }))]} />
+        </div>
+      )}
       {visible.length === 0 ? (
         <p className="py-space-lg text-center text-body-sm text-on-surface-variant">Tuyệt vời! Không còn việc nào cần xử lý.</p>
       ) : (
         <ul className="divide-y divide-surface-container">
-          {visible.map((t) => {
+          {rows.map((t) => {
             if (t.type === 'PENDING_INVOICE')
               return (
                 <TaskRow
                   key={`${t.type}-${t.id}`}
                   icon="pending_actions"
-                  iconCls="bg-amber-100 text-amber-800"
+                  iconCls="bg-white/10 text-primary"
                   title={
                     <>
                       Hóa đơn đang lưu tạm <strong className="font-semibold">#{t.invoiceCode}</strong>
@@ -696,7 +707,7 @@ function Tasks({
                       {...COMING_SOON}
                       onClick={() => onSoon(`Tiếp tục hóa đơn #${t.invoiceCode} trên POS (M16)`)}
                       aria-label={`Tiếp tục hóa đơn ${t.invoiceCode}`}
-                      className={`${actionCls} bg-primary text-on-primary hover:bg-primary-container`}
+                      className={`${actionCls} bg-surface-container text-on-surface-variant`}
                     >
                       Tiếp tục
                     </button>
@@ -708,7 +719,7 @@ function Tasks({
                 <TaskRow
                   key={`${t.type}-${t.id}`}
                   icon="person_add"
-                  iconCls="bg-blue-100 text-blue-800"
+                  iconCls="bg-white/10 text-primary"
                   title={
                     <>
                       Hóa đơn đã xuất chưa gắn khách <strong className="font-semibold">#{t.invoiceCode}</strong>
@@ -721,7 +732,7 @@ function Tasks({
                       type="button"
                       onClick={() => onAttach({ id: t.id, invoiceCode: t.invoiceCode, totalAmount: t.totalAmount, paidAt: t.paidAt, attachDeadline: t.attachDeadline })}
                       aria-label={`Gắn hội viên cho ${t.invoiceCode}`}
-                      className={`${actionCls} bg-surface-container text-on-surface hover:bg-surface-variant`}
+                      className={`${actionCls} bg-primary-container text-on-primary hover:bg-primary`}
                     >
                       Gắn hội viên
                     </button>
@@ -733,7 +744,7 @@ function Tasks({
                 <TaskRow
                   key={`${t.type}-${t.id}`}
                   icon="coffee"
-                  iconCls="bg-emerald-100 text-emerald-800"
+                  iconCls="bg-white/10 text-primary"
                   title={
                     <>
                       {t.customer?.fullName ?? 'Khách'} đổi quà <strong className="font-semibold">{t.rewardName ?? 'quà tặng'}</strong> tại quầy
@@ -745,7 +756,7 @@ function Tasks({
                       type="button"
                       onClick={() => onNavigate('rewards')}
                       aria-label={`Xem mã ${t.redemptionCode}`}
-                      className={`${actionCls} bg-secondary-container text-on-secondary-container hover:opacity-90`}
+                      className={`${actionCls} bg-primary-container text-on-primary hover:bg-primary`}
                     >
                       Xem mã
                     </button>
@@ -758,7 +769,7 @@ function Tasks({
                 <TaskRow
                   key={`${t.type}-${t.id}`}
                   icon="event_seat"
-                  iconCls="bg-indigo-100 text-indigo-800"
+                  iconCls="bg-white/10 text-primary"
                   title={
                     <>
                       {tableLabel(t.area, t.tableCode)} giữ chỗ {late ? 'đã tới giờ' : 'sắp tới giờ'} <strong className="font-semibold">{fmtTime(t.reserveAt)}</strong>
@@ -772,7 +783,7 @@ function Tasks({
                       {...COMING_SOON}
                       onClick={() => onSoon(`Mở bàn ${t.tableCode} (UC-B02)`, PREPARING)}
                       aria-label={`Mở bàn ${t.tableCode}`}
-                      className={`${actionCls} bg-indigo-600 text-white hover:bg-indigo-700`}
+                      className={`${actionCls} bg-surface-container text-on-surface-variant`}
                     >
                       Mở bàn
                     </button>
@@ -786,7 +797,7 @@ function Tasks({
               <TaskRow
                 key={`${t.type}-${t.id}`}
                 icon="rule"
-                iconCls="bg-rose-100 text-rose-800"
+                iconCls="bg-white/10 text-primary"
                 title={`Yêu cầu ${t.points > 0 ? 'bù +' : 'trừ −'}${fmtPoints(Math.abs(t.points))} điểm cho ${customer?.fullName ?? 'khách'}`}
                 detail={`${st.text} (${t.status === 'REJECTED' && t.reviewNote ? t.reviewNote : t.reason})`}
                 detailCls={st.cls}
@@ -795,7 +806,7 @@ function Tasks({
                     type="button"
                     {...(customer ? { onClick: () => onOpenCustomer(customer.id, { tab: 'points' }) } : COMING_SOON)}
                     aria-label={`Xem yêu cầu điểm của ${customer?.fullName ?? 'khách'}`}
-                    className={`${actionCls} bg-surface-container text-on-surface-variant hover:text-on-surface`}
+                    className={`${actionCls} bg-surface-container text-on-surface hover:bg-surface-container-high`}
                   >
                     Xem
                   </button>
@@ -812,11 +823,11 @@ function Tasks({
 // ---------------- Hoạt động gần đây ----------------
 
 const ACT_META: Record<StaffActivity['type'], { icon: string; cls: string }> = {
-  INVOICE_PAID: { icon: 'done', cls: 'bg-emerald-500' },
-  VOUCHER_REDEEMED: { icon: 'confirmation_number', cls: 'bg-indigo-500' },
-  GIFT_HANDED: { icon: 'card_giftcard', cls: 'bg-amber-500' },
-  CUSTOMER_CREATED: { icon: 'person_add', cls: 'bg-blue-500' },
-  ADJUSTMENT_REQUESTED: { icon: 'rule', cls: 'bg-rose-500' },
+  INVOICE_PAID: { icon: 'done', cls: 'bg-[#3a2f2a]' },
+  VOUCHER_REDEEMED: { icon: 'confirmation_number', cls: 'bg-[#3a2f2a]' },
+  GIFT_HANDED: { icon: 'card_giftcard', cls: 'bg-[#3a2f2a]' },
+  CUSTOMER_CREATED: { icon: 'person_add', cls: 'bg-[#3a2f2a]' },
+  ADJUSTMENT_REQUESTED: { icon: 'rule', cls: 'bg-[#3a2f2a]' },
 }
 
 function activityText(a: StaffActivity): { title: string; detail: string } {
@@ -843,9 +854,9 @@ function activityText(a: StaffActivity): { title: string; detail: string } {
 
 function Activities({ items }: { items: StaffActivity[] }) {
   return (
-    <section aria-label="Hoạt động gần đây của tôi" className="rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm xl:col-span-5">
+    <section aria-label="Hoạt động gần đây của tôi" className="rounded-2xl bg-surface-container-lowest p-5 shadow-sm lg:p-6 xl:col-span-5">
       <div className="flex items-center justify-between border-b border-surface-container pb-space-sm">
-        <h2 className="text-headline-sm text-on-surface">Hoạt động gần đây của tôi</h2>
+        <h2 className="text-headline-sm font-bold text-on-surface">Hoạt động gần đây của tôi</h2>
         <span className="text-caption font-medium text-primary">Thời gian thực</span>
       </div>
       {items.length === 0 ? (
@@ -858,7 +869,7 @@ function Activities({ items }: { items: StaffActivity[] }) {
             const { title, detail } = activityText(a)
             return (
               <li key={`${a.type}-${a.referenceId}`} className="relative flex items-start gap-space-md">
-                <div className={`z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white ring-4 ring-surface-container-lowest ${meta.cls}`}>
+                <div className={`z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-primary ring-1 ring-white/15 ${meta.cls}`}>
                   <Icon name={meta.icon} size={14} />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -892,28 +903,30 @@ function voucherText(c: StaffCampaign) {
 
 function Campaigns({ items }: { items: StaffCampaign[] }) {
   return (
-    <section aria-label="Chiến dịch đang chạy" className="space-y-space-md rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm xl:col-span-12">
+    <section aria-label="Chiến dịch đang chạy" className="space-y-space-md rounded-2xl bg-surface-container-lowest p-5 shadow-sm lg:p-6 xl:col-span-12">
       <div className="flex items-center justify-between border-b border-surface-container pb-space-sm">
-        <h2 className="text-headline-sm text-on-surface">Chiến dịch đang chạy &amp; Nhắc nhở</h2>
+        <h2 className="text-headline-sm font-bold text-on-surface">Chiến dịch đang chạy</h2>
         <span className="text-caption font-semibold text-secondary">Áp dụng tại POS</span>
       </div>
       {items.length === 0 ? (
         <p className="py-space-md text-center text-body-sm text-on-surface-variant">Hiện không có chiến dịch nào đang mở.</p>
       ) : (
-        items.map((c) => (
-          <article key={c.id} aria-label={c.name} className="flex items-start gap-space-md rounded-xl border border-secondary-fixed bg-gradient-to-r from-amber-50 to-orange-50 p-space-md">
+        <div className="grid grid-cols-1 gap-space-md md:grid-cols-2 xl:grid-cols-3">
+        {items.map((c) => (
+          <article key={c.id} aria-label={c.name} className="flex items-start gap-space-md rounded-xl bg-surface-container-low p-space-md">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-secondary-container text-on-secondary-container">
               <Icon name="campaign" size={20} />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-space-sm">
-                <h3 className="truncate text-body-sm font-semibold text-on-surface">{c.name}</h3>
+              <div className="flex items-start justify-between gap-space-sm">
+                <h3 className="line-clamp-2 text-body-sm font-semibold text-on-surface">{c.name}</h3>
                 <span className="shrink-0 rounded bg-secondary-container px-2 py-0.5 text-label-badge text-on-secondary-container">Còn {fmtPoints(c.remainingQuantity)} mã</span>
               </div>
               <p className="mt-0.5 text-caption text-on-surface-variant">{voucherText(c)}</p>
             </div>
           </article>
-        ))
+        ))}
+        </div>
       )}
     </section>
   )

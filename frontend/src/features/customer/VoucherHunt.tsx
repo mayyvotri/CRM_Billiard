@@ -11,7 +11,7 @@ import { Icon } from '../../components/Icon'
 import { useRealtimeConnected, useSocketEvent } from '../../realtime/useSocketEvent'
 import CustomerLayout from './CustomerLayout'
 import type { CustomerPage } from './CustomerLayout'
-import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, TZ, fmtDate, fmtPoints, tierLabel } from './format'
+import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, TZ, fmtDate, fmtPoints } from './format'
 
 // Màn "Săn Voucher & Giờ Vàng Ưu Đãi - Điểm Hẹn CRM" (Stitch 7e9825bf8a634ecd8834785a995d59b4), M12 / UC-43..UC-46.
 // Chỉ hiện dữ liệu thật từ API. Không bịa: pill khu vực (campaign không có khu vực), số khách bật nhắc,
@@ -294,8 +294,7 @@ export default function VoucherHunt({ onLogout, onNavigate, initialView = 'hunt'
 
       {customer.status === 'ready' && (
         <div className="flex w-full flex-col gap-space-xl">
-          <TopBar customer={customer.data} />
-
+          <div className="flex items-center justify-between gap-space-sm">
           <div role="tablist" aria-label="Săn voucher hoặc voucher của tôi" className="inline-flex self-start rounded-xl bg-surface-container-low p-1 shadow-sm">
             {(
               [
@@ -309,14 +308,22 @@ export default function VoucherHunt({ onLogout, onNavigate, initialView = 'hunt'
                 role="tab"
                 aria-selected={view === v}
                 onClick={() => setView(v)}
-                className={`flex cursor-pointer items-center gap-2 rounded-lg px-space-md py-2 text-body-sm-medium transition-colors ${
+                className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-2 text-body-sm-medium whitespace-nowrap transition-colors sm:px-space-md ${
                   view === v ? 'bg-primary-container text-on-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
-                <Icon name={icon} size={18} />
+                <span className="hidden sm:flex">
+                    <Icon name={icon} size={18} />
+                  </span>
                 {label}
               </button>
             ))}
+          </div>
+            {/* Điện thoại: thanh đầu không đủ chỗ → số điểm đặt ở đây */}
+            <span data-testid="hunt-points" title="Điểm hiện có" className="flex shrink-0 items-center gap-1 text-caption font-bold text-secondary sm:hidden">
+              <Icon name="stars" size={16} filled />
+              {fmtPoints(customer.data.pointBalance)} điểm
+            </span>
           </div>
 
           {notice && (
@@ -827,40 +834,6 @@ function ErrorBanner({ message, onRetry }: { message: string; onRetry: () => voi
   )
 }
 
-function TopBar({ customer }: { customer: MyCustomer }) {
-  return (
-    <div className="flex flex-col justify-between gap-space-md rounded-xl bg-surface-container-lowest p-space-md shadow-sm md:flex-row md:items-center">
-      <div>
-        <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-space-xs text-body-sm text-on-surface-variant">
-          <Icon name="home" size={18} />
-          <span>Trang chủ</span>
-          <span className="text-outline-variant">/</span>
-          <span>Loyalty &amp; Ưu đãi</span>
-          <span className="text-outline-variant">/</span>
-          <span aria-current="page" className="text-body-sm-medium text-on-surface">
-            Săn Voucher &amp; Giờ Vàng
-          </span>
-        </nav>
-        <h1 className="mt-1 text-headline-xl-mobile tracking-tight text-on-surface sm:text-headline-lg">
-          Săn Voucher &amp; Giờ Vàng Ưu Đãi
-        </h1>
-      </div>
-      <div className="flex items-center gap-space-sm self-start rounded-full bg-surface-container-low px-space-md py-1.5 md:self-auto">
-        <span className="text-body-sm-medium text-on-surface">{customer.fullName}</span>
-        <span aria-hidden="true" className="h-1 w-1 rounded-full bg-outline-variant" />
-        <span className="rounded bg-secondary-fixed px-2 py-0.5 text-caption font-bold text-on-secondary-fixed">
-          {tierLabel(customer.customerTier)}
-        </span>
-        <span aria-hidden="true" className="h-1 w-1 rounded-full bg-outline-variant" />
-        <span data-testid="hunt-points" className="flex items-center gap-1 text-body-semibold text-secondary">
-          <Icon name="stars" size={16} filled />
-          {fmtPoints(customer.pointBalance)} điểm
-        </span>
-      </div>
-    </div>
-  )
-}
-
 function NoticeBanner({ notice, onClose, onViewMine }: { notice: Exclude<Notice, null>; onClose: () => void; onViewMine: () => void }) {
   if (notice.kind === 'success') {
     const { result } = notice
@@ -1000,7 +973,7 @@ function FlashHero({
   return (
     <section
       aria-label="Khung giờ vàng"
-      className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-primary-container via-[#7f1d1d] to-tertiary cust-flow p-space-lg text-on-primary shadow-xl lg:p-space-xl"
+      className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#a3421f] via-[#5f2614] to-[#1d1310] cust-flow p-space-lg text-on-primary shadow-xl lg:p-space-xl"
     >
       <div className="pointer-events-none absolute -top-24 -right-24 h-96 w-96 rounded-full bg-secondary-container/20 blur-3xl" />
       <div className="pointer-events-none absolute -bottom-24 -left-24 h-96 w-96 rounded-full bg-primary-fixed/10 blur-3xl" />
@@ -1035,7 +1008,7 @@ function FlashHero({
                 disabled={btn.disabled || busy}
                 aria-busy={claiming || undefined}
                 onClick={() => onClaim(campaign)}
-                className="flex cursor-pointer items-center gap-2 rounded-xl bg-secondary-container px-space-lg py-3 text-body-semibold text-on-secondary-container shadow-lg transition-all hover:bg-secondary-fixed active:scale-95 disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex cursor-pointer items-center gap-2 rounded-xl bg-[#ffe3d6] px-space-lg py-3 text-body-semibold font-bold text-[#5a2110] shadow-lg transition-all hover:bg-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Icon name="bolt" size={20} filled />
                 {claiming ? 'Đang xử lý...' : btn.label}
@@ -1203,10 +1176,7 @@ function CampaignCard({
   const closed = c.displayStatus === 'SOLD_OUT' || c.displayStatus === 'ENDED'
   const badge = STATUS_BADGE[c.displayStatus]
   const btn = claimButtonState(c, pointBalance)
-  const primary =
-    c.claimMode === 'POINTS'
-      ? 'bg-secondary-container font-bold text-on-secondary-container hover:bg-secondary-fixed-dim'
-      : 'bg-primary-container text-on-primary hover:bg-primary'
+  const primary = btn.disabled ? 'bg-surface-container-high text-on-surface-variant' : 'bg-primary-container text-on-primary hover:bg-primary'
 
   return (
     <li
@@ -1215,7 +1185,7 @@ function CampaignCard({
         closed ? 'opacity-80' : ''
       }`}
     >
-      <div className="relative h-48 w-full overflow-hidden bg-surface-container">
+      <div className="relative h-32 w-full overflow-hidden sm:h-44 bg-surface-container">
         {c.bannerUrl ? (
           <div
             className={`h-full w-full bg-cover bg-center ${closed ? 'grayscale' : ''}`}
@@ -1223,9 +1193,9 @@ function CampaignCard({
           />
         ) : (
           <div
-            className={`flex h-full w-full items-center justify-center bg-gradient-to-br from-primary-container to-tertiary text-on-primary/40 ${closed ? 'grayscale' : ''}`}
+            className={`flex h-full w-full items-center justify-center bg-gradient-to-br from-[#7a341c] to-[#241612] text-white/45 ${closed ? 'grayscale' : ''}`}
           >
-            <Icon name={c.claimMode === 'POINTS' ? 'stars' : 'card_giftcard'} size={64} />
+            <Icon name={c.claimMode === 'POINTS' ? 'stars' : 'card_giftcard'} size={48} />
           </div>
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20" />
@@ -1294,7 +1264,7 @@ function CampaignCard({
             disabled={btn.disabled || busy}
             aria-busy={claiming || undefined}
             onClick={() => onClaim(c)}
-            className={`flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2.5 text-body-sm-medium shadow-sm transition-all disabled:cursor-not-allowed disabled:bg-surface-container disabled:font-normal disabled:text-on-surface-variant/70 disabled:shadow-none ${primary}`}
+            className={`flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2.5 text-body-sm-medium shadow-sm transition-all disabled:cursor-not-allowed disabled:shadow-none ${primary}`}
           >
             {!btn.disabled && <Icon name={c.claimMode === 'POINTS' ? 'stars' : 'card_giftcard'} size={18} />}
             {claiming ? 'Đang xử lý...' : btn.label}

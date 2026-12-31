@@ -956,7 +956,7 @@ function WageBox({ user }: { user: StaffUser }) {
           <div>
             <p className="text-body-sm font-semibold text-on-surface">Mức lương cơ bản</p>
             <p className="text-caption text-on-surface-variant">
-              {!pay ? (error ? '—' : 'Đang tải…') : w ? `${fmtRate(w.hourlyRate)} · tăng ca ${w.overtimeRate ? fmtRate(w.overtimeRate) : 'như giờ thường'}${w.nightShift ? ' · nhân viên khuya' : ''}` : 'Chưa đặt lương'}
+              {!pay ? (error ? '—' : 'Đang tải…') : w ? `${fmtRate(w.hourlyRate)} · tăng ca ${w.overtimeRate ? fmtRate(w.overtimeRate) : pay.overtimeRate ? `${fmtRate(pay.overtimeRate)} (mức chung)` : 'như giờ thường'}${w.nightShift ? ' · nhân viên khuya' : ''}` : 'Chưa đặt lương'}
               {pay?.upcomingWage && ` · từ ${fmtDate(pay.upcomingWage.effectiveFrom)}: ${fmtRate(pay.upcomingWage.hourlyRate)}`}
             </p>
             {msg && (

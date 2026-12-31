@@ -44,7 +44,7 @@ const missSchema = new mongoose.Schema(
 const taskSchema = new mongoose.Schema(
   {
     templateId: { type: mongoose.Schema.Types.ObjectId, ref: 'TaskTemplate', required: true },
-    periodKey: { type: String, required: true }, // ngày (DAILY, ONCE) hoặc thứ 2 của tuần (WEEKLY), YYYY-MM-DD giờ VN; plan:… xếp lịch, board:<ngày>:<n> đưa lên bảng, turned:<id> chờ phân
+    periodKey: { type: String, required: true }, // day:<ngày>:<ca mẫu> việc mặc định; ngày (DAILY, ONCE) hoặc thứ 2 của tuần (WEEKLY), YYYY-MM-DD giờ VN; plan:… quản lý giao, board:<ngày>:<n> đưa lên bảng, turned:<id> chờ phân
     repeat: { type: String, required: true },
     name: { type: String, required: true },
     description: { type: String, default: null },
@@ -65,8 +65,10 @@ const taskSchema = new mongoose.Schema(
     shiftName: { type: String, default: null },
     takers: { type: [takerSchema], default: [] },
     misses: { type: [missSchema], default: [] },
+    // Được giao việc bắt buộc, hết ca chưa làm nhưng không tính chỉ tiêu: không vào ca (absent) hoặc thiếu người làm cùng. Chỉ để quản lý thấy tên trên lịch
+    dropped: { type: [new mongoose.Schema({ userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }, shiftDate: String, shiftName: String, absent: Boolean }, { _id: false })], default: [] },
     noAuto: { type: [mongoose.Schema.Types.ObjectId], default: [] }, // quản lý đã bỏ khỏi việc này: không tự chia lại
-    plannedAt: { type: Date, default: null }, // quản lý kéo vào lịch tuần: chỉ làm trong ngày fromDate, periodKey = plan:<ngày>:<ca mẫu | any>[:<khu vực chọn lúc xếp>]
+    plannedAt: { type: Date, default: null }, // quản lý giao trên lịch tuần: chỉ làm trong ngày fromDate, periodKey = plan:<ngày>:<ca mẫu>
     closedAt: { type: Date, default: null },
     rev: { type: Number, default: 0 }, // tăng mỗi lần đổi: dọn định kỳ không ghi đè lên thao tác vừa xảy ra
   },

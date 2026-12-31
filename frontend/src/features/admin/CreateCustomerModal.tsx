@@ -153,7 +153,7 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
       >
         <div className="flex items-center justify-between bg-surface-container-low px-space-lg py-4">
           <div className="flex items-center gap-space-sm">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-r from-[#6366F1] to-[#8B5CF6] text-white shadow-sm">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-container text-on-primary shadow-sm">
               <Icon name="person_add" size={22} />
             </div>
             <div>
@@ -267,7 +267,7 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-container-lowest p-3 shadow-xs">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#6366F1] text-body-sm font-bold text-white">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#b8512f] text-body-sm font-bold text-white">
                     {initials(existing.fullName)}
                   </div>
                   <div>
@@ -281,7 +281,7 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
                       </span>
                       <span>•</span>
                       <span>
-                        Điểm: <strong className="text-[#6366F1]">{fmtPoints(existing.pointBalance)} điểm</strong>
+                        Điểm: <strong className="text-primary">{fmtPoints(existing.pointBalance)} điểm</strong>
                       </span>
                     </div>
                   </div>
@@ -323,7 +323,7 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
                       type="button"
                       onClick={() => setLoginOpen(true)}
                       aria-haspopup="dialog"
-                      className="flex h-9 cursor-pointer items-center gap-1 rounded-lg bg-[#6366F1] px-3 text-caption font-medium text-white shadow-xs"
+                      className="flex h-9 cursor-pointer items-center gap-1 rounded-lg bg-[#b8512f] px-3 text-caption font-medium text-white shadow-xs"
                     >
                       <Icon name="key" size={16} />
                       Mở tài khoản
@@ -357,7 +357,7 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
               <button
                 type="button"
                 onClick={resetForm}
-                className="flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#6366F1] to-[#8B5CF6] px-space-lg text-body-sm font-medium text-white shadow-sm"
+                className="flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-primary-container px-space-lg text-body-sm font-medium text-on-primary shadow-sm"
               >
                 <Icon name="person_add" size={18} />
                 Tạo khách khác
@@ -366,7 +366,7 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#6366F1] to-[#8B5CF6] px-space-lg text-body-sm font-medium text-white shadow-sm hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-primary-container px-space-lg text-body-sm font-medium text-on-primary shadow-sm hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Icon name="check" size={18} />
                 {submitting ? 'Đang lưu...' : 'Xác nhận lưu khách hàng'}

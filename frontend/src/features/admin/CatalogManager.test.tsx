@@ -257,7 +257,7 @@ describe('CatalogManager (M18, UC-B01)', () => {
     mockCatalog()
     const { user } = renderPage(staff)
     await screen.findByRole('row', { name: 'Cà phê Muối Cung Đình' })
-    expect(screen.getByText(/chế độ chỉ xem/)).toBeInTheDocument()
+    expect(screen.getByText(/chỉ xem/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Thêm dịch vụ mới/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Sửa Cà phê/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Ngừng bán/ })).not.toBeInTheDocument()

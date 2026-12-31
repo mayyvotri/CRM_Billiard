@@ -159,27 +159,12 @@ export default function PointReconciliation({ user, onLogout, onNavigate = () =>
   const doneCount = historyItems.filter((h) => h.status === 'DONE').length
 
   return (
-    <AdminLayout page="reconciliation" user={user} onNavigate={onNavigate} onLogout={logout}>
+    <AdminLayout page="reconciliation" user={user} title="Đối soát sổ cái" note="So số dư ví với tổng giao dịch điểm" onNavigate={onNavigate} onLogout={logout}>
       <div className="flex w-full flex-col space-y-space-lg pb-space-xl">
-        {/* Tiêu đề */}
-        <div className="flex flex-col justify-between gap-space-md lg:flex-row lg:items-end">
-          <div>
-            <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 text-caption text-on-surface-variant">
-              <span>Hệ thống</span>
-              <Icon name="chevron_right" size={14} />
-              <span>Loyalty &amp; Ưu đãi</span>
-              <Icon name="chevron_right" size={14} />
-              <span className="text-primary">Đối soát sổ cái &amp; Kiểm toán [UC-32]</span>
-            </nav>
-            <div className="mt-1 flex flex-wrap items-center gap-3">
-              <h1 className="text-headline-xl tracking-tight text-primary">Đối soát dữ liệu điểm &amp; Sổ cái</h1>
-              <span className="rounded-full bg-surface-container-high px-2.5 py-0.5 text-label-badge text-primary">APPEND-ONLY LEDGER</span>
-            </div>
-            <p className="mt-1 max-w-3xl text-body-sm text-on-surface-variant">
-              Đối chiếu định kỳ giữa tổng bản ghi giao dịch điểm (sổ cái chỉ thêm) và số dư điểm thực tế trên ví hội viên. Hệ thống không tự sửa số dư.
-            </p>
-          </div>
-          <div className="flex shrink-0 flex-wrap gap-3">
+        {/* Nút */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="on-photo text-body-sm text-on-surface">Hệ thống chỉ báo sai lệch, không tự sửa số dư của khách.</p>
+          <div className="flex max-w-full shrink-0 flex-wrap gap-3">
             <button
               type="button"
               onClick={() => setScheduleOpen(true)}
@@ -196,7 +181,7 @@ export default function PointReconciliation({ user, onLogout, onNavigate = () =>
               <Icon name="bolt" size={18} className="text-secondary-container" /> {running ? 'Đang đối soát...' : 'Chạy đối soát ngay'}
             </button>
           </div>
-        </div>
+</div>
 
         {toast && (
           <div role={toast.error ? 'alert' : 'status'} className={`rounded-xl px-space-md py-space-sm text-body-sm-medium ${toast.error ? 'bg-error-container text-on-error-container' : 'bg-primary-fixed text-on-primary-fixed'}`}>
@@ -279,7 +264,7 @@ export default function PointReconciliation({ user, onLogout, onNavigate = () =>
               )}
               <div className="mt-space-md flex flex-col justify-between gap-2 rounded-xl bg-surface-container-low p-3 text-caption text-on-surface-variant md:flex-row md:items-center">
                 <span className="flex items-center gap-1">
-                  <Icon name="verified_user" size={16} /> Mọi điều chỉnh từ đối soát đều chờ Boss phê duyệt trước khi ghi sổ (UC-30).
+                  <Icon name="verified_user" size={16} /> Mọi điều chỉnh từ đối soát đều chờ Boss phê duyệt trước khi ghi sổ.
                 </span>
                 <button type="button" onClick={() => onNavigate('pointApprovals')} className="flex cursor-pointer items-center gap-1 font-semibold text-primary hover:underline">
                   Xem danh sách hàng đợi duyệt điều chỉnh <Icon name="arrow_forward" size={16} />

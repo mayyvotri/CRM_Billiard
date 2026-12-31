@@ -65,7 +65,7 @@ const CHIPS: { type: '' | PointTxType; label: string }[] = [
   { type: 'REVERSAL', label: 'Hoàn huỷ' },
 ]
 
-const LEDGER_ERRORS: Record<string, string> = { ...ERROR_MESSAGES, FORBIDDEN: 'Bạn chưa được cấp quyền xem nhật ký giao dịch điểm (point.view).' }
+const LEDGER_ERRORS: Record<string, string> = { ...ERROR_MESSAGES, FORBIDDEN: 'Bạn chưa được cấp quyền xem nhật ký giao dịch điểm.' }
 const errorOf = (err: unknown) =>
   err instanceof ApiError
     ? err.code === 'VALIDATION_ERROR' && err.details[0]?.message
@@ -131,12 +131,13 @@ export default function PointLedger({ user, onLogout, onNavigate = () => {}, onO
   })
 
   useEffect(() => {
+    if (searchText.trim() === q) return // chữ tìm không đổi → giữ nguyên trang đang xem
     const timer = setTimeout(() => {
       setQ(searchText.trim())
       setPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [searchText])
+  }, [searchText, q])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -189,51 +190,23 @@ export default function PointLedger({ user, onLogout, onNavigate = () => {}, onO
   const sumError = summary?.key === sumKey ? summary.error : null
   const listError = !listLoading ? (list?.error ?? null) : null
   const items = !listLoading ? (list?.items ?? []) : []
-  const forbidden = Boolean(listError?.includes('point.view'))
+  const forbidden = listError === LEDGER_ERRORS.FORBIDDEN
 
   return (
-    <AdminLayout page="points" user={user} onNavigate={onNavigate} onLogout={logout}>
-      <div className="flex w-full flex-col space-y-space-xl pb-space-xl">
-        {/* Tiêu đề */}
-        <div className="flex flex-col justify-between gap-space-md lg:flex-row lg:items-center">
-          <div className="flex flex-col space-y-1">
-            <nav aria-label="Đường dẫn" className="flex items-center gap-2 text-caption text-on-surface-variant">
-              <span>Loyalty &amp; Ưu đãi</span>
-              <Icon name="chevron_right" size={14} />
-              <span className="font-medium text-primary">Nhật ký giao dịch điểm</span>
-            </nav>
-            <h1 className="pt-1 text-headline-xl-mobile tracking-tight text-on-surface md:text-headline-xl">Nhật ký giao dịch điểm thưởng</h1>
-            <p className="max-w-3xl text-body-sm text-on-surface-variant">
-              Theo dõi toàn vẹn lịch sử biến động điểm: tích lũy từ hóa đơn, khấu trừ voucher, đổi quà, hoàn tác sự cố và lệnh điều chỉnh trên toàn CLB Điểm Hẹn.
-            </p>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-space-sm self-start lg:self-center">
-            <button type="button" {...COMING_SOON} className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface-container-lowest px-space-md py-2.5 text-body-sm-medium text-on-surface shadow-sm hover:bg-surface-container">
-              <Icon name="download" size={18} className="text-on-surface-variant" />
-              Xuất báo cáo (CSV/Excel)
-            </button>
-            {meta?.canAdjust && (
-              <button
-                type="button"
-                onClick={() => setAdjusting(true)}
-                aria-haspopup="dialog"
-                className="flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-primary-container via-primary to-surface-tint px-space-lg py-2.5 text-body-sm-medium text-on-primary shadow-md hover:opacity-95"
-              >
-                <Icon name="tune" size={18} />
-                Tạo điều chỉnh thủ công
-              </button>
-            )}
-          </div>
-        </div>
-
+    <AdminLayout page="points" user={user} title="Giao dịch điểm" note="Mọi lần tích, đổi, hoàn và điều chỉnh điểm" onNavigate={onNavigate} onLogout={logout}>
+      <div className="flex w-full flex-col space-y-space-md pb-space-xl">
         {forbidden ? (
-          <div role="alert" className="animate-slide-down rounded-xl bg-error-container px-space-md py-space-md text-body-sm text-on-error-container">
-            {listError}
+          <div role="alert" className="animate-slide-down mx-auto mt-space-lg flex w-full max-w-lg flex-col items-center gap-space-sm rounded-2xl bg-surface-container-lowest p-space-xl text-center shadow-sm">
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10 text-primary">
+              <Icon name="lock" size={28} />
+            </span>
+            <p className="text-body-semibold text-on-surface">{listError}</p>
+            <p className="text-body-sm text-on-surface-variant">Nhờ chủ quán bật quyền "Xem nhật ký giao dịch điểm" cho tài khoản này ở màn Tài khoản nhân viên.</p>
           </div>
         ) : (
           <>
             {/* KPI */}
-            <section aria-label="Chỉ số điểm" className="grid grid-cols-1 gap-space-lg sm:grid-cols-2 lg:grid-cols-4">
+            <section aria-label="Chỉ số điểm" className="grid grid-cols-1 gap-space-md sm:grid-cols-2 lg:grid-cols-4">
               <Kpi label="Điểm phát hành" sub="Total issued" icon="add_circle" iconCls="bg-primary-fixed/60 text-primary-container" value={sum?.kpi.issued}>
                 {sum &&
                   (sum.kpi.issuedChangePercent === null ? (
@@ -267,13 +240,13 @@ export default function PointLedger({ user, onLogout, onNavigate = () => {}, onO
               <div className="mb-4 flex flex-col justify-between gap-3 lg:flex-row lg:items-start">
                 <div>
                   <h2 className="text-headline-sm text-on-surface">Biến động điểm tích &amp; tiêu {RANGE_TITLE[range]}</h2>
-                  <p className="text-caption text-on-surface-variant">Tích lũy (EARN), tiêu dùng (đổi quà + voucher) và điều chỉnh {sum?.bucket === 'week' ? 'theo tuần' : 'theo ngày'}</p>
+                  <p className="text-caption text-on-surface-variant">Tích luỹ, tiêu dùng (đổi quà + voucher) và điều chỉnh {sum?.bucket === 'week' ? 'theo tuần' : 'theo ngày'}</p>
                 </div>
                 <div className="flex flex-col items-start gap-2 lg:items-end">
                   <div className="flex flex-wrap items-center gap-3 text-caption text-on-surface-variant">
-                    <Legend color="bg-primary-container" label="Tích luỹ (EARN)" />
-                    <Legend color="bg-tertiary-container" label="Tiêu dùng (REDEEM)" />
-                    <Legend color="bg-secondary-container" label="Điều chỉnh (ADJUST)" />
+                    <Legend color="bg-[#e8704a]" label="Tích luỹ" />
+                    <Legend color="bg-[#5b9bd5]" label="Tiêu dùng" />
+                    <Legend color="bg-[#b98a1f]" label="Điều chỉnh" />
                   </div>
                   <div role="group" aria-label="Kỳ biểu đồ" className="inline-flex rounded-xl bg-surface-container-low p-1 text-caption">
                     {RANGES.map((r) => (
@@ -348,9 +321,26 @@ export default function PointLedger({ user, onLogout, onNavigate = () => {}, onO
                     )
                   })}
                 </div>
-                <span className="text-caption text-on-surface-variant" aria-live="polite">
+                <span className="text-caption text-on-surface-variant sm:mr-auto" aria-live="polite">
                   Tìm thấy <strong className="text-on-surface">{meta ? fmtPoints(meta.total) : '–'}</strong> giao dịch điểm
                 </span>
+<div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center gap-space-sm">
+            <button type="button" {...COMING_SOON} className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface-container-low px-space-md py-2.5 text-body-sm-medium text-on-surface shadow-sm hover:bg-surface-container">
+              <Icon name="download" size={18} className="text-on-surface-variant" />
+              Xuất báo cáo (CSV/Excel)
+            </button>
+            {meta?.canAdjust && (
+              <button
+                type="button"
+                onClick={() => setAdjusting(true)}
+                aria-haspopup="dialog"
+                className="flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-primary-container via-primary to-surface-tint px-space-lg py-2.5 text-body-sm-medium text-on-primary shadow-md hover:opacity-95"
+              >
+                <Icon name="tune" size={18} />
+                Tạo điều chỉnh thủ công
+              </button>
+            )}
+          </div>
               </div>
             </section>
 
@@ -471,14 +461,12 @@ function Kpi({
 }) {
   return (
     <div
-      className={`relative flex flex-col justify-between overflow-hidden rounded-2xl p-space-lg shadow-sm ${
-        highlight ? 'bg-gradient-to-br from-secondary-fixed/40 to-surface-container-lowest ring-1 ring-secondary-container/40' : 'bg-surface-container-lowest'
-      }`}
+      className="relative flex flex-col justify-between overflow-hidden rounded-2xl bg-surface-container-lowest p-5 shadow-sm"
     >
       <div className="flex items-start justify-between">
         <div className="flex flex-col">
-          <span className="text-caption font-semibold tracking-wider text-on-surface-variant uppercase">
-            {label} <span className="normal-case">({sub})</span>
+          <span className="text-caption font-semibold text-on-surface-variant">
+            {label}
           </span>
           <span className={`mt-1 text-kpi-number ${highlight ? 'text-secondary' : 'text-on-surface'}`} data-testid={`kpi-${sub.toLowerCase().replace(/\s/g, '-')}`}>
             {value === undefined ? '–' : <CountUp value={value} format={fmtPoints} />} <span className="text-base font-normal text-on-surface-variant">điểm</span>
@@ -539,19 +527,19 @@ function BarChart({ data }: { data: LedgerSummary }) {
           </div>
           <div className="flex justify-between gap-4">
             <span>
-              <span className="text-primary-container">●</span> Phát hành:
+              <span className="text-[#e8704a]">●</span> Phát hành:
             </span>
             <strong className="text-primary">+{fmtPoints(b.earn)} điểm</strong>
           </div>
           <div className="flex justify-between gap-4">
             <span>
-              <span className="text-tertiary-container">●</span> Tiêu dùng:
+              <span className="text-[#5b9bd5]">●</span> Tiêu dùng:
             </span>
             <strong className="text-tertiary">−{fmtPoints(b.redeem)} điểm</strong>
           </div>
           <div className="flex justify-between gap-4">
             <span>
-              <span className="text-secondary-container">●</span> Điều chỉnh:
+              <span className="text-[#b98a1f]">●</span> Điều chỉnh:
             </span>
             <strong className="text-secondary">{signed(b.adjust)} điểm</strong>
           </div>
@@ -570,9 +558,9 @@ function BarChart({ data }: { data: LedgerSummary }) {
               onMouseLeave={() => setHover(null)}
               className={`flex h-full min-w-0 flex-1 cursor-pointer flex-col justify-end overflow-hidden rounded-t-md ${i === active ? 'ring-2 ring-primary ring-offset-1' : ''}`}
             >
-              <span className="block w-full bg-secondary-container" style={{ height: h(Math.abs(bk.adjust)) }} />
-              <span className="block w-full bg-tertiary-container" style={{ height: h(bk.redeem) }} />
-              <span className="block w-full bg-primary-container" style={{ height: h(bk.earn) }} />
+              <span className="block w-full bg-[#b98a1f]" style={{ height: h(Math.abs(bk.adjust)) }} />
+              <span className="block w-full bg-[#5b9bd5]" style={{ height: h(bk.redeem) }} />
+              <span className="block w-full bg-[#e8704a]" style={{ height: h(bk.earn) }} />
             </button>
           )
         })}

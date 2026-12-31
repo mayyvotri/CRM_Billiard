@@ -3,12 +3,17 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
 import { getDayBoard } from '../../api/attendance'
+import type { DayRow } from '../../api/attendance'
+import { getPointLedgerSummary } from '../../api/points'
+import type { LedgerRange, LedgerSummary } from '../../api/points'
 import { getDashboard } from '../../api/reports'
 import type { Dashboard, DashboardActivity, DashboardCampaign, DashboardQuery, DashboardRange, DashboardTopCustomer } from '../../api/reports'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, fmtDate, fmtPoints, fmtTime, tierLabel, txMeta, vnDateKey } from '../customer/format'
+import { Ring, TwoBars } from '../staff/employeeCharts'
+import { DAY_STATUS, fmtRange } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
 
@@ -62,6 +67,8 @@ export default function BossDashboard({ user, onLogout, onNavigate = () => {} }:
   const loading = result?.filterKey !== filterKey
   const data = loading ? null : (result?.data ?? null)
   const error = loading ? null : (result?.error ?? null)
+
+  const last = result?.data ?? null // tên trang giữ nguyên trong lúc tải kỳ mới
 
   const onLogoutRef = useRef(onLogout)
   useEffect(() => {
@@ -126,9 +133,15 @@ export default function BossDashboard({ user, onLogout, onNavigate = () => {} }:
   )
 
   return (
-    <AdminLayout page="dashboard" user={user} onNavigate={onNavigate} onLogout={logout}>
-      <div className="flex w-full flex-col space-y-space-lg pb-space-xl">
-        {data && !data.isEmpty && <Hero name={user.fullName} data={data} />}
+    <AdminLayout
+      page="dashboard"
+      user={user}
+      title={last && !last.isEmpty ? `Chào Boss ${user.fullName} 👋` : 'Tổng quan quán'}
+      note={last ? `${periodLabel(last)} · ${periodRangeText(last)}${last.campaigns.length ? ` · ${last.campaigns.length} chiến dịch đang chạy` : ''}` : 'Khách hàng và nhân viên của quán'}
+      onNavigate={onNavigate}
+      onLogout={logout}
+    >
+      <div className="flex w-full flex-col gap-space-md pb-space-xl">
         {filterBar}
 
         {error && (
@@ -274,69 +287,18 @@ function FilterBar({
 
 // ---------------- Trạng thái có dữ liệu ----------------
 
-function Hero({ name, data }: { name: string; data: Dashboard }) {
-  const label = periodLabel(data)
-  return (
-    <div className="relative overflow-hidden rounded-[24px] bg-gradient-to-r from-[#6366F1] via-[#7557F4] to-[#8B5CF6] p-6 text-white shadow-xl shadow-[#6366F1]/15 lg:p-8">
-      <div aria-hidden="true" className="pointer-events-none absolute -top-24 -right-16 h-80 w-80 rounded-full bg-white/10 blur-3xl" />
-      <div aria-hidden="true" className="pointer-events-none absolute -bottom-28 left-1/3 h-96 w-96 rounded-full bg-secondary-container/15 blur-3xl" />
-      <div className="relative z-10 flex flex-col gap-6 xl:flex-row xl:items-center xl:justify-between">
-        <div className="max-w-3xl space-y-2">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/15 px-3 py-1 text-caption font-semibold tracking-wide backdrop-blur-md">
-            <span className="h-2 w-2 rounded-full bg-emerald-400" />
-            Billiards &amp; Lounge CRM
-          </div>
-          <h1 className="text-headline-xl-mobile text-white md:text-headline-xl">Chào Boss {name} 👋</h1>
-          <p className="text-body-regular leading-relaxed text-white/90">
-            {label} có{' '}
-            <span className="font-semibold text-white underline decoration-white/40 underline-offset-4">{fmtPoints(data.customers.new)} khách mới</span>,{' '}
-            <span className="font-semibold text-white">{fmtPoints(data.customers.active)} khách có giao dịch điểm</span> và{' '}
-            <span className="font-semibold text-amber-200">{fmtPoints(data.points.issued)} điểm</span> được phát hành.
-          </p>
-          <div className="flex flex-wrap items-center gap-2 pt-1 text-caption text-white/80">
-            <span className="inline-flex items-center gap-1.5 rounded-lg bg-black/15 px-2.5 py-1 backdrop-blur-sm">
-              <Icon name="calendar_today" size={15} className="text-amber-300" />
-              {periodRangeText(data)}
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-lg bg-black/15 px-2.5 py-1 backdrop-blur-sm">
-              <Icon name="confirmation_number" size={15} className="text-emerald-300" />
-              {data.campaigns.length} chiến dịch đang chạy
-            </span>
-          </div>
-        </div>
-        <nav aria-label="Thao tác nhanh" className="grid shrink-0 grid-cols-2 gap-2.5 sm:grid-cols-4 xl:w-[380px] xl:grid-cols-2">
-          {[
-            { icon: 'point_of_sale', label: 'Tạo đơn POS' },
-            { icon: 'bolt', label: 'Tạo chiến dịch', tone: 'bg-amber-400/30 text-amber-200' },
-            { icon: 'publish', label: 'Import dữ liệu' },
-            { icon: 'analytics', label: 'Xem báo cáo' },
-          ].map((a) => (
-            <button
-              key={a.label}
-              type="button"
-              {...COMING_SOON}
-              className="group flex cursor-pointer items-center gap-2.5 rounded-xl border border-white/20 bg-white/15 px-3.5 py-2.5 text-white backdrop-blur-md transition-all hover:border-white/40 hover:bg-white/25"
-            >
-              <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${a.tone ?? 'bg-white/20'}`}>
-                <Icon name={a.icon} size={18} />
-              </span>
-              <span className="truncate text-body-sm font-medium">{a.label}</span>
-            </button>
-          ))}
-        </nav>
-      </div>
-    </div>
-  )
-}
-
 // Nhân viên hôm nay: số liệu từ bảng chấm công trong ngày (cùng nguồn với "Lịch & Chấm công")
-function StaffToday({ onLogout, onOpen, className = 'xl:col-span-7' }: { onLogout: () => void; onOpen: () => void; className?: string }) {
+const ROW_ORDER: DayRow['status'][] = ['NOT_IN', 'ABSENT', 'MISSING_OUT', 'WORKING', 'UPCOMING', 'CLOSED']
+const MAX_ROWS = 5
+
+function StaffToday({ onLogout, onOpen, className = 'xl:col-span-8' }: { onLogout: () => void; onOpen: () => void; className?: string }) {
   const [today] = useState(() => vnDateKey(new Date()))
   const board = useLoad(`boss-board-${today}`, (s) => getDayBoard(today, s), onLogout)
   useSocketEvent('attendance:changed', board.reload)
   useSocketEvent('roster:changed', board.reload)
   const s = board.data?.summary
-  const working = board.data?.rows.filter((r) => r.status === 'WORKING') ?? []
+  const rows = [...(board.data?.rows ?? [])].sort((a, b) => ROW_ORDER.indexOf(a.status) - ROW_ORDER.indexOf(b.status))
+  const working = rows.filter((r) => r.status === 'WORKING')
   const tiles = [
     { label: 'Đang làm', value: s?.working, alert: false },
     { label: 'Chưa vào ca / Vắng', value: s?.notIn, alert: !!s?.notIn },
@@ -344,9 +306,9 @@ function StaffToday({ onLogout, onOpen, className = 'xl:col-span-7' }: { onLogou
     { label: 'Quên tan ca', value: s?.missingOut, alert: !!s?.missingOut },
   ]
   return (
-    <section aria-label="Nhân viên hôm nay" className={`flex flex-col rounded-2xl bg-surface-container-lowest p-6 shadow-sm ${className}`}>
+    <section aria-label="Nhân viên hôm nay" className={`flex flex-col rounded-2xl bg-surface-container-lowest p-5 shadow-sm ${className}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-headline-sm font-bold text-on-surface">Nhân Viên Hôm Nay</h2>
+        <h2 className="text-headline-sm font-bold text-on-surface">Nhân viên hôm nay</h2>
         <button type="button" onClick={onOpen} className="flex cursor-pointer items-center gap-1 text-body-sm font-semibold text-primary hover:underline">
           Lịch &amp; Chấm công
           <Icon name="arrow_forward" size={16} />
@@ -357,81 +319,95 @@ function StaffToday({ onLogout, onOpen, className = 'xl:col-span-7' }: { onLogou
           {board.error}
         </p>
       )}
-      <dl className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <dl className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">
         {tiles.map((x) => (
           <div key={x.label} className="rounded-xl bg-surface-container-low p-3">
             <dt className="text-caption text-on-surface-variant">{x.label}</dt>
-            <dd className={`mt-1 text-headline-sm font-bold ${x.alert ? 'text-error' : 'text-on-surface'}`}>{x.value ?? '–'}</dd>
+            <dd className={`mt-1 text-headline-sm font-bold tabular-nums ${x.alert ? 'text-error' : 'text-on-surface'}`}>{x.value ?? '–'}</dd>
           </div>
         ))}
       </dl>
       {board.data && (
-        <p className="mt-4 text-body-sm text-on-surface-variant">
+        <p className="mt-3 text-body-sm text-on-surface-variant">
           {working.length > 0 ? `Đang trong ca: ${working.map((r) => r.staff.fullName ?? 'Tài khoản đã xoá').join(', ')}.` : 'Hiện chưa có ai chấm công vào ca.'}
         </p>
+      )}
+      {rows.length > 0 && (
+        <ul aria-label="Người có ca hôm nay" className="mt-2 divide-y divide-white/10">
+          {rows.slice(0, MAX_ROWS).map((r, i) => (
+            <li key={r.attendanceId ?? `${r.staff.id}-${i}`} className="flex items-center gap-3 py-2 text-body-sm">
+              <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-caption font-bold text-on-surface">
+                {initials(r.staff.fullName ?? '?')}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold text-on-surface">{r.staff.fullName ?? 'Tài khoản đã xoá'}</span>
+                <span className="block truncate text-caption text-on-surface-variant">
+                  {r.shiftName ?? 'Ngoài lịch'}
+                  {r.plannedStartAt && ` · ${fmtRange(r.plannedStartAt, r.plannedEndAt)}`}
+                </span>
+              </span>
+              {r.checkInAt && <span className="text-caption text-on-surface-variant max-sm:hidden">Vào {fmtTime(r.checkInAt)}</span>}
+              <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-caption font-semibold ${DAY_STATUS[r.status].cls}`}>{DAY_STATUS[r.status].label}</span>
+            </li>
+          ))}
+          {rows.length > MAX_ROWS && <li className="pt-2 text-caption text-on-surface-variant">Và {rows.length - MAX_ROWS} người khác.</li>}
+        </ul>
       )}
     </section>
   )
 }
 
 function FullDashboard({ data, onLogout, onOpenShifts }: { data: Dashboard; onLogout: () => void; onOpenShifts: () => void }) {
-  const { customers, points } = data
+  const { customers } = data
   const compare = data.period.range === 'today' ? 'so với hôm qua' : 'so với kỳ trước'
   // Tăng trưởng hội viên = khách mới / số khách đầu kỳ
   const base = customers.total - customers.new
   const growth = base > 0 ? Math.round((customers.new / base) * 1000) / 10 : null
+  const share = customers.total > 0 ? customers.active / customers.total : 0
 
   return (
     <>
-      <section aria-label="Chỉ số khách hàng" className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Tổng khách hàng" value={<CountUp value={customers.total} format={fmtPoints} />} icon="group" gradient="from-[#6366F1] to-[#8B5CF6]">
-          <span className="text-on-surface-variant">Hồ sơ đang hoạt động</span>
+      <section aria-label="Chỉ số khách hàng" className="stagger grid grid-cols-2 gap-space-sm sm:gap-space-md xl:grid-cols-4">
+        <StatCard
+          label="Tổng khách hàng"
+          value={<CountUp value={customers.total} format={fmtPoints} />}
+          figure={
+            <Ring value={share} className="h-14 w-14">
+              <span className="text-caption font-bold tabular-nums">{Math.round(share * 100)}%</span>
+            </Ring>
+          }
+        >
+          <span className="text-on-surface-variant">{Math.round(share * 100)}% có giao dịch trong kỳ</span>
         </StatCard>
-        <StatCard label="Khách hàng mới" value={<CountUp value={customers.new} format={fmtPoints} />} unit="hội viên" icon="person_add" gradient="from-[#0EA5E9] to-[#06B6D4]">
+        <StatCard label="Khách hàng mới" value={<CountUp value={customers.new} format={fmtPoints} />} unit="hội viên" figure={<TwoBars before={customers.newPrevious} now={customers.new} />}>
           <Trend value={customers.newChangePercent} label={compare} />
         </StatCard>
-        <StatCard label="Khách có giao dịch" value={<CountUp value={customers.active} format={fmtPoints} />} unit="khách" icon="vital_signs" gradient="from-[#F43F5E] to-[#FB7185]">
+        <StatCard label="Khách có giao dịch" value={<CountUp value={customers.active} format={fmtPoints} />} unit="khách" figure={<TwoBars before={customers.activePrevious} now={customers.active} />}>
           <Trend value={customers.activeChangePercent} label={compare} />
         </StatCard>
         <StatCard
           label="Tăng trưởng hội viên"
           value={growth === null ? '—' : `+${String(growth).replace('.', ',')}%`}
-          valueClass="text-primary"
-          icon="trending_up"
-          gradient="from-[#10B981] to-[#059669]"
+          figure={<Icon name="trending_up" size={34} className="text-primary" />}
         >
           <span className="text-on-surface-variant">Khách mới / số khách đầu kỳ</span>
         </StatCard>
       </section>
 
-      <section aria-label="Chỉ số điểm" className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <MiniCard label="Điểm phát hành" icon="loyalty" tone="bg-amber-50 text-amber-700">
-          <div className="mt-2 text-kpi-number font-bold text-amber-600" data-testid="points-issued">
-            +<CountUp value={points.issued} format={fmtPoints} /> <span className="text-headline-sm font-medium">điểm</span>
-          </div>
-          <div className="mt-2 flex items-center justify-between text-caption">
-            <span className="text-on-surface-variant">Tích điểm + điều chỉnh cộng</span>
-            <Trend value={points.issuedChangePercent} />
-          </div>
-        </MiniCard>
-        <MiniCard label="Điểm đã tiêu / đổi" icon="redeem" tone="bg-indigo-50 text-indigo-700">
-          <div className="mt-2 text-kpi-number font-bold text-indigo-600" data-testid="points-spent">
-            {points.spent > 0 ? '−' : ''}
-            <CountUp value={points.spent} format={fmtPoints} /> <span className="text-headline-sm font-medium">điểm</span>
-          </div>
-          <div className="mt-2 flex items-center justify-between text-caption">
-            <span className="text-on-surface-variant">Đổi quà &amp; voucher</span>
-            <Trend value={points.spentChangePercent} />
-          </div>
-        </MiniCard>
-      </section>
+      <div className="grid grid-cols-1 gap-space-md xl:grid-cols-12">
+        <PointsFlow range={data.period.range === 'today' || data.period.range === '7d' ? '7d' : '30d'} stamp={data.generatedAt} onLogout={onLogout} />
+        <div className="grid grid-cols-1 content-start gap-space-md md:grid-cols-2 xl:col-span-4 xl:grid-cols-1 xl:content-stretch">
+          <PointsCard data={data} />
+          <QuickActions />
+        </div>
+      </div>
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+      <div className="grid grid-cols-1 gap-space-md xl:grid-cols-12">
         <StaffToday onLogout={onLogout} onOpen={onOpenShifts} />
         <CampaignCard campaigns={data.campaigns} />
       </div>
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+      <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-12">
         <TopCustomers rows={data.topCustomers} total={customers.total} periodLabel={periodLabel(data)} />
         <RecentActivities items={data.recentActivities} generatedAt={data.generatedAt} />
       </div>
@@ -439,53 +415,172 @@ function FullDashboard({ data, onLogout, onOpenShifts }: { data: Dashboard; onLo
   )
 }
 
-function StatCard({
-  label,
-  value,
-  unit,
-  icon,
-  gradient,
-  valueClass = 'text-on-surface',
-  children,
-}: {
-  label: string
-  value: ReactNode
-  unit?: string
-  icon: string
-  gradient: string
-  valueClass?: string
-  children: ReactNode
-}) {
+function StatCard({ label, value, unit, figure, children }: { label: string; value: ReactNode; unit?: string; figure: ReactNode; children: ReactNode }) {
   return (
-    <div className="card-hover relative overflow-hidden rounded-2xl bg-surface-container-lowest p-5 shadow-sm">
-      <div className="flex items-start justify-between">
-        <div>
-          <span className="text-caption font-medium text-on-surface-variant">{label}</span>
-          <div className={`mt-1 text-kpi-number tracking-tight ${valueClass}`}>
+    <div className="card-hover flex flex-col justify-between rounded-2xl bg-surface-container-lowest p-4 shadow-sm sm:p-5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <span className="text-body-sm font-medium text-on-surface-variant">{label}</span>
+          <div className="mt-1 text-kpi-number tracking-tight whitespace-nowrap text-on-surface">
             {value}
             {unit && <span className="text-body-sm font-normal text-on-surface-variant"> {unit}</span>}
           </div>
         </div>
-        <div className={`flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-tr text-white shadow-sm ${gradient}`}>
-          <Icon name={icon} size={22} />
+        <div aria-hidden="true" className="shrink-0 max-sm:hidden">
+          {figure}
         </div>
       </div>
-      <div className="mt-3 flex items-center gap-1 text-caption">{children}</div>
+      <div className="mt-2 flex items-center gap-1 text-caption">{children}</div>
     </div>
   )
 }
 
-function MiniCard({ label, icon, tone, children }: { label: string; icon: string; tone: string; children: ReactNode }) {
+const EARN = '#e8704a'
+const SPEND = '#5b9bd5'
+
+// Điểm tích / tiêu từng ngày: cột đôi, rê chuột / chạm / Tab để xem số từng ngày
+function PointsFlow({ range, stamp, onLogout }: { range: LedgerRange; stamp: string; onLogout: () => void }) {
+  const [state, setState] = useState<{ range: LedgerRange; data: LedgerSummary | null } | null>(null)
+  const [picked, setPicked] = useState<number | null>(null)
+  const logoutRef = useRef(onLogout)
+  useEffect(() => {
+    logoutRef.current = onLogout
+  })
+  // stamp đổi mỗi lần dashboard làm mới → biểu đồ làm mới theo
+  useEffect(() => {
+    const ctrl = new AbortController()
+    getPointLedgerSummary(range, ctrl.signal)
+      .then((data) => setState({ range, data }))
+      .catch((err: unknown) => {
+        if (ctrl.signal.aborted) return
+        if (err instanceof ApiError && err.code === 'UNAUTHENTICATED') {
+          clearTokens()
+          logoutRef.current()
+          return
+        }
+        setState((prev) => (prev?.range === range && prev.data ? prev : { range, data: null }))
+      })
+    return () => ctrl.abort()
+  }, [range, stamp])
+  const data = state?.range === range ? state.data : undefined // undefined = đang tải, null = lỗi
+  const list = data?.buckets ?? []
+  const top = Math.max(1, ...list.map((b) => Math.max(b.earn, b.redeem)))
+  const at = picked !== null && picked < list.length ? picked : null
+  const sum = (k: 'earn' | 'redeem') => (at === null ? list.reduce((n, b) => n + b[k], 0) : list[at][k])
+  const every = Math.max(1, Math.ceil(list.length / 8))
   return (
-    <div className="card-hover rounded-2xl bg-surface-container-lowest p-5 shadow-sm">
-      <div className="flex items-center justify-between">
-        <span className="text-caption font-medium tracking-wider text-on-surface-variant uppercase">{label}</span>
-        <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${tone}`}>
-          <Icon name={icon} size={18} />
+    <section aria-label="Điểm tích và tiêu từng ngày" className="flex flex-col rounded-2xl bg-surface-container-lowest p-5 shadow-sm xl:col-span-8">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-headline-sm font-bold text-on-surface">Điểm tích và tiêu</h2>
+        <span aria-live="polite" className="text-body-sm text-on-surface-variant">
+          {at === null ? (range === '7d' ? '7 ngày gần nhất' : '30 ngày gần nhất') : `Ngày ${fmtDate(list[at].start)}`}
         </span>
       </div>
-      {children}
-    </div>
+      {data === null ? (
+        <p className="flex flex-1 items-center justify-center py-space-xl text-body-sm text-on-surface-variant">Chưa tải được biểu đồ điểm.</p>
+      ) : data === undefined ? (
+        <div className="mt-4 min-h-64 flex-1 animate-pulse rounded-xl bg-white/5" />
+      ) : (
+        <>
+          <div className="mt-2 flex flex-wrap gap-x-space-lg gap-y-1">
+            {([['Đã tích', 'earn', EARN], ['Đã tiêu', 'redeem', SPEND]] as const).map(([label, k, color]) => (
+              <p key={k} className="flex items-baseline gap-2">
+                <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm" style={{ background: color }} />
+                <span className="text-body-sm text-on-surface-variant">{label}</span>
+                <strong className="text-headline-sm font-bold tabular-nums text-on-surface">{fmtPoints(sum(k))}</strong>
+              </p>
+            ))}
+          </div>
+          <div className="relative mt-4 flex min-h-56 flex-1 items-stretch gap-[2px] border-b border-white/20 pr-10" onMouseLeave={() => setPicked(null)}>
+            {[0.5, 1].map((g) => (
+              <span key={g} aria-hidden="true" className="pointer-events-none absolute inset-x-0 border-t border-white/10" style={{ bottom: `${g * 100}%` }}>
+                <span className="absolute right-0 text-[11px] text-on-surface-variant">{fmtPoints(Math.round(top * g))}</span>
+              </span>
+            ))}
+            {list.map((b, i) => (
+              <button
+                key={b.start}
+                type="button"
+                aria-label={`${fmtDate(b.start)}: tích ${fmtPoints(b.earn)} điểm, tiêu ${fmtPoints(b.redeem)} điểm`}
+                onMouseEnter={() => setPicked(i)}
+                onFocus={() => setPicked(i)}
+                onBlur={() => setPicked(null)}
+                onClick={() => setPicked(i)}
+                className={`relative flex min-w-0 flex-1 cursor-pointer items-end justify-center gap-[2px] rounded-t-lg transition-colors ${at === i ? 'bg-white/10' : 'hover:bg-white/5'}`}
+              >
+                {([[b.earn, EARN], [b.redeem, SPEND]] as const).map(([v, color]) => (
+                  <span key={color} className="g31-up max-w-6 flex-1 rounded-t" style={{ height: v > 0 ? `max(3px, ${(v / top) * 100}%)` : 0, background: color, animationDelay: `${i * 25}ms` }} />
+                ))}
+              </button>
+            ))}
+          </div>
+          <div aria-hidden="true" className="mt-1.5 flex gap-[2px] pr-10 text-center text-[11px] text-on-surface-variant">
+            {list.map((b, i) => (
+              <span key={b.start} className="min-w-0 flex-1 whitespace-nowrap">
+                <span className="flex justify-center">{(list.length - 1 - i) % every === 0 ? fmtDate(b.start).slice(0, 5) : ''}</span>
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
+// Điểm phát hành / đã tiêu trong kỳ đang chọn
+function PointsCard({ data }: { data: Dashboard }) {
+  const { points } = data
+  const top = Math.max(points.issued, points.spent, 1)
+  const lines = [
+    { label: 'Phát hành', note: 'Tích điểm + điều chỉnh cộng', id: 'points-issued', sign: '+', v: points.issued, change: points.issuedChangePercent, color: EARN },
+    { label: 'Đã tiêu / đổi', note: 'Đổi quà & voucher', id: 'points-spent', sign: points.spent > 0 ? '−' : '', v: points.spent, change: points.spentChangePercent, color: SPEND },
+  ]
+  return (
+    <section aria-label="Chỉ số điểm" className="flex flex-col justify-between gap-space-md rounded-2xl bg-surface-container-lowest p-5 shadow-sm">
+      <h2 className="flex items-baseline justify-between gap-2 text-headline-sm font-bold text-on-surface">
+        Điểm thưởng <span className="text-body-sm font-normal text-on-surface-variant">{periodLabel(data)}</span>
+      </h2>
+      {lines.map((x) => (
+        <div key={x.id}>
+          <p className="flex items-baseline justify-between gap-2 text-body-sm text-on-surface-variant">
+            <span title={x.note}>{x.label}</span>
+            <span className="text-headline-sm font-bold tabular-nums text-on-surface" data-testid={x.id}>
+              {x.sign}
+              <CountUp value={x.v} format={fmtPoints} /> <span className="text-body-sm font-normal text-on-surface-variant">điểm</span>
+            </span>
+          </p>
+          <div aria-hidden="true" className="my-1.5 h-2 overflow-hidden rounded-full bg-white/10">
+            <span className="g31-grow block h-full rounded-full" style={{ width: `${(x.v / top) * 100}%`, background: x.color }} />
+          </div>
+          <p className="text-caption">
+            <Trend value={x.change} label="so với kỳ trước" />
+          </p>
+        </div>
+      ))}
+    </section>
+  )
+}
+
+function QuickActions() {
+  return (
+    <nav aria-label="Thao tác nhanh" className="grid grid-cols-2 gap-2 rounded-2xl bg-surface-container-lowest p-3 shadow-sm">
+      {[
+        { icon: 'point_of_sale', label: 'Tạo đơn POS' },
+        { icon: 'bolt', label: 'Tạo chiến dịch' },
+        { icon: 'publish', label: 'Import dữ liệu' },
+        { icon: 'analytics', label: 'Xem báo cáo' },
+      ].map((a) => (
+        <button
+          key={a.label}
+          type="button"
+          {...COMING_SOON}
+          className="flex cursor-pointer flex-col items-start gap-2 rounded-xl bg-surface-container-low p-3 text-left text-body-sm font-medium text-on-surface transition-colors hover:bg-surface-container-high"
+        >
+          <Icon name={a.icon} size={20} className="text-primary" />
+          {a.label}
+        </button>
+      ))}
+    </nav>
   )
 }
 
@@ -511,7 +606,7 @@ function CampaignCard({ campaigns }: { campaigns: DashboardCampaign[] }) {
   const r = 40
   const circ = 2 * Math.PI * r
   return (
-    <section aria-label="Chiến dịch đang chạy" className="flex flex-col justify-between rounded-2xl bg-surface-container-lowest p-6 shadow-sm xl:col-span-5">
+    <section aria-label="Chiến dịch đang chạy" className="flex flex-col justify-between rounded-2xl bg-surface-container-lowest p-5 shadow-sm xl:col-span-4">
       {!c ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-1 py-space-lg text-center">
           <Icon name="confirmation_number" size={32} className="text-outline" />
@@ -536,15 +631,15 @@ function CampaignCard({ campaigns }: { campaigns: DashboardCampaign[] }) {
           <div className="my-4 flex items-center gap-6">
             <div className="relative flex h-28 w-28 shrink-0 items-center justify-center">
               <svg viewBox="0 0 100 100" className="h-28 w-28 -rotate-90" aria-hidden="true">
-                <circle cx="50" cy="50" r={r} fill="none" stroke="var(--color-surface-container)" strokeWidth="10" />
+                <circle cx="50" cy="50" r={r} fill="none" stroke="rgba(255,255,255,.16)" strokeWidth="10" />
                 <circle
                   cx="50"
                   cy="50"
                   r={r}
                   fill="none"
-                  stroke="#6366F1"
+                  stroke="#e8704a"
                   strokeWidth="10"
-                  strokeLinecap="round"
+                  strokeLinecap={c.usageRate > 0 ? 'round' : 'butt'}
                   strokeDasharray={`${(circ * Math.min(c.usageRate, 100)) / 100} ${circ}`}
                 />
               </svg>
@@ -555,16 +650,16 @@ function CampaignCard({ campaigns }: { campaigns: DashboardCampaign[] }) {
             </div>
             <dl className="flex-1 space-y-2 text-caption">
               <Row label="Đã phát hành:" value={`${fmtPoints(c.issuedCount)} mã`} />
-              <Row label="Đã sử dụng:" value={`${fmtPoints(c.usedCount)} mã`} valueClass="text-[#6366F1]" />
+              <Row label="Đã sử dụng:" value={`${fmtPoints(c.usedCount)} mã`} valueClass="text-primary" />
               <Row label="Còn lại:" value={`${fmtPoints(c.remainingQuantity)} / ${fmtPoints(c.totalQuantity)} mã`} valueClass="text-emerald-700" />
             </dl>
           </div>
-          <div className="flex items-center justify-between border-t border-surface-container pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-surface-container pt-3">
             <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-caption font-bold text-emerald-800">
               Hạn nhận: {fmtDate(c.claimEndAt)}
               {campaigns.length > 1 && ` · +${campaigns.length - 1} chiến dịch khác`}
             </span>
-            <button type="button" {...COMING_SOON} className="inline-flex cursor-pointer items-center gap-1 text-body-sm font-semibold text-[#6366F1] hover:text-[#4f46e5]">
+            <button type="button" {...COMING_SOON} className="ml-auto inline-flex shrink-0 cursor-pointer whitespace-nowrap items-center gap-1 text-body-sm font-semibold text-primary hover:text-on-surface">
               Quản lý chiến dịch
               <Icon name="arrow_forward" size={16} />
             </button>
@@ -584,14 +679,14 @@ function Row({ label, value, valueClass = 'text-on-surface' }: { label: string; 
   )
 }
 
-const AVATAR_TONES = ['from-[#6366F1] to-[#8B5CF6]', 'from-amber-500 to-amber-600', 'from-slate-600 to-slate-800', 'from-rose-400 to-rose-600', 'from-emerald-500 to-emerald-700']
+const AVATAR_TONES = ['from-[#a84a2a] to-[#c85b37]', 'from-amber-500 to-amber-600', 'from-slate-600 to-slate-800', 'from-rose-400 to-rose-600', 'from-emerald-500 to-emerald-700']
 
 function TopCustomers({ rows, total, periodLabel: label }: { rows: DashboardTopCustomer[]; total: number; periodLabel: string }) {
   return (
-    <section aria-label="Khách hàng nổi bật" className="flex flex-col justify-between rounded-2xl bg-surface-container-lowest p-6 shadow-sm xl:col-span-7">
+    <section aria-label="Khách hàng nổi bật" className="flex flex-col justify-between rounded-2xl bg-surface-container-lowest p-5 shadow-sm xl:col-span-8">
       <div>
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-headline-sm font-bold text-on-surface">Khách Hàng Nổi Bật</h2>
+          <h2 className="text-headline-sm font-bold text-on-surface">Khách hàng nổi bật</h2>
           <span className="text-caption text-on-surface-variant">Tích nhiều điểm nhất {label.toLowerCase()}</span>
         </div>
         <p className="mb-4 text-caption text-on-surface-variant">Xếp theo điểm tích lũy trong kỳ</p>
@@ -656,7 +751,7 @@ function TopCustomers({ rows, total, periodLabel: label }: { rows: DashboardTopC
 const ACTIVITY_TONE: Record<string, string> = {
   EARN: 'bg-emerald-600 text-white',
   REDEEM: 'bg-secondary-container text-on-secondary-fixed',
-  CLAIM_VOUCHER: 'bg-[#6366F1] text-white',
+  CLAIM_VOUCHER: 'bg-[#b8512f] text-white',
   REVERSAL: 'bg-error text-on-error',
   REDEEM_REFUND: 'bg-tertiary-container text-white',
   ADJUSTMENT: 'bg-primary text-on-primary',
@@ -665,10 +760,10 @@ const ACTIVITY_TONE: Record<string, string> = {
 function RecentActivities({ items, generatedAt }: { items: DashboardActivity[]; generatedAt: string }) {
   const today = vnDateKey(generatedAt)
   return (
-    <section aria-label="Hoạt động gần đây" className="flex flex-col justify-between rounded-2xl bg-surface-container-lowest p-6 shadow-sm xl:col-span-5">
+    <section aria-label="Hoạt động gần đây" className="flex flex-col justify-between rounded-2xl bg-surface-container-lowest p-5 shadow-sm xl:col-span-4">
       <div>
         <div className="mb-1 flex items-center justify-between">
-          <h2 className="text-headline-sm font-bold text-on-surface">Hoạt Động Gần Đây</h2>
+          <h2 className="text-headline-sm font-bold text-on-surface">Hoạt động gần đây</h2>
           <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
             Live

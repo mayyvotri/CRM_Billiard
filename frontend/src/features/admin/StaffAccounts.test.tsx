@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse, delay } from 'msw'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../../test/setup'
 import StaffAccounts from './StaffAccounts'
 
@@ -122,12 +122,15 @@ function renderPage() {
 }
 const row = (name: string) => within(screen.getByRole('table')).getByText(name).closest('tr') as HTMLElement
 
+// Mặc định: không có quyền xem lương → không có cột Mức lương
+beforeEach(() => server.use(http.get('/api/v1/payroll', () => fail(403, 'FORBIDDEN'))))
+
 describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
   // ---------------- Danh sách ----------------
   it('TC-M32-01: tiêu đề, 3 KPI, bảng đủ cột: tên, email, mã NV, SĐT, vai trò, trạng thái, đăng nhập gần nhất', async () => {
     const calls = useApi()
     renderPage()
-    expect(screen.getByRole('heading', { name: /Quản Lý Tài Khoản Nhân Viên/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Tài khoản nhân viên' })).toBeInTheDocument()
     await screen.findByText('Lê Thị Mai')
     expect(calls.auth[0]).toBe('Bearer token-boss')
     expect(calls.list[0].get('limit')).toBe('10')
@@ -443,6 +446,46 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     await waitFor(() => expect(patches).toEqual([{ staffType: 'COUNTER' }]))
   })
 
+  it('cột Mức lương: mức riêng / chung, đặt lương ngay trên danh sách: gửi mức, nhân viên khuya, ngày áp dụng; lỗi máy chủ hiện trong hộp', async () => {
+    let body: Record<string, unknown> = {}
+    let bad = true
+    const wages = [
+      { id: '2', fullName: 'Lê Thị Mai', wage: null, upcomingWage: null, canEditWage: true },
+      { id: '3', fullName: 'Nguyễn Quân', wage: { effectiveFrom: '2026-12-01', hourlyRate: 30000, overtimeRate: null, nightShift: false }, upcomingWage: null, canEditWage: false },
+    ]
+    useApi()
+    server.use(
+      http.get('/api/v1/payroll', () => ok({ rows: wages, overtime: { current: { effectiveFrom: '2026-12-01', rate: 40000 }, upcoming: null } })),
+      http.put('/api/v1/payroll/staff/:id/wage', async ({ request, params }) => {
+        body = { id: params.id, ...((await request.json()) as object) }
+        if (bad) return HttpResponse.json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Chỉ đặt được mức áp dụng từ 01/11/2026 trở đi (không sửa lương các tháng đã qua)', details: [{ reason: 'EFFECTIVE_TOO_OLD' }] } }, { status: 400 })
+        wages[0].wage = { effectiveFrom: '2026-12-01', hourlyRate: 22000, overtimeRate: 40000, nightShift: true } as never
+        return ok({})
+      }),
+    )
+    const { user } = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Đặt lương Lê Thị Mai' }))
+    expect(row('Lê Thị Mai')).toHaveTextContent('Chưa đặt lương')
+    expect(row('Nguyễn Quân')).toHaveTextContent('30.000đ/giờTăng ca 40.000đ (chung)')
+    expect(screen.queryByRole('button', { name: 'Đặt lương Nguyễn Quân' })).not.toBeInTheDocument()
+    const dlg = screen.getByRole('dialog', { name: /Đặt lương theo giờ/ })
+    await user.type(within(dlg).getByLabelText('Mức lương cơ bản (đ/giờ)'), '22000')
+    await user.type(within(dlg).getByLabelText('Tăng ca riêng (đ/giờ)'), '40000')
+    await user.click(within(dlg).getByRole('checkbox'))
+    const date = within(dlg).getByLabelText(/Áp dụng từ ngày/)
+    await user.clear(date)
+    await user.type(date, '2026-10-01')
+    await user.click(within(dlg).getByRole('button', { name: 'Lưu lương' }))
+    expect(await within(dlg).findByText(/không sửa lương các tháng đã qua/)).toBeInTheDocument()
+    expect(body).toEqual({ id: '2', hourlyRate: 22000, overtimeRate: 40000, nightShift: true, effectiveFrom: '2026-10-01' })
+    bad = false
+    await user.clear(date)
+    await user.type(date, '2026-12-01')
+    await user.click(within(dlg).getByRole('button', { name: 'Lưu lương' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Đã đặt lương Lê Thị Mai: 22.000đ/giờ, áp dụng từ 01/12')
+    await waitFor(() => expect(row('Lê Thị Mai')).toHaveTextContent('22.000đ/giờTăng ca 40.000đ (riêng) · khuya'))
+  })
+
   it('mức lương trong thông tin nhân viên: đặt lương cơ bản + tăng ca, Enter chỉ lưu lương, không gửi hồ sơ', async () => {
     let body: unknown
     const patched = vi.fn()
@@ -461,7 +504,7 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     const box = await screen.findByRole('group', { name: 'Mức lương' })
     await user.click(await within(box).findByRole('button', { name: 'Đổi lương' }))
     await user.type(within(box).getByLabelText('Mức lương cơ bản (đ/giờ)'), '25000')
-    await user.type(within(box).getByLabelText('Lương tăng ca (đ/giờ)'), '50000{Enter}')
+    await user.type(within(box).getByLabelText('Tăng ca riêng (đ/giờ)'), '50000{Enter}')
     expect(await within(box).findByRole('status')).toHaveTextContent('Đã lưu mức lương')
     expect(box).toHaveTextContent('25.000đ/giờ · tăng ca 50.000đ/giờ')
     expect(body).toMatchObject({ hourlyRate: 25000, overtimeRate: 50000, nightShift: false })

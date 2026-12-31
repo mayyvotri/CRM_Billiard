@@ -30,13 +30,13 @@ const TABS: { value: ManageTab; label: string }[] = [
   { value: 'DRAFT', label: 'Nháp' },
 ]
 const STATUS_META: Record<ManagedStatus, { label: string; icon: string; badge: string; band: string }> = {
-  ACTIVE: { label: 'ĐANG MỞ', icon: 'play_circle', badge: 'bg-primary-fixed text-on-primary-fixed', band: 'from-primary-container to-surface-tint' },
-  UPCOMING: { label: 'SẮP MỞ', icon: 'timer', badge: 'bg-secondary-fixed text-on-secondary-fixed', band: 'from-secondary to-secondary-container' },
-  SOLD_OUT: { label: 'HẾT LƯỢT', icon: 'block', badge: 'bg-error-container text-error', band: 'from-inverse-surface to-error' },
-  ENDED: { label: 'ĐÃ KẾT THÚC', icon: 'event_busy', badge: 'bg-surface-container-high text-on-surface-variant', band: 'from-outline to-inverse-surface' },
-  DRAFT: { label: 'NHÁP', icon: 'edit_note', badge: 'bg-surface-container-high text-tertiary', band: 'from-tertiary-container to-tertiary' },
-  PAUSED: { label: 'TẠM DỪNG', icon: 'pause_circle', badge: 'bg-secondary-fixed text-on-secondary-fixed', band: 'from-outline to-secondary' },
-  CANCELLED: { label: 'ĐÃ HUỶ', icon: 'cancel', badge: 'bg-surface-container-high text-on-surface-variant', band: 'from-outline to-inverse-surface' },
+  ACTIVE: { label: 'ĐANG MỞ', icon: 'play_circle', badge: 'bg-primary-fixed text-on-primary-fixed', band: 'from-[#c65a37] to-[#7a3018]' },
+  UPCOMING: { label: 'SẮP MỞ', icon: 'timer', badge: 'bg-secondary-fixed text-on-secondary-fixed', band: 'from-[#a87420] to-[#5e4012]' },
+  SOLD_OUT: { label: 'HẾT LƯỢT', icon: 'block', badge: 'bg-error-container text-error', band: 'from-[#8c3a35] to-[#451b1a]' },
+  ENDED: { label: 'ĐÃ KẾT THÚC', icon: 'event_busy', badge: 'bg-surface-container-high text-on-surface-variant', band: 'from-[#6a605a] to-[#332d2a]' },
+  DRAFT: { label: 'NHÁP', icon: 'edit_note', badge: 'bg-surface-container-high text-tertiary', band: 'from-[#46659c] to-[#223352]' },
+  PAUSED: { label: 'TẠM DỪNG', icon: 'pause_circle', badge: 'bg-secondary-fixed text-on-secondary-fixed', band: 'from-[#7a6440] to-[#3b3020]' },
+  CANCELLED: { label: 'ĐÃ HUỶ', icon: 'cancel', badge: 'bg-surface-container-high text-on-surface-variant', band: 'from-[#6a605a] to-[#332d2a]' },
 }
 
 const money = (n: number) => `${fmtPoints(n)}đ`
@@ -90,12 +90,13 @@ export default function CampaignList({ user, onLogout, onNavigate = () => {}, on
   })
 
   useEffect(() => {
+    if (searchText.trim() === q) return // chữ tìm không đổi → giữ nguyên trang đang xem
     const t = setTimeout(() => {
       setQ(searchText.trim())
       setPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(t)
-  }, [searchText])
+  }, [searchText, q])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -151,48 +152,20 @@ export default function CampaignList({ user, onLogout, onNavigate = () => {}, on
   const k = meta?.kpis
 
   return (
-    <AdminLayout page="campaigns" user={user} onNavigate={onNavigate} onLogout={logout}>
+    <AdminLayout page="campaigns" user={user} title="Voucher & Chiến dịch" note={meta ? `${meta.counts.all} chiến dịch phát voucher` : 'Phát voucher theo khung giờ và điểm thưởng'} onNavigate={onNavigate} onLogout={logout}>
       <div className="flex w-full flex-col space-y-space-lg pb-space-xl">
-        {/* Tiêu đề */}
-        <div className="flex flex-col justify-between gap-space-md xl:flex-row xl:items-end">
-          <div>
-            <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 text-caption text-on-surface-variant">
-              <span>Loyalty &amp; Ưu đãi</span>
-              <Icon name="chevron_right" size={14} />
-              <span>Voucher &amp; Chiến dịch</span>
-              <Icon name="chevron_right" size={14} />
-              <span className="text-label-badge text-primary">Danh sách chiến dịch</span>
-            </nav>
-            <div className="mt-1 flex flex-wrap items-center gap-3">
-              <h1 className="text-headline-xl tracking-tight text-primary">Chiến Dịch Phát Hành Voucher &amp; Săn Ưu Đãi</h1>
-              {meta && <span className="rounded-full bg-surface-container-high px-3 py-1 text-label-badge text-tertiary">{meta.counts.all} Chiến Dịch</span>}
-            </div>
-            <p className="mt-1 max-w-3xl text-body-sm text-on-surface-variant">Thiết lập các khung giờ săn quà, phân phối voucher qua điểm thưởng tích lũy và điều hướng khách hàng giờ thấp điểm.</p>
-          </div>
-          <div className="flex shrink-0 flex-wrap gap-2">
-            <button type="button" onClick={() => onNavigate('voucherTemplates')} className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface-container-lowest px-4 py-2.5 text-body-sm-medium text-on-surface shadow-sm hover:bg-surface-container-low">
-              <Icon name="confirmation_number" size={18} /> Quản lý mẫu voucher
-            </button>
-            <button type="button" onClick={exportReport} className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface-container-lowest px-4 py-2.5 text-body-sm-medium text-on-surface shadow-sm hover:bg-surface-container-low">
-              <Icon name="file_download" size={18} /> Xuất báo cáo hiệu quả
-            </button>
-            <button type="button" onClick={() => onOpenWizard()} className="flex cursor-pointer items-center gap-2 rounded-xl bg-primary-container px-4 py-2.5 text-body-sm-medium text-on-primary shadow-md">
-              <Icon name="add_circle" size={18} /> Tạo chiến dịch mới (Wizard)
-            </button>
-          </div>
-        </div>
-
         {/* KPI */}
         <section aria-label="Chỉ số chiến dịch" className="stagger grid grid-cols-1 gap-space-md sm:grid-cols-2 xl:grid-cols-4">
           <Kpi label="Chiến dịch đang mở" icon="play_circle" tone="bg-primary-fixed text-on-primary-fixed" value={k ? fmtPoints(k.activeCount) : '—'} unit="chiến dịch" />
           <Kpi label="Sắp diễn ra" icon="alarm_on" tone="bg-secondary-fixed text-on-secondary-fixed" value={k ? fmtPoints(k.upcomingCount) : '—'} unit="chiến dịch" note="Sẵn sàng tự động kích hoạt" />
           <Kpi label="Lượt nhận hôm nay" icon="confirmation_number" tone="bg-surface-container-high text-tertiary" value={k ? fmtPoints(k.claimsToday) : '—'} unit="lượt nhận" />
-          <Kpi label="Tỷ lệ sử dụng (Burn Rate)" icon="insights" tone="bg-tertiary-fixed text-on-tertiary-fixed-variant" value={k ? pct(k.burnRate) : '—'} note="Voucher đã dùng tại quầy / đã phát" />
+          <Kpi label="Tỷ lệ sử dụng" icon="insights" tone="bg-tertiary-fixed text-on-tertiary-fixed-variant" value={k ? pct(k.burnRate) : '—'} note="Voucher đã dùng tại quầy / đã phát" />
         </section>
 
         {/* Bộ lọc */}
         <section aria-label="Bộ lọc" className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface-container-lowest p-space-sm shadow-sm">
-          <div role="tablist" aria-label="Trạng thái" className="flex flex-wrap gap-1 rounded-xl bg-surface-container-low p-1">
+          <div className="flex w-full flex-wrap items-center gap-2">
+<div role="tablist" aria-label="Trạng thái" className="flex flex-wrap gap-1 rounded-xl bg-surface-container-low p-1">
             {TABS.map((t) => (
               <button
                 key={t.value}
@@ -207,6 +180,18 @@ export default function CampaignList({ user, onLogout, onNavigate = () => {}, on
               </button>
             ))}
           </div>
+<div className="flex max-w-full shrink-0 flex-wrap ml-auto gap-2">
+            <button type="button" onClick={() => onNavigate('voucherTemplates')} className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface-container-low px-4 py-2.5 text-body-sm-medium text-on-surface shadow-sm hover:bg-surface-container-low">
+              <Icon name="confirmation_number" size={18} /> Quản lý mẫu voucher
+            </button>
+            <button type="button" onClick={exportReport} className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface-container-low px-4 py-2.5 text-body-sm-medium text-on-surface shadow-sm hover:bg-surface-container-low">
+              <Icon name="file_download" size={18} /> Xuất báo cáo hiệu quả
+            </button>
+            <button type="button" onClick={() => onOpenWizard()} className="flex cursor-pointer items-center gap-2 rounded-xl bg-primary-container px-4 py-2.5 text-body-sm-medium text-on-primary shadow-md">
+              <Icon name="add_circle" size={18} /> Tạo chiến dịch mới
+            </button>
+          </div>
+</div>
           <label className="relative block min-w-56 flex-1">
             <span className="sr-only">Tìm chiến dịch</span>
             <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-outline" />
@@ -246,7 +231,7 @@ export default function CampaignList({ user, onLogout, onNavigate = () => {}, on
         {loading && <p className="text-body-sm text-on-surface-variant">Đang tải...</p>}
         {!loading && !error && items.length === 0 && (
           <div className="rounded-2xl bg-surface-container-lowest p-space-xl text-center text-body-sm text-on-surface-variant shadow-sm">
-            {q || claimMode || month || tab !== 'all' ? 'Không có chiến dịch phù hợp bộ lọc.' : 'Chưa có chiến dịch nào. Bấm "Tạo chiến dịch mới (Wizard)" để bắt đầu.'}
+            {q || claimMode || month || tab !== 'all' ? 'Không có chiến dịch phù hợp bộ lọc.' : 'Chưa có chiến dịch nào. Bấm "Tạo chiến dịch mới" để bắt đầu.'}
           </div>
         )}
 
@@ -364,7 +349,7 @@ function CampaignCard({ c, onEdit, onBudget, onClone, onDetail }: { c: ManagedCa
               <span>
                 Đã sử dụng tại quầy: <strong className="text-on-surface">{fmtPoints(s.redeemedCount)}</strong> lượt
               </span>
-              <span className="font-semibold text-primary">{pct(s.burnRate)} Burn Rate</span>
+              <span className="font-semibold text-primary">{pct(s.burnRate)} đã dùng</span>
             </p>
           </div>
         )}

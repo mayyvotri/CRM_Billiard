@@ -4,7 +4,7 @@ import type { RosterRow, SignupPerson, SignupSlot } from '../../api/roster'
 import { Icon } from '../../components/Icon'
 import { dayMonth, fmtRange, weekdayOf } from './workFormat'
 
-// Bảng lịch tuần dùng chung (26/12/2026): Đăng ký lịch + Lịch làm việc (nhân viên), Xếp lịch tuần (chủ quán, quản lý).
+// Bảng lịch tuần dùng chung (26/12/2026): Đăng ký lịch + Lịch làm việc (nhân viên), Xếp lịch tuần, tab Xếp ca (chủ quán, quản lý).
 // - Cột = thứ 2 → chủ nhật, hàng = từng ca, ngăn nhau bằng gạch đậm. Điện thoại: vuốt ngang, cột tên ca đứng yên.
 // - Mỗi chỗ cần người = 1 ô: có người → tên, vị trí, giờ làm; còn trống → dấu + mờ. Số ô lấy từ Thiết lập ca.
 
@@ -57,9 +57,15 @@ type Props<S> = {
   personFooter?: (person: SignupPerson, shift: S, slot: SignupSlot, date: string) => ReactNode
   /** Bảng gọn cho quản lý: các chỗ trống cùng vị trí gộp 1 nút "thiếu n", không lặp lại giờ đã ghi ở đầu hàng */
   compact?: boolean
+  /** Nút dưới ngày ở đầu cột */
+  dayAction?: (date: string) => ReactNode
+  /** Phần cuối ô của 1 ca trong ngày, vd đơn xin trễ / đổi ca */
+  shiftFooter?: (shift: S, date: string) => ReactNode
+  /** Tô đậm cột hôm nay */
+  today?: string
 }
 
-export default function WeekGrid<S extends GridShift>({ label, days, baseRows = [], canPick, pickLabel = 'Chọn', onPick, personFooter, compact = false }: Props<S>) {
+export default function WeekGrid<S extends GridShift>({ label, days, baseRows = [], canPick, pickLabel = 'Chọn', onPick, personFooter, compact = false, dayAction, shiftFooter, today }: Props<S>) {
   const rows = toRows(days, baseRows)
   return (
     <div className="overflow-x-auto rounded-2xl bg-surface-container-lowest shadow-sm">
@@ -70,9 +76,10 @@ export default function WeekGrid<S extends GridShift>({ label, days, baseRows = 
               Ca
             </th>
             {days.map((d) => (
-              <th key={d.date} scope="col" className="min-w-36 p-space-sm text-center text-body-sm font-bold text-on-surface">
+              <th key={d.date} scope="col" className={`min-w-36 p-space-sm text-center text-body-sm font-bold ${d.date === today ? 'text-primary' : 'text-on-surface'}`}>
                 {weekdayOf(d.date)}
-                <span className="block text-caption font-normal text-on-surface-variant">{dayMonth(d.date)}</span>
+                <span className="block text-caption font-normal text-on-surface-variant">{dayMonth(d.date)}{d.date === today && ' · Hôm nay'}</span>
+                {dayAction?.(d.date)}
               </th>
             ))}
           </tr>
@@ -136,6 +143,7 @@ export default function WeekGrid<S extends GridShift>({ label, days, baseRows = 
                         ])}
                       </ul>
                     )}
+                    {s && shiftFooter?.(s, d.date)}
                   </td>
                 )
               })}

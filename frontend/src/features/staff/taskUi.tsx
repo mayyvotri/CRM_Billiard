@@ -19,17 +19,17 @@ export const Notice = ({ text }: { text: string | null }) =>
     </p>
   ) : null
 
-const REPEAT = { MANUAL: 'Quản lý xếp lịch', DAILY: 'Mỗi ngày', WEEKLY: 'Mỗi tuần', ONCE: 'Một lần' }
+const REPEAT = { MANUAL: 'Quản lý giao', DAILY: 'Mỗi ngày', WEEKLY: 'Mỗi tuần', ONCE: 'Một lần' }
 const TAKER: Record<TakerStatus, string> = { TAKEN: 'đang làm', REPORTED: 'chờ đánh giá', APPROVED: 'đã xong', EXCUSE: 'xin bỏ qua' }
 const fullDay = (d: string) => `${weekdayOf(d).toLowerCase()} ${dayMonth(d)}`
 
 /** Tên, nhãn, thưởng, hạn, ca và những người đang làm của 1 việc. */
-export function TaskSummary({ t, showPeople = true }: { t: TaskItem; showPeople?: boolean }) {
+export function TaskSummary({ t, showPeople = true, showName = true }: { t: TaskItem; showPeople?: boolean; showName?: boolean }) {
   const time = t.toDate ? (t.toDate === t.fromDate ? `Làm trong ${fullDay(t.fromDate)}` : `Hạn tới hết ${fullDay(t.toDate)}`) : `Từ ${fullDay(t.fromDate)}`
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center justify-between gap-space-sm">
-        <p className="text-body-sm font-bold text-on-surface">{t.name}</p>
+        {showName && <p className="text-body-sm font-bold text-on-surface">{t.name}</p>}
         <span className="flex flex-wrap gap-1">
           {t.mandatory && <Pill tone="warn">Bắt buộc</Pill>}
           {t.reward > 0 && <Pill tone="good">+{fmtVnd(t.reward)}{t.needed > 1 && ' / người'}</Pill>}

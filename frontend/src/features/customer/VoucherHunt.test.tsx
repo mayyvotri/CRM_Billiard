@@ -156,7 +156,7 @@ describe('VoucherHunt (M12: GET /campaigns + POST /campaigns/{id}/claim)', () =>
   it('tiêu đề, điểm thật của khách, menu "Săn Voucher" đang chọn', async () => {
     setup()
     expect(screen.getByRole('status', { name: 'Đang tải săn voucher' })).toBeInTheDocument()
-    expect(await screen.findByRole('heading', { level: 1, name: 'Săn Voucher & Giờ Vàng Ưu Đãi' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Săn Voucher' })).toBeInTheDocument()
     expect(screen.getByTestId('hunt-points')).toHaveTextContent('1.250 điểm')
     expect(within(screen.getByRole('navigation', { name: 'Menu chính' })).getByRole('button', { name: 'Săn Voucher' })).toHaveAttribute('aria-current',
       'page',

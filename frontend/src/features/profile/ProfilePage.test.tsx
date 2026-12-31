@@ -198,7 +198,7 @@ describe('ProfilePage (UC-07)', () => {
     expect(onUserUpdated).toHaveBeenLastCalledWith(expect.objectContaining({ store: expect.objectContaining({ logoUrl: 'https://res.cloudinary.com/demo/logo.png' }) }))
   })
 
-  it('góc trái phía khách: tên + logo quán đang chọn (quán đổi tên / logo là thấy ngay)', async () => {
+  it('góc trái phía khách: logo quán đang chọn, tên quán trong nhãn ảnh (quán đổi tên / logo là thấy ngay)', async () => {
     server.use(
       http.get('/api/v1/me/profile', () => ok(base)),
       http.get('/api/v1/me/stores', () =>
@@ -208,8 +208,7 @@ describe('ProfilePage (UC-07)', () => {
     const { onLogout, onUserUpdated } = setup()
     render(<ProfilePage user={CUS} onLogout={onLogout} onUserUpdated={onUserUpdated} />)
     const header = screen.getByRole('banner')
-    expect(await within(header).findByText('Điểm Hẹn Center')).toBeInTheDocument()
-    expect(within(header).getByRole('img', { name: 'Logo Điểm Hẹn Center' })).toHaveAttribute('src', 'https://res.cloudinary.com/demo/logo.png')
+    expect(await within(header).findByRole('img', { name: 'Logo Điểm Hẹn Center' })).toHaveAttribute('src', 'https://res.cloudinary.com/demo/logo.png')
   })
 
   it('góc trái phía quán: tên + logo quán của chủ quán; đổi logo xong cập nhật ngay', async () => {

@@ -158,35 +158,8 @@ export default function PointApprovals({ user, onLogout, onNavigate = () => {}, 
   const totalPages = meta ? Math.max(1, Math.ceil(meta.total / meta.limit)) : 1
 
   return (
-    <AdminLayout page="pointApprovals" user={user} onNavigate={onNavigate} onLogout={logout}>
+    <AdminLayout page="pointApprovals" user={user} title="Duyệt điều chỉnh điểm" note={`Yêu cầu từ ${fmtPoints(threshold)} điểm trở lên cần mã OTP`} onNavigate={onNavigate} onLogout={logout}>
       <div className="flex w-full flex-col space-y-space-lg pb-space-xl">
-        {/* Tiêu đề */}
-        <div className="flex flex-col justify-between gap-space-md lg:flex-row lg:items-start">
-          <div>
-            <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 text-caption text-on-surface-variant">
-              <span>Hệ thống</span>
-              <Icon name="chevron_right" size={14} />
-              <span>Loyalty &amp; Ưu đãi</span>
-              <Icon name="chevron_right" size={14} />
-              <span className="text-primary">Phê duyệt điều chỉnh điểm [UC-30]</span>
-            </nav>
-            <div className="mt-1 flex flex-wrap items-center gap-3">
-              <h1 className="text-headline-xl tracking-tight text-primary">Duyệt yêu cầu điều chỉnh điểm</h1>
-              <span className="rounded-full bg-primary-fixed px-2.5 py-0.5 text-label-badge text-on-primary-fixed">Sổ Cái Audit Safe</span>
-            </div>
-            <p className="mt-1 max-w-3xl text-body-sm text-on-surface-variant">Kiểm soát phê duyệt tăng/giảm điểm thủ công từ thu ngân và quản lý ca trước khi kết chuyển dữ liệu vào sổ cái.</p>
-          </div>
-          <div className="flex items-start gap-3 rounded-2xl bg-secondary-fixed/60 p-4 lg:max-w-xs">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-secondary-container text-on-secondary-container">
-              <Icon name="verified_user" size={22} />
-            </span>
-            <div>
-              <p className="text-body-sm-medium text-on-secondary-fixed">Xác thực kép cho biến động lớn</p>
-              <p className="text-caption text-on-secondary-fixed/80">Bắt buộc OTP cho yêu cầu từ {fmtPoints(threshold)} điểm trở lên</p>
-            </div>
-          </div>
-        </div>
-
         {/* Tab + bộ lọc */}
         <section aria-label="Bộ lọc" className="space-y-3 rounded-2xl bg-surface-container-lowest p-space-md shadow-sm">
           <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">

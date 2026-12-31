@@ -269,14 +269,14 @@ export function AdjustPointsModal({
       title="Điều chỉnh điểm thưởng"
       subtitle={`Tác vụ can thiệp số dư hội viên: #${customer.customerCode}`}
       icon="bolt"
-      iconCls="bg-gradient-to-br from-primary-container to-[#512da8] text-secondary-container"
+      iconCls="bg-gradient-to-br from-primary-container to-[#5a2010] text-secondary-container"
       onClose={onClose}
       onSubmit={submit}
       footer={
         <>
           <CancelBtn onClose={onClose} />
           {isBoss ? (
-            <button type="submit" disabled={saving} className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-gradient-to-r from-primary-container to-[#512da8] px-5 py-2 text-body-sm font-medium text-white shadow-md disabled:opacity-60">
+            <button type="submit" disabled={saving} className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-gradient-to-r from-primary-container to-[#5a2010] px-5 py-2 text-body-sm font-medium text-white shadow-md disabled:opacity-60">
               <Icon name="bolt" size={18} />
               {saving ? 'Đang áp dụng...' : 'Áp dụng ngay không cần duyệt'}
             </button>

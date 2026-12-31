@@ -61,6 +61,21 @@ function renderDashboard(user: Omit<typeof MANAGER, 'canManageShifts'> & { canMa
 }
 
 describe('Dashboard quản lý', () => {
+  it('nút "Phạt nhân viên" mở popup, phạt xong báo ngay tại dashboard', async () => {
+    const month = { month: '2026-12', lock: null, staff: [{ id: 's1', fullName: 'Lê Thị Mai' }], items: [] }
+    server.use(http.get('/api/v1/attendance/penalties', () => ok(month)), http.post('/api/v1/attendance/penalties', () => ok(month)))
+    const { ue } = renderDashboard()
+    await ue.click(await screen.findByRole('button', { name: /Phạt nhân viên/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Phạt nhân viên' })
+    await within(dialog).findByRole('option', { name: 'Lê Thị Mai' })
+    await ue.selectOptions(within(dialog).getByLabelText('Nhân viên'), 's1')
+    await ue.type(within(dialog).getByLabelText(/Số tiền phạt/), '30000')
+    await ue.type(within(dialog).getByLabelText('Lý do'), 'Đi trễ 3 lần')
+    await ue.click(within(dialog).getByRole('button', { name: 'Phạt' }))
+    expect(await screen.findByText(/Đã phạt Lê Thị Mai 30\.000đ/)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('menu riêng: "Dashboard quản lý", nhóm Quản lý có "Quản lý chấm công"; khung chào ghi "Quản lý ca"', async () => {
     renderDashboard()
     const menu = screen.getByRole('complementary', { name: 'Menu nhân viên' })
@@ -128,6 +143,44 @@ describe('Dashboard quản lý', () => {
     expect(mai).toHaveTextContent('Đang làm')
     expect(mai).toHaveTextContent('Trễ 10 phút')
     expect(within(list).getByRole('listitem', { name: 'Võ Phát' })).toHaveTextContent('Chưa vào ca')
+  })
+
+  it('ai đang trong ca lên đầu, cho ra ca vì bỏ ca: phải có lý do, đánh dấu cuối tháng hoặc phạt ngay', async () => {
+    const now = Date.now()
+    const inAt = new Date(now - 125 * 60_000).toISOString()
+    const bodies: unknown[] = []
+    server.use(
+      http.get('/api/v1/attendance', () =>
+        ok({ ...board, rows: [row({ staff: { id: 's2', fullName: 'Võ Phát', employeeCode: null, position: null }, checkInAt: null, status: 'NOT_IN' }), row({ attendanceId: 'a1', area: 'Quầy', canEnd: true, checkInAt: inAt, workedMinutes: 125 }), row({ staff: { id: 'm2', fullName: 'Quỳnh', employeeCode: null, position: null }, attendanceId: 'a2', canEnd: false })] }),
+      ),
+      http.post('/api/v1/attendance/a1/end', async ({ request }) => {
+        bodies.push(await request.json())
+        return ok({})
+      }),
+    )
+    const { ue } = renderDashboard()
+    const list = screen.getByRole('region', { name: 'Nhân viên hôm nay' })
+    expect(await within(list).findByText('Đang trong ca (2)')).toBeInTheDocument()
+    expect(within(list).getAllByRole('listitem').map((x) => x.getAttribute('aria-label'))).toEqual(['Lê Thị Mai', 'Quỳnh', 'Võ Phát'])
+    expect(within(list).getByRole('listitem', { name: 'Lê Thị Mai' })).toHaveTextContent('Quầy')
+    expect(within(list).getByRole('listitem', { name: 'Lê Thị Mai' })).toHaveTextContent('Đã làm 2h05')
+    expect(within(list).queryByRole('button', { name: 'Cho Quỳnh ra ca' })).not.toBeInTheDocument()
+    await ue.click(within(list).getByRole('button', { name: 'Cho Lê Thị Mai ra ca' }))
+    let dialog = screen.getByRole('dialog', { name: 'Cho Lê Thị Mai ra ca' })
+    await ue.click(within(dialog).getByRole('button', { name: 'Cho ra ca' }))
+    expect(dialog).toHaveTextContent('Ghi lý do')
+    await ue.type(within(dialog).getByLabelText('Lý do'), 'Không có ở quán')
+    await ue.click(within(dialog).getByRole('button', { name: 'Cho ra ca' }))
+    expect(await within(list).findByRole('status')).toHaveTextContent('Cuối tháng đánh giá')
+    await ue.click(within(list).getByRole('button', { name: 'Cho Lê Thị Mai ra ca' }))
+    dialog = screen.getByRole('dialog')
+    await ue.type(within(dialog).getByLabelText('Lý do'), 'Không có ở quán')
+    await ue.click(within(dialog).getByRole('radio', { name: /Phạt ngay/ }))
+    await ue.click(within(dialog).getByRole('button', { name: 'Cho ra ca' }))
+    expect(dialog).toHaveTextContent('Nhập số tiền phạt')
+    await ue.type(within(dialog).getByLabelText('Tiền phạt (đ)'), '50000')
+    await ue.click(within(dialog).getByRole('button', { name: 'Cho ra ca' }))
+    await waitFor(() => expect(bodies).toEqual([{ reason: 'Không có ở quán', penalty: null }, { reason: 'Không có ở quán', penalty: 50000 }]))
   })
 
   it('duyệt đơn ngay trên dashboard: gọi duyệt, số đơn chờ giảm, bảng công tải lại; đơn của chính mình không có nút duyệt', async () => {

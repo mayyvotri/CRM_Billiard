@@ -136,13 +136,14 @@ export default function PointWallet({ onLogout, onNavigate }: Props) {
 
   // Gõ tìm kiếm → chờ 300ms mới gọi API
   useEffect(() => {
+    if (searchText.trim() === q) return
     const timer = setTimeout(() => {
       // Đổi từ khoá thì quay về trang 1 (giá trị không đổi thì React bỏ qua, không gọi lại API)
       setQ(searchText.trim())
       setPage(1)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [searchText])
+  }, [searchText, q])
 
   // Danh sách giao dịch theo bộ lọc
   useEffect(() => {
@@ -210,10 +211,8 @@ export default function PointWallet({ onLogout, onNavigate }: Props) {
 
       {summary.status === 'ready' && (
         <div className="flex w-full flex-col">
-          <PageHeader tier={summary.data.customer.customerTier} onShowRules={() => setRulesOpen(true)} />
-
           <div className="stagger mb-space-xl grid grid-cols-1 gap-space-lg lg:grid-cols-12">
-            <BalanceCard summary={summary.data} onShowRules={() => setRulesOpen(true)} />
+            <BalanceCard summary={summary.data} onShowRules={() => setRulesOpen(true)} onOpenVouchers={() => onNavigate('vouchers')} />
             <TrendCard summary={summary.data} currentMonthKey={todayKey.slice(0, 7)} />
           </div>
 
@@ -221,10 +220,10 @@ export default function PointWallet({ onLogout, onNavigate }: Props) {
             aria-labelledby="tx-title"
             className="flex flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-space-md shadow-[0_1px_4px_rgba(0,0,0,0.03)] lg:p-space-lg"
           >
-            <div className="flex flex-col justify-between gap-space-md pb-space-sm lg:flex-row lg:items-center">
-              <div className="flex min-w-0 flex-col gap-space-md sm:flex-row sm:items-center">
+            <div className="flex flex-col justify-between gap-space-md pb-space-sm lg:flex-row lg:items-end">
+              <div className="flex min-w-0 flex-col gap-space-sm">
                 <h2 id="tx-title" className="text-headline-sm text-on-surface">
-                  Chi Tiết Biến Động Điểm
+                  Chi tiết biến động điểm
                 </h2>
                 <DirectionTabs value={direction} counts={list?.meta.counts} onChange={changeDirection} />
               </div>
@@ -310,52 +309,7 @@ function ErrorBanner({ message, onRetry }: { message: string; onRetry: () => voi
   )
 }
 
-function PageHeader({ tier, onShowRules }: { tier: string; onShowRules: () => void }) {
-  return (
-    <div className="mb-space-lg flex flex-col justify-between gap-space-md md:flex-row md:items-end">
-      <div>
-        <nav aria-label="Đường dẫn" className="mb-space-xs flex items-center gap-space-xs text-caption text-on-surface-variant">
-          <span>Hội viên</span>
-          <Icon name="chevron_right" size={14} className="text-outline" />
-          <span aria-current="page" className="font-medium text-primary">
-            Ví điểm &amp; Lịch sử tích lũy
-          </span>
-        </nav>
-        <div className="flex flex-wrap items-center gap-space-sm">
-          <h1 className="text-headline-xl-mobile tracking-tight text-on-surface sm:text-headline-xl">Ví Điểm Thưởng &amp; Lịch Sử Tích Lũy</h1>
-          <span className="rounded-full bg-secondary-fixed px-2.5 py-1 text-label-badge font-bold text-on-secondary-fixed">
-            {tierLabel(tier)}
-          </span>
-        </div>
-        <p className="mt-1 text-body-sm text-on-surface-variant">
-          Quản lý số dư điểm thưởng, theo dõi biến động tích lũy từ hóa đơn chơi bida và đổi voucher ưu đãi.
-        </p>
-      </div>
-      <div className="flex shrink-0 items-center gap-space-sm self-start rounded-xl bg-surface-container-lowest p-1.5 shadow-sm md:self-auto">
-        {/* Tỷ lệ quy đổi lấy từ cấu hình tích điểm (UC-26) — chưa có nên để trống */}
-        <div className="flex items-center gap-2 rounded-lg bg-surface-container-low px-space-sm py-1">
-          <Icon name="verified" size={18} className="text-primary" />
-          <span className="text-caption font-medium text-on-surface">
-            Tỷ lệ quy đổi:{' '}
-            <strong className="font-semibold text-primary" title="Chưa có dữ liệu">
-              —
-            </strong>
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={onShowRules}
-          className="flex cursor-pointer items-center gap-1 rounded-lg bg-surface-container-high px-space-sm py-1.5 text-body-sm-medium text-primary transition-colors hover:bg-primary hover:text-on-primary"
-        >
-          <Icon name="help_outline" size={16} />
-          Biểu phí &amp; Quy chế
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function BalanceCard({ summary, onShowRules }: { summary: PointSummary; onShowRules: () => void }) {
+function BalanceCard({ summary, onShowRules, onOpenVouchers }: { summary: PointSummary; onShowRules: () => void; onOpenVouchers: () => void }) {
   const { customer } = summary
   return (
     <section
@@ -363,7 +317,7 @@ function BalanceCard({ summary, onShowRules }: { summary: PointSummary; onShowRu
       className="relative flex flex-col justify-between overflow-hidden rounded-[20px] bg-gradient-to-br from-primary via-primary-container to-[#1a0508] p-space-lg text-on-primary shadow-[0_18px_44px_rgba(0,0,0,0.5)] cust-flow lg:col-span-5"
     >
       <div className="pointer-events-none absolute -top-12 -right-12 h-48 w-48 rounded-full bg-secondary-container/20 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-10 -left-10 h-40 w-40 rounded-full bg-tertiary-container/40 blur-2xl" />
+      <div className="pointer-events-none absolute -bottom-10 -left-10 h-40 w-40 rounded-full bg-[#f59a78]/25 blur-2xl" />
 
       <div className="relative z-10 flex items-start justify-between gap-space-sm">
         <div className="flex items-center gap-2">
@@ -374,7 +328,7 @@ function BalanceCard({ summary, onShowRules }: { summary: PointSummary; onShowRu
             <span className="block text-caption font-medium tracking-wider text-on-primary/80 uppercase">
               Hạng thẻ {tierLabel(customer.customerTier)}
             </span>
-            <span className="text-body-semibold text-on-primary">Tổng số dư khả dụng</span>
+            <span className="text-body-semibold whitespace-nowrap text-on-primary">Số dư khả dụng</span>
           </div>
         </div>
         {customer.status === 'ACTIVE' && (
@@ -396,11 +350,11 @@ function BalanceCard({ summary, onShowRules }: { summary: PointSummary; onShowRu
       <div className="relative z-10 grid grid-cols-2 gap-space-sm pt-2">
         <button
           type="button"
-          {...COMING_SOON}
-          className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-secondary-container px-3 py-2.5 text-body-sm-medium font-bold text-on-secondary-container shadow-md transition-all hover:bg-secondary-fixed-dim"
+          onClick={onOpenVouchers}
+          className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#ffe3d6] px-3 py-2.5 text-body-sm-medium font-bold text-[#5a2110] shadow-md transition-all hover:bg-white"
         >
           <Icon name="redeem" size={18} />
-          Đổi Voucher Ngay
+          Săn voucher
         </button>
         <button
           type="button"
@@ -436,18 +390,18 @@ function TrendCard({ summary, currentMonthKey }: { summary: PointSummary; curren
           <div className="flex items-center gap-2">
             <Icon name="insights" size={20} className="text-primary" />
             <h2 id="trend-title" className="text-headline-sm text-on-surface">
-              Biến Động Điểm Năm {summary.year}
+              Biến động điểm năm {summary.year}
             </h2>
           </div>
           <span className="text-caption text-on-surface-variant">Thống kê tích lũy và sử dụng theo từng tháng</span>
         </div>
         <div className="flex items-center gap-space-md text-caption text-on-surface-variant">
           <span className="flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-full bg-emerald-400" />
+            <span className="h-3 w-3 rounded-full bg-[#e8704a]" />
             Tích lũy (+)
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-full bg-error" />
+            <span className="h-3 w-3 rounded-full bg-[#5b9bd5]" />
             Tiêu dùng (−)
           </span>
         </div>
@@ -459,22 +413,17 @@ function TrendCard({ summary, currentMonthKey }: { summary: PointSummary; curren
             const current = m.month === currentMonth
             const tooltip = `T${m.month}: +${fmtPoints(m.earned)} điểm / −${fmtPoints(m.spent)} điểm`
             return (
-              <li key={m.month} title={tooltip} className="group relative flex h-full flex-1 flex-col items-center justify-end gap-1">
+              <li key={m.month} title={tooltip} className={`group relative flex h-full flex-1 flex-col items-center justify-end gap-1 rounded-lg pt-2 transition-colors hover:bg-white/5 ${current ? 'bg-white/8' : ''}`}>
                 <span className="sr-only">
                   Tháng {m.month}: tích lũy {fmtPoints(m.earned)} điểm, tiêu dùng {fmtPoints(m.spent)} điểm
                 </span>
-                {current && (
-                  <span aria-hidden="true" className="absolute -top-3 rounded bg-primary px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap text-on-primary">
-                    Hiện tại
-                  </span>
-                )}
-                <div aria-hidden="true" className="flex h-[75%] w-full max-w-[44px] items-end justify-center gap-0.5 sm:gap-1.5">
+                <div aria-hidden="true" className="flex h-[85%] w-full max-w-[44px] items-end justify-center gap-0.5 sm:gap-1.5">
                   <div
-                    className={`w-2 rounded-t-sm transition-all sm:w-3.5 ${current ? 'bg-emerald-400 ring-2 ring-emerald-400/25' : 'bg-emerald-400/80 group-hover:bg-emerald-400'}`}
+                    className={`w-2 g31-up rounded-t transition-all sm:w-3.5 ${current ? 'bg-[#e8704a]' : 'bg-[#e8704a]/75 group-hover:bg-[#e8704a]'}`}
                     style={{ height: pct(m.earned) }}
                   />
                   <div
-                    className={`w-2 rounded-t-sm transition-all sm:w-3.5 ${current ? 'bg-error' : 'bg-error/70 group-hover:bg-error'}`}
+                    className={`w-2 g31-up rounded-t transition-all sm:w-3.5 ${current ? 'bg-[#5b9bd5]' : 'bg-[#5b9bd5]/75 group-hover:bg-[#5b9bd5]'}`}
                     style={{ height: pct(m.spent) }}
                   />
                 </div>
@@ -495,29 +444,29 @@ function TrendCard({ summary, currentMonthKey }: { summary: PointSummary; curren
         )}
       </div>
 
-      <dl className="mt-1 grid grid-cols-3 gap-space-sm rounded-xl bg-surface-container-low/70 p-3">
-        <div className="flex flex-col">
+      <dl className="mt-1 grid gap-space-xs sm:grid-cols-3 sm:gap-space-sm rounded-xl bg-surface-container-low/70 p-3">
+        <div className="flex items-center justify-between gap-space-sm sm:flex-col sm:items-start sm:gap-0">
           <dt className="text-caption text-on-surface-variant">Tổng tích lũy {summary.year}</dt>
-          <dd className="flex items-center gap-0.5 text-body-semibold font-bold text-emerald-300">
+          <dd className="flex items-center gap-0.5 text-body-sm font-bold sm:text-body-semibold text-emerald-300">
             <Icon name="trending_up" size={16} />+{fmtPoints(summary.yearEarned)} điểm
           </dd>
         </div>
-        <div className="flex flex-col">
+        <div className="flex items-center justify-between gap-space-sm sm:flex-col sm:items-start sm:gap-0">
           <dt className="text-caption text-on-surface-variant">Đã dùng / bị trừ {summary.year}</dt>
-          <dd className="flex items-center gap-0.5 text-body-semibold font-bold text-error">
+          <dd className="flex items-center gap-0.5 text-body-sm font-bold sm:text-body-semibold text-error">
             <Icon name="trending_down" size={16} />−{fmtPoints(summary.yearSpent)} điểm
           </dd>
         </div>
-        <div className="flex flex-col">
+        <div className="flex items-center justify-between gap-space-sm sm:flex-col sm:items-start sm:gap-0">
           {/* So với tổng điểm cộng năm trước; năm trước = 0 thì không so được → "—" */}
           <dt className="text-caption text-on-surface-variant">Tăng trưởng điểm</dt>
           {growth === null ? (
-            <dd className="text-body-semibold font-bold text-secondary" title={`Năm ${summary.year - 1} chưa có điểm tích lũy`}>
+            <dd className="text-body-sm font-bold sm:text-body-semibold text-secondary" title={`Năm ${summary.year - 1} chưa có điểm tích lũy`}>
               —
             </dd>
           ) : (
             <dd
-              className={`flex items-center gap-0.5 text-body-semibold font-bold ${growth >= 0 ? 'text-secondary' : 'text-error'}`}
+              className={`flex items-center gap-0.5 text-body-sm font-bold sm:text-body-semibold ${growth >= 0 ? 'text-secondary' : 'text-error'}`}
               title={`So với ${fmtPoints(summary.previousYearEarned)} điểm năm ${summary.year - 1}`}
             >
               <Icon name={growth >= 0 ? 'north_east' : 'south_east'} size={16} />
@@ -646,7 +595,7 @@ function TransactionList({
             <section key={g.key} aria-label={`Giao dịch ngày ${dateLabel}`} className="flex flex-col gap-space-xs">
               <div className="flex items-center gap-space-xs py-1.5">
                 <Icon name={isToday ? 'event' : 'calendar_today'} size={18} className={isToday ? 'text-primary' : 'text-outline'} />
-                <h3 className="text-body-semibold font-bold text-on-surface">
+                <h3 className="text-body-sm font-bold sm:text-body-semibold text-on-surface">
                   {isToday ? `Hôm nay - ${dateLabel}` : dateLabel}
                 </h3>
                 <span className="rounded-full bg-surface-container px-2 py-0.5 text-[11px] font-medium text-on-surface-variant">

@@ -117,21 +117,10 @@ export default function PointConfigs({ user, onLogout, onNavigate = () => {} }: 
   const error = loading ? null : (list?.error ?? null)
 
   return (
-    <AdminLayout page="pointConfigs" user={user} onNavigate={onNavigate} onLogout={logout}>
-      <div className="flex w-full flex-col space-y-space-xl pb-space-xl">
-        {/* Tiêu đề */}
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 text-caption text-on-surface-variant">
-              <span>Hệ thống</span>
-              <Icon name="chevron_right" size={14} />
-              <span>Loyalty &amp; Ưu đãi</span>
-              <Icon name="chevron_right" size={14} />
-              <span className="text-body-sm-medium text-primary">Cấu hình tích điểm</span>
-              <span className="ml-2 rounded-full bg-surface-container-high px-2 py-0.5 text-label-badge text-primary">UC-26</span>
-              <span className="rounded-full bg-surface-container-high px-2 py-0.5 text-label-badge text-secondary">UC-27</span>
-            </nav>
-            <div className="flex flex-wrap items-center gap-3">
+    <AdminLayout page="pointConfigs" user={user} title="Cấu hình tích điểm" note="Đổi tiền hoá đơn ra điểm thưởng" onNavigate={onNavigate} onLogout={logout}>
+      <div className="flex w-full flex-col space-y-space-md pb-space-xl">
+        {/* Nút */}
+        <div className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setHistoryOpen(true)}
@@ -149,14 +138,6 @@ export default function PointConfigs({ user, onLogout, onNavigate = () => {} }: 
                 Tạo cấu hình mới
               </button>
             </div>
-          </div>
-          <div>
-            <h1 className="text-headline-xl tracking-tight text-primary">Cấu hình quy tắc tích điểm</h1>
-            <p className="mt-1 max-w-3xl text-body-sm text-on-surface-variant">
-              Thiết lập tỉ lệ chuyển đổi hóa đơn sang điểm thưởng hội viên, giới hạn áp dụng theo nhóm dịch vụ và lên lịch trình tự động.
-            </p>
-          </div>
-        </div>
 
         {toast && (
           <div role="status" className="animate-slide-down flex items-center gap-2 rounded-xl bg-primary-fixed px-space-md py-space-sm text-body-sm-medium text-on-primary-fixed">
@@ -285,13 +266,13 @@ export default function PointConfigs({ user, onLogout, onNavigate = () => {} }: 
 
 function ActiveHero({ config: c, onClone, onEnd }: { config: PointConfig; onClone: () => void; onEnd: () => void }) {
   return (
-    <section aria-label="Cấu hình đang chạy" className="relative w-full overflow-hidden rounded-2xl bg-gradient-to-br from-primary-container via-surface-tint to-primary p-6 text-on-primary shadow-xl md:p-8">
+    <section aria-label="Cấu hình đang chạy" className="relative w-full overflow-hidden rounded-2xl bg-gradient-to-br from-[#a84a2a] via-[#7a3018] to-[#451b10] p-6 text-on-primary shadow-xl md:p-8">
       <div aria-hidden="true" className="pointer-events-none absolute -top-16 -right-16 h-80 w-80 rounded-full bg-white/5 blur-2xl" />
       <div className="relative z-10 flex flex-col justify-between gap-8 lg:flex-row lg:items-center">
         <div className="flex-1 space-y-4">
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-black/30 px-3 py-1 text-label-badge text-primary-fixed">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-primary-fixed-dim" /> ĐANG HOẠT ĐỘNG (ACTIVE)
+              <span className="h-2 w-2 animate-pulse rounded-full bg-primary-fixed-dim" /> ĐANG HOẠT ĐỘNG
             </span>
             {c.code && <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-caption text-primary-fixed-dim">Mã: {c.code}</span>}
           </div>
@@ -369,9 +350,9 @@ function NoActive({ onCreate }: { onCreate: () => void }) {
 
 function Timeline({ meta }: { meta: PointConfigMeta }) {
   const steps: { label: string; icon: string; c: PointConfig | null; cls: string; card: string }[] = [
-    { label: 'ĐÃ KẾT THÚC (ENDED)', icon: 'check_circle', c: meta.timeline.ended, cls: 'bg-surface-container-high text-on-surface-variant', card: 'bg-surface-container-low' },
-    { label: 'ĐANG CHẠY (ACTIVE)', icon: 'play_arrow', c: meta.timeline.active, cls: 'bg-primary-container text-on-primary ring-4 ring-primary-fixed', card: 'bg-primary-fixed/40' },
-    { label: 'ĐÃ LÊN LỊCH (SCHEDULED)', icon: 'schedule', c: meta.timeline.scheduled, cls: 'bg-secondary-fixed text-on-secondary-fixed', card: 'bg-secondary-fixed/30' },
+    { label: 'ĐÃ KẾT THÚC', icon: 'check_circle', c: meta.timeline.ended, cls: 'bg-surface-container-high text-on-surface-variant', card: 'bg-surface-container-low' },
+    { label: 'ĐANG CHẠY', icon: 'play_arrow', c: meta.timeline.active, cls: 'bg-primary-container text-on-primary ring-4 ring-primary-fixed', card: 'bg-primary-fixed/40' },
+    { label: 'ĐÃ LÊN LỊCH', icon: 'schedule', c: meta.timeline.scheduled, cls: 'bg-secondary-fixed text-on-secondary-fixed', card: 'bg-secondary-fixed/30' },
   ]
   return (
     <section aria-label="Lộ trình thực thi" className="rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
@@ -509,7 +490,7 @@ function Simulator({ config }: { config: PointConfig | null }) {
           <Icon name="calculate" size={22} className="text-primary" />
           Mô phỏng tích điểm
         </h2>
-        <span className="rounded-full bg-surface-container-high px-2.5 py-1 text-label-badge text-primary">TEST LAB</span>
+        <span className="rounded-full bg-surface-container-high px-2.5 py-1 text-label-badge text-primary">Tính thử</span>
       </div>
       <p className="text-caption text-on-surface-variant">Công cụ thử nghiệm chuyển đổi giá trị thực tế cho thu ngân và quản lý kiểm tra độ chính xác trước khi ban hành.</p>
       <label className="block">
@@ -534,7 +515,7 @@ function Simulator({ config }: { config: PointConfig | null }) {
         ))}
       </div>
       {config ? (
-        <div className="space-y-3 rounded-2xl bg-gradient-to-br from-primary-container to-primary p-4 text-on-primary">
+        <div className="space-y-3 rounded-2xl bg-gradient-to-br from-[#8f4026] to-[#4a2015] p-4 text-on-primary">
           <p className="flex justify-between gap-2 text-caption text-white/80">
             <span>Quy tắc áp dụng: {config.name}</span>
             <strong className="text-secondary-container">{formula(config)}</strong>

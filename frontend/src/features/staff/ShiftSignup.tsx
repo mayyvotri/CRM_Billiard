@@ -74,16 +74,8 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
     setPick(p)
   }
   return (
-    <StaffLayout page="shiftSignup" user={user} onNavigate={onNavigate} onLogout={onLogout}>
+    <StaffLayout page="shiftSignup" title="Đăng ký lịch tuần này" note={data ? `Tuần ${dayMonth(data.weekStart)} – ${dayMonth(data.weekEnd)}. Bấm ô có dấu + để nhận ca` : undefined} user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
-        <div>
-          <h1 className="text-headline-lg tracking-tight text-on-surface">Đăng ký lịch tuần này</h1>
-          {data && (
-            <p className="mt-1 text-body-sm text-on-surface-variant">
-              Tuần {dayMonth(data.weekStart)} – {dayMonth(data.weekEnd)}. Bấm ô có dấu + để nhận ca, ai đăng ký trước được trước.
-            </p>
-          )}
-        </div>
         <Banner msg={error} />
         {msg && (
           <p role={msg.bad ? 'alert' : 'status'} className={`rounded-xl px-space-md py-2 text-body-sm ${msg.bad ? 'bg-error-container/60 text-on-error-container' : 'bg-emerald-500/15 text-on-surface'}`}>
@@ -125,7 +117,7 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
         {data && <StatusNote data={data} />}
         {data && data.status !== 'NOT_OPEN' && (
           <>
-            <p aria-label="Lịch đã đăng ký" className="text-body-sm text-on-surface">
+            <p aria-label="Lịch đã đăng ký" className="on-photo self-start text-body-sm text-on-surface">
               Bạn đã đăng ký <b>{data.mine.count}</b> ca
               {data.mine.minutes > 0 && ` · ${fmtDuration(data.mine.minutes)}`}
               {data.mine.untilCloseCount > 0 && ` (+ ${data.mine.untilCloseCount} ca tới hết khách)`}
@@ -269,8 +261,8 @@ export function SignupReminder({ onLogout, onOpen }: { onLogout: () => void; onO
   const open = data?.vacancies?.length ?? 0
   if (!data || (data.status !== 'OPEN' && !open)) return null
   return (
-    <section aria-label="Đăng ký lịch tuần này" className="flex flex-wrap items-center justify-between gap-space-sm rounded-2xl bg-emerald-500/15 p-space-md">
-      <p className="flex items-center gap-space-sm text-body-sm text-on-surface">
+    <section aria-label="Đăng ký lịch tuần này" className="flex flex-col items-start justify-between gap-space-sm rounded-2xl bg-surface-container-lowest p-space-lg">
+      <p className="flex items-start gap-space-sm text-body-sm text-on-surface">
         <Icon name="event_available" size={20} />
         <span>
           {open > 0 && <b>Có {open} ca trống cần người. </b>}
