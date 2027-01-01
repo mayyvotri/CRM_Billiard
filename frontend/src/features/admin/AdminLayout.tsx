@@ -38,7 +38,7 @@ import { fmtDate, fmtPhone, fmtPoints } from '../customer/format'
 // employeeDashboard / myAttendance / mySchedule: Dashboard nhân viên (chỉ Staff) · shiftBoard: xếp ca + bảng công (Boss)
 // tiers: hạng thành viên của quán (chủ quán đặt ngưỡng) · stores: quản lý quán + chủ quán (chỉ ADMIN, nhiều quán 14/12/2026)
 // adminDashboard / auditLogs / security: màn của ADMIN (tổng quan hệ thống, nhật ký thao tác, chính sách bảo mật)
-export type AdminPage = 'dashboard' | 'staffDashboard' | 'earnQr' | 'notifications' | 'customers' | 'points' | 'pointApprovals' | 'pointConfigs' | 'voucherTemplates' | 'campaigns' | 'rewards' | 'reports' | 'staff' | 'tiers' | 'stores' | 'adminDashboard' | 'auditLogs' | 'security' | 'alerts' | 'profile' | 'pointDesk' | 'counterScan' | 'employeeDashboard' | 'myAttendance' | 'mySchedule' | 'shiftBoard' | 'rosterSetup' | 'shiftSignup' | 'rosterWeek' | 'payroll' | 'myPay' | 'myTasks' | 'taskBoard'
+export type AdminPage = 'dashboard' | 'staffDashboard' | 'earnQr' | 'earnQrDay' | 'notifications' | 'customers' | 'points' | 'pointApprovals' | 'pointConfigs' | 'voucherTemplates' | 'campaigns' | 'rewards' | 'reports' | 'staff' | 'tiers' | 'stores' | 'adminDashboard' | 'auditLogs' | 'security' | 'alerts' | 'profile' | 'pointDesk' | 'counterScan' | 'employeeDashboard' | 'myAttendance' | 'mySchedule' | 'shiftBoard' | 'rosterSetup' | 'shiftSignup' | 'rosterWeek' | 'payroll' | 'myPay' | 'myTasks' | 'taskBoard'
 
 type NavItem = { label: string; icon: string; page?: AdminPage; bossOnly?: boolean; staffOnly?: boolean }
 // icon: icon của nhóm trên menu dọc thu gọn
@@ -89,6 +89,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Tích & Đổi điểm', icon: 'loyalty', page: 'pointDesk', bossOnly: true },
       { label: 'Tích & Đổi điểm', icon: 'loyalty', staffOnly: true },
       { label: 'Quét QR / OTP', icon: 'qr_code_scanner', page: 'counterScan' },
+      { label: 'Mã tích điểm ở quầy', icon: 'qr_code_2', page: 'earnQrDay', bossOnly: true },
       { label: 'Quà tặng & Lượt đổi', icon: 'card_giftcard', page: 'rewards' },
       { label: 'Giao dịch điểm', icon: 'receipt_long', page: 'points' },
       { label: 'Duyệt điều chỉnh điểm', icon: 'published_with_changes', page: 'pointApprovals', bossOnly: true },

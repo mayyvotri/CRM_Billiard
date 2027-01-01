@@ -39,6 +39,7 @@ const body = {
 
 // Mã QR tích điểm: quầy chỉ nhập tổng tiền khách đã trả
 export const earnQrSchema = z.object({ amount: money('Số tiền') });
+export const earnQrDayQuerySchema = z.object({ date: z.iso.date('date có dạng YYYY-MM-DD').optional() });
 
 export const createInvoiceSchema = z.object({ ...Object.fromEntries(Object.entries(body).map(([k, v]) => [k, v.optional()])), items: body.items.default([]) });
 export const updateInvoiceSchema = z

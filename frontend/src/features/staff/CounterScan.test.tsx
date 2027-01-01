@@ -1,10 +1,11 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../../test/setup'
 import { setRealtimeForTest } from '../../realtime/socket'
 import CounterScan from './CounterScan'
+import { staffCanOpen } from './workspace'
 
 // Camera giả: lưu callback đọc mã để test "quét" được 1 mã QR
 const cam = vi.hoisted(() => ({ onDecode: null as null | ((r: { data: string }) => void), start: vi.fn(), stop: vi.fn(), fail: null as unknown }))
@@ -226,6 +227,57 @@ describe('CounterScan – Quét QR / OTP tại quầy', () => {
 })
 
 describe('Tạo mã tích điểm (mode="earn")', () => {
+  const n = (count = 0, amount = 0, points = 0) => ({ count, amount, points })
+  const dayOf = (date: string, items: unknown[] = []) => ok({ date, totals: { created: n(3, 950000, 95), claimed: n(1, 150000, 15), waiting: n(2, 800000, 80), expired: n(), cancelled: n(1, 70000, 7) }, items })
+  const item = (x: Record<string, unknown> = {}) => ({ invoiceId: 'i9', invoiceCode: 'HD-9', status: 'WAITING', amount: 800000, points: 80, code: 'zyxwvutsrqponmlkjihgfedc', createdAt: '2027-01-01T05:00:00.000Z', expiresAt: new Date(Date.now() + 80_000_000).toISOString(), claimedAt: null, cancelledAt: null, staff: { id: 's1', fullName: 'Nhân viên quầy' }, cancelledBy: null, customer: null, ...x })
+  const dates: string[] = []
+  let items: unknown[] = []
+  beforeEach(() => {
+    dates.length = 0
+    items = []
+    server.use(
+      http.get('/api/v1/invoices/earn-qr', ({ request }) => {
+        const d = new URL(request.url).searchParams.get('date')!
+        dates.push(d)
+        return dayOf(d, items)
+      }),
+    )
+  })
+
+  it('danh sách hôm nay: hiện lại mã chưa quét; huỷ mã nhập sai phải xác nhận', async () => {
+    items = [item()]
+    let cancelled = 0
+    server.use(
+      http.post('/api/v1/invoices/i9/cancel', () => {
+        cancelled += 1
+        items = [item({ status: 'CANCELLED', code: null, cancelledAt: '2027-01-01T05:10:00.000Z', cancelledBy: { id: 's1', fullName: 'Nhân viên quầy' } })]
+        return ok({ id: 'i9', status: 'CANCELLED' })
+      }),
+    )
+    const user = userEvent.setup()
+    render(<CounterScan mode="earn" user={STAFF} onLogout={vi.fn()} onNavigate={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: 'Hiện mã' }))
+    expect(screen.getByTestId('earn-qr')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Giữ mã này, tạo mã cho khách khác' }))
+    await user.click(await screen.findByRole('button', { name: 'Huỷ mã' }))
+    expect(cancelled).toBe(0)
+    await user.click(screen.getByRole('button', { name: 'Chắc chắn huỷ' }))
+    expect(await screen.findByText('Đã huỷ')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Huỷ mã' })).not.toBeInTheDocument()
+  })
+
+  it('quản lý: xem tổng tiền, tổng điểm theo ngày, không có nút hiện / huỷ mã', async () => {
+    items = [item({ code: null })]
+    expect(staffCanOpen({ staffType: 'EMPLOYEE', canManageShifts: true }, 'earnQrDay')).toBe(true)
+    expect(staffCanOpen({ staffType: 'EMPLOYEE' }, 'earnQrDay')).toBe(false)
+    render(<CounterScan mode="day" user={{ ...STAFF, staffType: 'EMPLOYEE' } as never} onLogout={vi.fn()} onNavigate={vi.fn()} />)
+    expect(await screen.findByText('950.000đ')).toBeInTheDocument()
+    expect(screen.getByText('95 điểm, 3 mã')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Huỷ mã' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Chọn ngày'), { target: { value: '2026-12-20' } })
+    await waitFor(() => expect(dates).toContain('2026-12-20'))
+  })
+
   const made = (x: Record<string, unknown> = {}) => ({ invoiceId: 'i1', invoiceCode: 'HD-1', amount: 150000, points: 15, code: 'abcdefghijklmnopqrstuvwx', expiresAt: new Date(Date.now() + 300_000).toISOString(), ...x })
   const paid = { id: 'i1', status: 'PAID', totalAmount: 150000, earnedPoints: 15, customer: { id: 'c1', customerCode: 'KH1', fullName: 'Trần Văn Khách', phone: '' } }
 

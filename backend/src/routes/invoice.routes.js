@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../middlewares/authenticate.js';
-import { authorize } from '../middlewares/authorize.js';
+import { authorize, authorizeAny } from '../middlewares/authorize.js';
 import { asyncHandler } from '../middlewares/errorHandler.js';
 import { idempotency } from '../middlewares/idempotency.js';
 import { validate } from '../middlewares/validate.js';
@@ -10,6 +10,7 @@ import {
   attachCustomerSchema,
   cancelInvoiceSchema,
   createInvoiceSchema,
+  earnQrDayQuerySchema,
   earnQrSchema,
   invoiceIdParamsSchema,
   listInvoicesQuerySchema,
@@ -28,6 +29,8 @@ router.get('/', ...can('invoice.create'), validate({ query: listInvoicesQuerySch
 router.post('/', ...can('invoice.create'), validate({ body: createInvoiceSchema }), idempotency(), asyncHandler(c.create));
 // Mã QR tích điểm: quầy nhập số tiền, khách quét để nhận điểm (dùng 1 lần)
 router.post('/earn-qr', ...can('invoice.pay'), validate({ body: earnQrSchema }), idempotency(), asyncHandler(c.createEarnQr));
+// Mã đã tạo trong ngày + tổng tiền / điểm: quầy, chủ quán, quản lý (shift.manage) đối chiếu
+router.get('/earn-qr', authenticate, authorizeAny('invoice.pay', 'shift.manage'), validate({ query: earnQrDayQuerySchema }), asyncHandler(c.listEarnQrs));
 router.get('/:id', ...can('invoice.create'), validate(iid), asyncHandler(c.detail));
 router.put('/:id', ...can('invoice.update'), validate({ ...iid, body: updateInvoiceSchema }), asyncHandler(c.update));
 router.post('/:id/pay', ...can('invoice.pay'), validate({ ...iid, body: payInvoiceSchema }), idempotency(), asyncHandler(c.pay));

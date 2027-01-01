@@ -427,30 +427,82 @@ export async function payInvoice(id, { paymentMethod }, { actor, requestId }, no
 }
 
 // ---------------- Mã QR tích điểm (01/01/2027) ----------------
-// Quầy nhập số tiền khách đã trả → hoá đơn PENDING + mã ngẫu nhiên dùng 1 lần, hết hạn sau EARN_QR_MINUTES phút.
+// Quầy nhập số tiền khách đã trả → hoá đơn PENDING + mã ngẫu nhiên dùng 1 lần, hết hạn sau EARN_QR_HOURS giờ; quá hạn là mất.
 // Khách đăng nhập, quét mã → hoá đơn PAID gắn đúng khách + cộng điểm trong 1 transaction. Mã không ai quét → hoá đơn huỷ, không tính tiền.
 
-export const EARN_QR_MINUTES = 5;
+export const EARN_QR_HOURS = 24;
+const EARN_QR_EXPIRED_NOTE = 'Mã QR tích điểm hết hạn';
+// Mã suy ra từ id hoá đơn + khoá bí mật của máy chủ: quầy hiện lại được mã chưa quét mà DB không phải lưu mã gốc
+const earnCodeOf = (invoiceId) => crypto.createHmac('sha256', process.env.JWT_ACCESS_SECRET).update(`earn-qr:${invoiceId}`).digest('base64url').slice(0, 32);
 const hashEarnCode = (code) => crypto.createHash('sha256').update(code).digest('hex');
 
-/** Huỷ các hoá đơn chờ quét đã quá hạn (gọi mỗi lần tạo mã mới, không cần job riêng) */
+/** Huỷ các hoá đơn chờ quét đã quá hạn (gọi khi tạo mã mới và khi xem danh sách, không cần job riêng) */
 async function cancelExpiredEarnQrs(now) {
-  await Invoice.updateMany({ status: 'PENDING', 'earnQr.expiresAt': { $lte: now } }, { $set: { status: 'CANCELLED', cancelReason: 'Mã QR tích điểm hết hạn', cancelledAt: now } });
+  await Invoice.updateMany({ status: 'PENDING', 'earnQr.expiresAt': { $lte: now } }, { $set: { status: 'CANCELLED', cancelReason: EARN_QR_EXPIRED_NOTE, cancelledAt: now } });
 }
 
-/** POST /invoices/earn-qr { amount } → { invoiceId, invoiceCode, amount, points, code, expiresAt }. code chỉ trả về đúng 1 lần này. */
+/** POST /invoices/earn-qr { amount } → { invoiceId, invoiceCode, amount, points, code, expiresAt } */
 export async function createEarnQr({ amount }, ctx, now = new Date()) {
   await cancelExpiredEarnQrs(now);
   const config = await findConfigAt(now);
   if (!config) throw new AppError('INVALID_STATE', 'Quán chưa đặt quy tắc tích điểm. Nhờ chủ quán vào mục Cấu hình tích điểm để đặt trước.', [{ reason: 'NO_CONFIG' }]);
   const points = calculatePoints(config, amount);
   if (points <= 0) throw new AppError('INVALID_STATE', `Số tiền này chưa đủ để được điểm (cứ ${fmt(config.conversionAmount)}đ được ${fmt(config.pointsPerUnit)} điểm${config.minimumEligibleAmount > config.conversionAmount ? `, từ ${fmt(config.minimumEligibleAmount)}đ trở lên` : ''}).`, [{ reason: 'ZERO_POINTS' }]);
-  const code = crypto.randomBytes(18).toString('base64url');
-  const expiresAt = new Date(now.getTime() + EARN_QR_MINUTES * 60_000);
+  const _id = new mongoose.Types.ObjectId();
+  const code = earnCodeOf(_id);
+  const expiresAt = new Date(now.getTime() + EARN_QR_HOURS * HOUR);
   // Quầy chỉ nhập tổng tiền: cả số tiền được tính điểm → xếp vào nhóm đầu tiên mà quy tắc cho tích điểm
   const category = config.eligibleCategories?.[0] ?? 'OTHER';
-  const inv = await createInvoice({ items: [{ name: 'Tổng tiền tại quầy', category, quantity: 1, unitPrice: amount }] }, ctx, now, { earnQr: { tokenHash: hashEarnCode(code), expiresAt } });
+  const inv = await createInvoice({ items: [{ name: 'Tổng tiền tại quầy', category, quantity: 1, unitPrice: amount }] }, ctx, now, { _id, earnQr: { tokenHash: hashEarnCode(code), expiresAt, points } });
   return { invoiceId: inv.id, invoiceCode: inv.invoiceCode, amount: inv.totalAmount, points, code, expiresAt: iso(expiresAt) };
+}
+
+/**
+ * GET /invoices/earn-qr?date=YYYY-MM-DD: mã quầy tạo trong 1 ngày (giờ VN) + tổng tiền / điểm để quản lý đối chiếu.
+ * created = mọi mã trừ mã quầy đã huỷ (claimed + waiting + expired). Mã QR chưa quét chỉ trả cho đúng tài khoản đã tạo.
+ */
+export async function listEarnQrs({ date }, viewer, now = new Date()) {
+  await cancelExpiredEarnQrs(now);
+  const day = date ?? new Date(now.getTime() + VN_OFFSET_MS).toISOString().slice(0, 10);
+  const from = new Date(new Date(`${day}T00:00:00.000Z`).getTime() - VN_OFFSET_MS);
+  const docs = await Invoice.find({ 'earnQr.tokenHash': { $type: 'string' }, createdAt: { $gte: from, $lt: new Date(from.getTime() + 24 * HOUR) } })
+    .sort({ createdAt: -1 })
+    .lean();
+  const [users, customers] = await Promise.all([
+    User.find({ _id: { $in: docs.flatMap((d) => [d.createdBy, d.cancelledBy]).filter(Boolean) } }, { fullName: 1 }).lean(),
+    Customer.find({ _id: { $in: docs.map((d) => d.customerId).filter(Boolean) } }, { fullName: 1 }).lean(),
+  ]);
+  const brief = (list, id) => {
+    const x = id && list.find((u) => String(u._id) === String(id));
+    return x ? { id: String(x._id), fullName: x.fullName } : null;
+  };
+  const totals = Object.fromEntries(['created', 'claimed', 'waiting', 'expired', 'cancelled'].map((k) => [k, { count: 0, amount: 0, points: 0 }]));
+  const items = docs.map((d) => {
+    const status = PAID_STATUSES.includes(d.status) ? 'CLAIMED' : d.status === 'PENDING' ? 'WAITING' : d.cancelledBy ? 'CANCELLED' : 'EXPIRED';
+    const points = status === 'CLAIMED' ? d.earnedPoints : (d.earnQr.points ?? 0);
+    for (const key of status === 'CANCELLED' ? ['cancelled'] : ['created', status.toLowerCase()]) {
+      totals[key].count += 1;
+      totals[key].amount += d.totalAmount;
+      totals[key].points += points;
+    }
+    const code = status === 'WAITING' && String(d.createdBy) === String(viewer.id) ? earnCodeOf(d._id) : null;
+    return {
+      invoiceId: String(d._id),
+      invoiceCode: d.invoiceCode,
+      status,
+      amount: d.totalAmount,
+      points,
+      code: code && hashEarnCode(code) === d.earnQr.tokenHash ? code : null,
+      createdAt: iso(d.createdAt),
+      expiresAt: iso(d.earnQr.expiresAt),
+      claimedAt: status === 'CLAIMED' ? iso(d.attachedCustomerAt) : null,
+      cancelledAt: status === 'CANCELLED' ? iso(d.cancelledAt) : null,
+      staff: brief(users, d.createdBy),
+      cancelledBy: brief(users, d.cancelledBy),
+      customer: brief(customers, d.customerId),
+    };
+  });
+  return { date: day, totals, items };
 }
 
 /** POST /me/points/claim { code }: khách quét mã. Mã dùng đúng 1 lần, kể cả khi 2 người quét cùng lúc. */
@@ -466,11 +518,13 @@ export async function claimEarnQr({ code }, { actor, requestId }, now = new Date
       const mine = String(inv.customerId) === String(me._id);
       throw new AppError('INVALID_STATE', mine ? 'Bạn đã quét mã này rồi, điểm đã được cộng' : 'Mã QR này đã được dùng', [{ reason: 'ALREADY_CLAIMED', mine }]);
     }
-    if (inv.status !== 'PENDING' || inv.earnQr.expiresAt <= now) throw new AppError('INVALID_STATE', 'Mã QR đã hết hạn. Nhờ quầy tạo mã mới', [{ reason: 'EARN_QR_EXPIRED' }]);
+    if (inv.status === 'CANCELLED' && inv.cancelledBy) throw new AppError('INVALID_STATE', 'Quầy đã huỷ mã này. Hãy quét mã mới quầy vừa tạo', [{ reason: 'EARN_QR_CANCELLED' }]);
+    if (inv.status !== 'PENDING' || inv.earnQr.expiresAt <= now) throw new AppError('INVALID_STATE', 'Mã QR đã hết hạn (mỗi mã chỉ dùng được trong 24 giờ)', [{ reason: 'EARN_QR_EXPIRED' }]);
     // Đổi trạng thái có điều kiện: 2 lượt quét cùng lúc chỉ 1 lượt thắng
     const won = await Invoice.updateOne({ _id: inv._id, status: 'PENDING', customerId: null }, { $set: { status: 'PAID', customerId: me._id } }, { session });
     if (!won.modifiedCount) throw new AppError('INVALID_STATE', 'Mã QR này đã được dùng', [{ reason: 'ALREADY_CLAIMED', mine: false }]);
-    Object.assign(inv, { status: 'PAID', customerId: me._id, paidAt: now, paidAmount: inv.totalAmount, paidBy: inv.createdBy, attachedCustomerBy: actor.id, attachedCustomerAt: now });
+    // Khách đã trả tiền lúc quầy tạo mã → điểm theo quy tắc lúc đó, đúng số điểm đã hiện trên mã (dù hôm sau mới quét)
+    Object.assign(inv, { status: 'PAID', customerId: me._id, paidAt: inv.createdAt, paidAmount: inv.totalAmount, paidBy: inv.createdBy, attachedCustomerBy: actor.id, attachedCustomerAt: now });
     await Customer.updateOne({ _id: me._id }, { $inc: { totalSpent: inv.totalAmount, totalVisits: 1 } }, { session });
     earn = await earnForInvoice(inv, { session, actor });
     // Không cộng được điểm → huỷ cả lượt quét, không làm mất mã của khách

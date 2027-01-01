@@ -284,11 +284,28 @@ paths:
 
   # ---------------- M23: duyệt điều chỉnh điểm (UC-30), quyền point.approve ----------------
   /invoices/earn-qr:
+    get:
+      operationId: listEarnQrs
+      summary: Mã tích điểm quầy tạo trong 1 ngày + tổng tiền, tổng điểm
+      description: |
+        Quyền `invoice.pay` (quầy, chủ quán) hoặc `shift.manage` (quản lý). Ngày tính theo giờ VN, theo lúc tạo mã.
+        `totals.created` = claimed + waiting + expired (không tính mã quầy đã huỷ).
+        `items[].status`: WAITING, CLAIMED, EXPIRED, CANCELLED. `items[].code` chỉ có ở mã chưa quét do chính người xem tạo.
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: date, in: query, required: false, schema: { type: string, format: date }, description: Mặc định hôm nay }
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              example: { success: true, data: { date: '2027-01-01', totals: { created: { count: 1, amount: 150000, points: 15 }, claimed: { count: 1, amount: 150000, points: 15 }, waiting: { count: 0, amount: 0, points: 0 }, expired: { count: 0, amount: 0, points: 0 }, cancelled: { count: 0, amount: 0, points: 0 } }, items: [] } }
     post:
       operationId: createEarnQr
       summary: Quầy nhập số tiền, tạo mã QR tích điểm dùng 1 lần
       description: |
-        Quyền `invoice.pay` (tài khoản quầy, chủ quán). Tạo hoá đơn PENDING kèm mã ngẫu nhiên (DB chỉ giữ sha256), hết hạn sau 5 phút.
+        Quyền `invoice.pay` (tài khoản quầy, chủ quán). Tạo hoá đơn PENDING kèm mã ngẫu nhiên (DB chỉ giữ sha256), hết hạn sau 24 giờ (quá hạn là mất).
         Khách quét bằng `POST /me/points/claim` → hoá đơn PAID. Không ai quét → hoá đơn CANCELLED. Huỷ tay: `POST /invoices/{id}/cancel`.
         Cả số tiền được tính điểm theo quy tắc đang hiệu lực.
 
@@ -308,7 +325,7 @@ paths:
                 amount: { type: integer, minimum: 1, description: VND }
       responses:
         '201':
-          description: Đã tạo mã. `code` chỉ trả về ở lần này
+          description: Đã tạo mã
           content:
             application/json:
               example: { success: true, data: { invoiceId: 6740f1c2a9b3e5d4c2a10099, invoiceCode: HD-20270101-0001, amount: 150000, points: 15, code: q8Xb2mVt0Zr4KcYw7LhNsD1e, expiresAt: '2027-01-01T05:05:00.000Z' } }

@@ -42,8 +42,8 @@ const appliedVoucherSchema = new mongoose.Schema(
 );
 
 // Mã QR tích điểm (01/01/2027): quầy nhập số tiền → hoá đơn PENDING kèm mã dùng 1 lần; khách quét → PAID + cộng điểm.
-// Chỉ lưu sha256 của mã, không lưu mã gốc.
-const earnQrSchema = new mongoose.Schema({ tokenHash: { type: String, required: true }, expiresAt: { type: Date, required: true } }, { _id: false });
+// Chỉ lưu sha256 của mã, không lưu mã gốc. points = số điểm hiện trên mã lúc tạo.
+const earnQrSchema = new mongoose.Schema({ tokenHash: { type: String, required: true }, expiresAt: { type: Date, required: true }, points: { type: Number, default: 0 } }, { _id: false });
 
 const invoiceSchema = new mongoose.Schema(
   {

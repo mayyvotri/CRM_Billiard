@@ -312,7 +312,7 @@ paths:
 
         - 404 `NOT_FOUND`: mã sai hoặc của quán khác.
         - 409 `INVALID_STATE`, `details[0].reason`: `ALREADY_CLAIMED` (`mine: true` = chính khách này đã quét),
-          `EARN_QR_EXPIRED` (hết hạn / quầy đã huỷ), `POINTS_LOCKED` (khách đang bị khoá tích điểm).
+          `EARN_QR_EXPIRED` (quá 24 giờ), `EARN_QR_CANCELLED` (quầy đã huỷ), `POINTS_LOCKED` (khách đang bị khoá tích điểm).
       security:
         - BearerAuth: []
       parameters:

@@ -5,8 +5,8 @@ import { findRedemptionByCode, verifyRedemption } from '../../api/rewards'
 import type { AdminRedemption } from '../../api/rewards'
 import { findCustomerVoucherByCode, findCustomerVoucherByOtp, redeemCustomerVoucher, tableNote, VOUCHER_STATUS_LABEL } from '../../api/vouchers'
 import type { CustomerVoucherLookup } from '../../api/vouchers'
-import { cancelInvoice, createEarnQr, getInvoice } from '../../api/invoices'
-import type { EarnQr } from '../../api/invoices'
+import { cancelInvoice, createEarnQr, getInvoice, listEarnQrs } from '../../api/invoices'
+import type { EarnQr, EarnQrDay, EarnQrItem, EarnQrStatus } from '../../api/invoices'
 import { earnQrUrl } from '../../api/me'
 import { QRCodeSVG } from 'qrcode.react'
 import { useRealtimeConnected, useSocketEvent } from '../../realtime/useSocketEvent'
@@ -14,8 +14,9 @@ import { Icon } from '../../components/Icon'
 import CameraScanner from './CameraScanner'
 import AdminLayout from '../admin/AdminLayout'
 import type { AdminPage } from '../admin/AdminLayout'
-import { DEFAULT_ERROR, fmtDate, fmtDateTime, fmtPhone, fmtPoints } from '../customer/format'
-import { Photo } from '../admin/adminUi'
+import { DEFAULT_ERROR, fmtDate, fmtDateTime, fmtPhone, fmtPoints, fmtTime } from '../customer/format'
+import { Photo, Who } from '../admin/adminUi'
+import { vnToday } from '../admin/adminUiUtils'
 
 // Màn "Quét QR / OTP" tại quầy (Boss + Staff), 21/12/2026.
 // - Quét QR bằng camera (thư viện qr-scanner, tải khi bấm "Bật camera") hoặc gõ tay mã.
@@ -28,7 +29,7 @@ import { Photo } from '../admin/adminUi'
 // - Tab "Tạo mã tích điểm" (mode="earn", 01/01/2027): nhập số tiền → mã QR, khách quét 1 lần để nhận điểm.
 
 type Props = {
-  mode?: 'scan' | 'earn'
+  mode?: 'scan' | 'earn' | 'day' // day: quản lý / chủ quán đối chiếu mã quầy tạo trong ngày
   user: { fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null }
   onLogout: () => void
   onNavigate: (page: AdminPage) => void
@@ -120,6 +121,13 @@ export default function CounterScan({ mode = 'scan', user, onLogout, onNavigate 
     setCode('')
     setScanKey((k) => k + 1)
   }
+
+  if (mode === 'day')
+    return (
+      <AdminLayout page="earnQrDay" user={user} title="Mã tích điểm ở quầy" note="Tổng tiền và điểm quầy tạo theo ngày" onNavigate={onNavigate} onLogout={onLogout}>
+        <EarnQrDayList onAuthFail={authFail} />
+      </AdminLayout>
+    )
 
   return (
     <AdminLayout page={mode === 'earn' ? 'earnQr' : 'counterScan'} user={user} title={mode === 'earn' ? 'Tạo mã tích điểm' : 'Quét QR / OTP'} note={mode === 'earn' ? 'Nhập số tiền, khách quét mã để nhận điểm' : 'Xác nhận voucher và quà của khách'} onNavigate={onNavigate} onLogout={onLogout}>
@@ -508,7 +516,7 @@ function EarnQrPanel({ onAuthFail }: { onAuthFail: (err: unknown) => boolean }) 
   const [done, setDone] = useState<{ amount: number; points: number; name: string | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [left, setLeft] = useState(0) // giây còn lại của mã
+  const [listKey, setListKey] = useState(0) // tăng → tải lại danh sách mã hôm nay
   const keyRef = useRef<string | null>(null) // bấm lại khi mất mạng → không tạo 2 mã
   const connected = useRealtimeConnected()
   const amount = Number(amountText.replace(/\D/g, '') || '0')
@@ -516,6 +524,7 @@ function EarnQrPanel({ onAuthFail }: { onAuthFail: (err: unknown) => boolean }) 
   // Khách đã quét: ẩn mã NGAY, tên khách và số điểm thật tải sau
   const claimed = useCallback((q: EarnQr) => {
     setQr(null)
+    setListKey((k) => k + 1)
     setAmountText('')
     setDone({ amount: q.amount, points: q.points, name: null })
     getInvoice(q.invoiceId)
@@ -525,6 +534,7 @@ function EarnQrPanel({ onAuthFail }: { onAuthFail: (err: unknown) => boolean }) 
 
   useSocketEvent<{ invoiceId: string }>('earn-qr:claimed', (d) => {
     if (qr && d.invoiceId === qr.invoiceId) claimed(qr)
+    else setListKey((k) => k + 1) // mã tạo trước đó vừa được quét
   })
 
   // Dự phòng khi mất kết nối realtime: tự hỏi lại
@@ -546,18 +556,17 @@ function EarnQrPanel({ onAuthFail }: { onAuthFail: (err: unknown) => boolean }) 
     }
   }, [qr, connected, claimed])
 
-  // Đếm ngược; hết giờ thì ẩn mã
+  // Hết hạn thì ẩn mã
   useEffect(() => {
     if (!qr) return
-    const t = setInterval(() => {
-      const s = Math.ceil((new Date(qr.expiresAt).getTime() - Date.now()) / 1000)
-      setLeft(Math.max(0, s))
-      if (s <= 0) {
+    const t = setTimeout(
+      () => {
         setQr(null)
-        setError('Mã đã hết hạn vì chưa có ai quét. Bấm "Tạo mã QR" để tạo mã mới.')
-      }
-    }, 1000)
-    return () => clearInterval(t)
+        setError('Mã đã hết hạn vì chưa có ai quét.')
+      },
+      Math.max(0, new Date(qr.expiresAt).getTime() - Date.now()),
+    )
+    return () => clearTimeout(t)
   }, [qr])
 
   async function create() {
@@ -569,8 +578,8 @@ function EarnQrPanel({ onAuthFail }: { onAuthFail: (err: unknown) => boolean }) 
     try {
       const made = await createEarnQr(amount, keyRef.current)
       keyRef.current = null
-      setLeft(Math.ceil((new Date(made.expiresAt).getTime() - Date.now()) / 1000))
       setQr(made)
+      setListKey((k) => k + 1)
     } catch (err) {
       if (onAuthFail(err)) return
       const offline = !(err instanceof ApiError) || err.code === 'NETWORK_ERROR'
@@ -588,6 +597,7 @@ function EarnQrPanel({ onAuthFail }: { onAuthFail: (err: unknown) => boolean }) 
     try {
       await cancelInvoice(qr.invoiceId, 'Quầy huỷ mã QR tích điểm')
       setQr(null)
+      setListKey((k) => k + 1)
     } catch (err) {
       if (onAuthFail(err)) return
       // Khách vừa quét xong trước khi kịp huỷ
@@ -616,17 +626,26 @@ function EarnQrPanel({ onAuthFail }: { onAuthFail: (err: unknown) => boolean }) 
           <QRCodeSVG value={earnQrUrl(qr.code)} size={248} level="M" marginSize={1} title="Mã QR tích điểm" className="h-auto w-full max-w-[248px]" />
         </div>
         <p className="text-body-sm text-on-surface">Khách mở ứng dụng, bấm "Quét mã" rồi đưa camera vào mã này.</p>
-        <p role="timer" className="text-body-sm text-on-surface-variant">
-          Dùng được 1 lần, còn {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
-        </p>
+        <p className="text-body-sm text-on-surface-variant">Dùng được 1 lần, hết hạn lúc {fmtDateTime(qr.expiresAt)}.</p>
         {alertBox}
         <button type="button" onClick={() => void cancel()} disabled={busy} className="h-11 w-full cursor-pointer rounded-xl bg-surface-container-high text-body-sm font-semibold text-on-surface hover:bg-surface-container-highest disabled:opacity-50">
           Huỷ mã, nhập lại số tiền
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setQr(null)
+            setAmountText('')
+          }}
+          className="cursor-pointer text-body-sm font-semibold text-on-surface-variant hover:text-on-surface"
+        >
+          Giữ mã này, tạo mã cho khách khác
         </button>
       </section>
     )
 
   return (
+    <>
     <section aria-label="Nhập số tiền" className="mx-auto flex w-full max-w-md flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
       {done && (
         <div role="status" className="animate-slide-down flex items-center gap-space-md rounded-2xl bg-emerald-500/15 p-space-md text-body-sm text-on-surface">
@@ -682,6 +701,183 @@ function EarnQrPanel({ onAuthFail }: { onAuthFail: (err: unknown) => boolean }) 
           {busy ? 'Đang tạo…' : 'Tạo mã QR'}
         </button>
       </form>
+    </section>
+    <EarnQrDayList
+      refreshKey={listKey}
+      onAuthFail={onAuthFail}
+      onShow={(q) => {
+        setDone(null)
+        setError(null)
+        setQr(q)
+      }}
+    />
+    </>
+  )
+}
+
+const EARN_STATUS: Record<EarnQrStatus, [string, string]> = {
+  CLAIMED: ['Khách đã quét', 'bg-emerald-500/20 text-emerald-300'],
+  WAITING: ['Chưa quét', 'bg-amber-400/20 text-amber-200'],
+  EXPIRED: ['Hết hạn', 'bg-white/10 text-on-surface-variant'],
+  CANCELLED: ['Đã huỷ', 'bg-red-500/20 text-red-300'],
+}
+const EARN_RELOAD_MS = 30_000
+
+/** Mã quầy tạo trong 1 ngày + tổng. Ở quầy (có onShow): hiện lại / huỷ được mã chưa quét (qua nửa đêm thì chọn ngày hôm trước). Quản lý, chủ quán: chỉ xem. */
+function EarnQrDayList({ refreshKey = 0, onAuthFail, onShow }: { refreshKey?: number; onAuthFail: (err: unknown) => boolean; onShow?: (qr: EarnQr) => void }) {
+  const today = vnToday()
+  const [picked, setPicked] = useState(today)
+  const date = picked
+  const [data, setData] = useState<EarnQrDay | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [reload, setReload] = useState(0)
+  const [confirmId, setConfirmId] = useState<string | null>(null) // mã đang hỏi lại trước khi huỷ
+  const [busy, setBusy] = useState(false)
+  const authRef = useRef(onAuthFail)
+  useEffect(() => {
+    authRef.current = onAuthFail
+  })
+  const fail = (err: unknown) => {
+    if (authRef.current(err)) return
+    setError(err instanceof ApiError && err.code !== 'NETWORK_ERROR' ? err.message : DEFAULT_ERROR)
+  }
+  const failRef = useRef(fail)
+
+  useEffect(() => {
+    const ctrl = new AbortController()
+    const load = () =>
+      listEarnQrs(date, ctrl.signal)
+        .then((d) => {
+          setData(d)
+          setError(null)
+        })
+        .catch((err: unknown) => {
+          if (!ctrl.signal.aborted) failRef.current(err)
+        })
+    void load()
+    const t = setInterval(load, EARN_RELOAD_MS)
+    return () => {
+      clearInterval(t)
+      ctrl.abort()
+    }
+  }, [date, refreshKey, reload])
+
+  async function cancel(id: string) {
+    setBusy(true)
+    try {
+      await cancelInvoice(id, 'Quầy huỷ mã QR tích điểm')
+    } catch (err) {
+      fail(err)
+    } finally {
+      setBusy(false)
+      setConfirmId(null)
+      setReload((k) => k + 1)
+    }
+  }
+
+  const shown = data?.date === date ? data : null
+  const t = shown?.totals
+  const detail = (i: EarnQrItem) =>
+    i.status === 'CLAIMED' ? (
+      <>
+        <Who id={i.customer?.id} name={i.customer?.fullName ?? 'Khách'} /> quét lúc {i.claimedAt ? fmtDateTime(i.claimedAt) : ''}
+      </>
+    ) : i.status === 'CANCELLED' ? (
+      <>
+        <Who id={i.cancelledBy?.id} name={i.cancelledBy?.fullName ?? 'Quầy'} /> huỷ lúc {i.cancelledAt ? fmtTime(i.cancelledAt) : ''}
+      </>
+    ) : (
+      `${i.status === 'WAITING' ? 'Hết hạn' : 'Đã hết hạn'} ${fmtDateTime(i.expiresAt)}`
+    )
+  const small = 'cursor-pointer rounded-lg px-3 py-1.5 text-body-sm font-semibold disabled:opacity-50'
+
+  return (
+    <section aria-label="Mã đã tạo trong ngày" className="flex w-full flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-body-semibold text-on-surface">{!onShow ? 'Mã quầy đã tạo' : date === today ? 'Mã đã tạo hôm nay' : 'Mã đã tạo'}</h2>
+        <input type="date" aria-label="Chọn ngày" value={picked} max={today} onChange={(e) => e.target.value && setPicked(e.target.value)} className="h-10 rounded-xl bg-surface-container-low px-3 text-body-sm text-on-surface" />
+      </div>
+      {error && (
+        <p role="alert" className="rounded-xl bg-error-container/60 px-space-md py-2 text-body-sm text-on-error-container">
+          {error}
+        </p>
+      )}
+      {!shown && !error && (
+        <p role="status" className="text-body-sm text-on-surface-variant">
+          Đang tải…
+        </p>
+      )}
+      {t && (
+        <dl className="grid grid-cols-2 gap-2 lg:grid-cols-5">
+          {(
+            [
+              ['Tổng quầy tạo', t.created],
+              ['Khách đã quét', t.claimed],
+              ['Chưa quét', t.waiting],
+              ['Hết hạn', t.expired],
+              ['Đã huỷ (không tính)', t.cancelled],
+            ] as const
+          ).map(([label, v], i) => (
+            <div key={label} className={`rounded-xl p-space-md ${i ? 'bg-surface-container-low' : 'col-span-2 bg-primary-container/25 lg:col-span-1'}`}>
+              <dt className="text-caption text-on-surface-variant">{label}</dt>
+              <dd>
+                <span className="block text-headline-sm font-bold text-on-surface">{fmtVnd(v.amount)}</span>
+                <span className="text-body-sm text-on-surface-variant">
+                  {fmtPoints(v.points)} điểm, {v.count} mã
+                </span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {shown && !shown.items.length && <p className="text-body-sm text-on-surface-variant">Chưa có mã nào trong ngày này.</p>}
+      {shown && shown.items.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {shown.items.map((i) => (
+            <li key={i.invoiceId} aria-label={`Mã ${fmtVnd(i.amount)}`} className="flex flex-wrap items-center gap-x-space-md gap-y-1 rounded-xl bg-surface-container-low px-space-md py-space-sm">
+              <span className="w-12 text-body-sm text-on-surface-variant">{fmtTime(i.createdAt)}</span>
+              <span className={`w-40 text-body-semibold ${i.status === 'CANCELLED' ? 'text-on-surface-variant line-through' : 'text-on-surface'}`}>
+                {fmtVnd(i.amount)} <span className="text-body-sm font-normal text-on-surface-variant">+{fmtPoints(i.points)} điểm</span>
+              </span>
+              <span className={`rounded-full px-2.5 py-0.5 text-caption font-semibold whitespace-nowrap ${EARN_STATUS[i.status][1]}`}>{EARN_STATUS[i.status][0]}</span>
+              <span className="min-w-0 flex-1 basis-56 text-body-sm text-on-surface-variant">
+                {detail(i)}
+                {!onShow && i.staff && (
+                  <>
+                    {' · Tạo bởi '}
+                    <Who id={i.staff.id} name={i.staff.fullName} />
+                  </>
+                )}
+              </span>
+              {onShow && i.status === 'WAITING' && (
+                <span className="flex gap-2">
+                  {confirmId === i.invoiceId ? (
+                    <>
+                      <button type="button" disabled={busy} onClick={() => void cancel(i.invoiceId)} className={`${small} bg-red-500/80 text-white hover:bg-red-500`}>
+                        Chắc chắn huỷ
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => setConfirmId(null)} className={`${small} text-on-surface-variant hover:text-on-surface`}>
+                        Không
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {i.code && (
+                        <button type="button" onClick={() => onShow({ ...i, code: i.code! })} className={`${small} bg-surface-container-high text-on-surface hover:bg-surface-container-highest`}>
+                          Hiện mã
+                        </button>
+                      )}
+                      <button type="button" onClick={() => setConfirmId(i.invoiceId)} className={`${small} text-red-300 hover:bg-red-500/15`}>
+                        Huỷ mã
+                      </button>
+                    </>
+                  )}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   )
 }

@@ -77,6 +77,17 @@ export async function createEarnQr(amount: number, idempotencyKey: string) {
   return body.data
 }
 
+export type EarnQrStatus = 'WAITING' | 'CLAIMED' | 'EXPIRED' | 'CANCELLED'
+type Brief = { id: string; fullName: string } | null
+export type EarnQrItem = Omit<EarnQr, 'code'> & { code: string | null; status: EarnQrStatus; createdAt: string; claimedAt: string | null; cancelledAt: string | null; staff: Brief; cancelledBy: Brief; customer: Brief }
+export type EarnQrDay = { date: string; totals: Record<'created' | 'claimed' | 'waiting' | 'expired' | 'cancelled', { count: number; amount: number; points: number }>; items: EarnQrItem[] }
+
+/** GET /invoices/earn-qr: mã tạo trong 1 ngày + tổng (quầy, chủ quán, quản lý). code chỉ có ở mã chưa quét do chính mình tạo */
+export async function listEarnQrs(date: string, signal?: AbortSignal) {
+  const { body } = await apiRequest<EarnQrDay>(`/invoices/earn-qr?date=${date}`, { signal })
+  return body.data
+}
+
 export async function getInvoice(id: string, signal?: AbortSignal) {
   const { body } = await apiRequest<InvoiceDetail>(`/invoices/${id}`, { signal })
   return body.data

@@ -115,6 +115,7 @@ function managerNav(staffAccounts: boolean) {
       { label: 'Xếp lịch tuần', icon: 'event_note', page: 'rosterWeek' },
       { label: 'Quản lý nhiệm vụ', icon: 'assignment', page: 'taskBoard' },
       { label: 'Lương nhân viên', icon: 'request_quote', page: 'payroll' },
+      { label: 'Mã tích điểm ở quầy', icon: 'qr_code_2', page: 'earnQrDay' },
       ...(staffAccounts ? [{ label: 'Tài khoản nhân viên', icon: 'manage_accounts', page: 'staff' as const }] : []),
     ],
   }

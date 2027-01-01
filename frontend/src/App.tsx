@@ -344,6 +344,8 @@ export default function App() {
       // M29: Boss quản lý danh mục; Staff trao quà (reward.verify)
       if (view.page === 'rewards') return <RewardManager user={user} onLogout={goLogin} onNavigate={navigate} />
       // Quét QR / nhập OTP tại quầy: voucher (xác nhận đã dùng) + mã nhận quà RED-… (trao quà) – Boss & Staff
+      // Đối chiếu mã tích điểm quầy tạo trong ngày: chủ quán + quản lý
+      if (view.page === 'earnQrDay') return <CounterScan mode="day" user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'earnQr') return <CounterScan mode="earn" user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'counterScan') return <CounterScan user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'points')

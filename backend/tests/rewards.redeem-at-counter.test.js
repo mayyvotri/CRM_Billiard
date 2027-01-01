@@ -251,9 +251,46 @@ describe('Mã QR tích điểm tại quầy (POST /invoices/earn-qr, POST /me/po
     const next = (await qr(60_000)).body.data;
     assert.equal((await Invoice.findById(old.invoiceId)).status, 'CANCELLED');
     await request(app).post(`/api/v1/invoices/${next.invoiceId}/cancel`).set('Authorization', COUNTER).send({ reason: 'Nhập sai số tiền' }).expect(200);
-    assert.equal(reasonOf(await claim(c, next.code)), 'EARN_QR_EXPIRED');
+    assert.equal(reasonOf(await claim(c, next.code)), 'EARN_QR_CANCELLED');
     assert.equal((await claim(c, 'x'.repeat(24))).status, 404);
     assert.equal((await Customer.findById(c._id)).pointBalance, 0);
+  });
+
+  it('mã sống 24 giờ; hôm sau quét vẫn nhận đúng số điểm hiện trên mã dù quy tắc đã đổi', async () => {
+    const cfg = await rule();
+    const c = await makeCustomer();
+    const { code, expiresAt } = (await qr(50_000)).body.data;
+    assert.ok(Math.abs(new Date(expiresAt) - Date.now() - 24 * 3_600_000) < 60_000);
+    await new Promise((r) => setTimeout(r, 20));
+    await PointConfig.updateOne({ _id: cfg._id }, { $set: { status: 'INACTIVE', endAt: new Date() } });
+    await rule({ pointsPerUnit: 9, startAt: new Date() });
+    assert.equal((await claim(c, code)).body.data.points, 5);
+  });
+
+  it('danh sách trong ngày: tổng tiền / điểm không tính mã đã huỷ; quản lý xem được nhưng không thấy mã QR', async () => {
+    await rule();
+    const c = await makeCustomer();
+    const [a, b, d, e] = [(await qr(50_000)).body.data, (await qr(20_000)).body.data, (await qr(900_000)).body.data, (await qr(30_000)).body.data];
+    await claim(c, a.code);
+    await request(app).post(`/api/v1/invoices/${d.invoiceId}/cancel`).set('Authorization', COUNTER).send({ reason: 'Nhập sai số tiền' }).expect(200);
+    await Invoice.updateOne({ _id: e.invoiceId }, { $set: { 'earnQr.expiresAt': new Date(Date.now() - 1000) } });
+    const day = (token, q = '') => request(app).get(`/api/v1/invoices/earn-qr${q}`).set('Authorization', token);
+    const mine = (await day(COUNTER)).body.data;
+    assert.deepEqual(mine.totals, {
+      created: { count: 3, amount: 100_000, points: 10 },
+      claimed: { count: 1, amount: 50_000, points: 5 },
+      waiting: { count: 1, amount: 20_000, points: 2 },
+      expired: { count: 1, amount: 30_000, points: 3 },
+      cancelled: { count: 1, amount: 900_000, points: 90 },
+    });
+    assert.equal(mine.items.find((i) => i.invoiceId === b.invoiceId).code, b.code); // hiện lại được mã chưa quét
+    assert.equal(mine.items.find((i) => i.status === 'CLAIMED').customer.fullName, c.fullName);
+    const manager = `Bearer ${signToken({ role: 'STAFF', permissions: ['shift.manage'] })}`;
+    const seen = await day(manager);
+    assert.equal(seen.status, 200);
+    assert.ok(seen.body.data.items.every((i) => i.code === null));
+    assert.equal((await day(manager, '?date=2026-01-01')).body.data.items.length, 0);
+    assert.equal((await day(asCustomer(c))).status, 403);
   });
 
   it('chưa có quy tắc, số tiền quá nhỏ, khách bị khoá tích điểm, sai vai trò', async () => {
