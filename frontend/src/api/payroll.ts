@@ -5,7 +5,7 @@ export type Wage = { effectiveFrom: string; hourlyRate: number; overtimeRate?: n
 export type WageInput = { hourlyRate: number; overtimeRate: number | null; nightShift: boolean; effectiveFrom: string }
 export type StoreRates = { effectiveFrom: string; eveningRate: number | null; nightStart: string; nightEnd: string }
 export type PayWarning = 'NO_WAGE' | 'NO_STORE_RATE'
-export type PayPending = { open: number; missingOut: number; overtimePending: number; overtimeMinutes: number }
+export type PayPending = { open: number; missingOut: number; closing?: number; overtimePending: number; overtimeMinutes: number }
 export type PaySummary = { minutes: number; dayMinutes: number; nightMinutes: number; amount: number; days: number }
 /** Thưởng nhiệm vụ: amount đã duyệt, pending chờ duyệt. Thiếu khi máy chủ còn bản cũ */
 export type PayBonus = { amount: number; pending: number }

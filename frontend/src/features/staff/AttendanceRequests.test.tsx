@@ -1,9 +1,9 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../../test/setup'
-import { AttendanceReview } from './AttendanceRequests'
+import { AttendanceReview, ShiftClosings } from './AttendanceRequests'
 import EmployeeDashboard from './EmployeeDashboard'
 import { isShiftManager, staffCanOpen } from './workspace'
 import { clockAttendance } from '../../api/attendance'
@@ -145,5 +145,58 @@ describe('Quản lý (nhân viên có quyền shift.manage)', () => {
     const mine = await openCard(userEvent.setup(), 'Đơn của Nguyễn Quân')
     expect(mine).toHaveTextContent('cần chủ quán hoặc quản lý khác duyệt')
     expect(within(mine).queryByRole('button', { name: /Duyệt/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('Chốt giờ ca tới hết khách', () => {
+  const person = (o: Record<string, unknown>) => ({ checkInAt: '2026-12-22T15:00:00.000Z', pressedOutAt: null, working: false, closeAt: null, workedMinutes: 0, decided: null, canEdit: true, ...o })
+  const shift = {
+    shiftId: 'k1', shiftName: 'Ca khuya', workDate: '2026-12-22', startAt: '2026-12-22T15:00:00.000Z', status: 'PENDING', closeAt: null, closedBy: null,
+    suggestAt: '2026-12-22T20:00:00.000Z', working: 0, lock: null,
+    people: [
+      person({ attendanceId: 'a1', staff: { id: 's1', fullName: 'Lê Mai' }, pressedOutAt: '2026-12-22T20:00:00.000Z' }),
+      person({ attendanceId: 'a2', staff: { id: 's2', fullName: 'Võ Phát' }, pressedOutAt: '2026-12-22T18:00:00.000Z' }),
+      person({ attendanceId: 'a3', staff: { id: 's3', fullName: 'Trần An' } }),
+    ],
+  }
+
+  it('chọn giờ chung → xem trước giờ từng người, sửa riêng 1 người, gửi đúng giờ hôm sau', async () => {
+    let body: unknown
+    let items: unknown[] = [shift]
+    server.use(
+      http.get('/api/v1/attendance/closings', () => ok({ pending: items.length, items })),
+      http.put('/api/v1/attendance/closings/k1', async ({ request }) => {
+        body = await request.json()
+        items = []
+        return ok({ pending: 0, items: [{ ...shift, status: 'DONE', closeAt: '2026-12-22T19:30:00.000Z', closedBy: 'Boss' }] })
+      }),
+    )
+    const ue = userEvent.setup()
+    render(<ShiftClosings onLogout={vi.fn()} />)
+    const card = await screen.findByRole('button', { name: 'Chốt giờ Ca khuya thứ 3 22/12' })
+    expect(card).toHaveTextContent('1 người quên bấm tan ca')
+    await ue.click(card)
+    const dialog = screen.getByRole('dialog')
+    const time = within(dialog).getByLabelText('Ca kết thúc lúc')
+    expect(time).toHaveValue('03:00') // người bấm tan ca muộn nhất
+    fireEvent.change(time, { target: { value: '02:30' } })
+    const rows = within(dialog).getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('Tính tới 02:30, 4h30')
+    expect(rows[1]).toHaveTextContent('Tính tới 01:00, 3h00')
+    expect(rows[2]).toHaveTextContent('không bấm tan ca')
+    await ue.click(within(rows[2]).getByRole('button', { name: 'Sửa giờ riêng của Trần An' }))
+    fireEvent.change(within(rows[2]).getByLabelText('Giờ về của Trần An'), { target: { value: '02:50' } })
+    await ue.click(within(dialog).getByRole('button', { name: 'Chốt giờ' }))
+    await waitFor(() => expect(body).toEqual({ endAt: '2026-12-22T19:30:00.000Z', people: [{ attendanceId: 'a3', endAt: '2026-12-22T19:50:00.000Z' }] }))
+  })
+
+  it('tháng đã chốt lương: chỉ xem; không có ca nào thì ẩn', async () => {
+    server.use(http.get('/api/v1/attendance/closings', () => ok({ pending: 1, items: [{ ...shift, lock: 'CLOSED' }] })))
+    const ue = userEvent.setup()
+    const { unmount } = render(<ShiftClosings onLogout={vi.fn()} />)
+    await ue.click(await screen.findByRole('button', { name: /Chốt giờ Ca khuya/ }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Lương tháng này đã chốt')
+    expect(screen.queryByRole('button', { name: 'Chốt giờ' })).not.toBeInTheDocument()
+    unmount()
   })
 })

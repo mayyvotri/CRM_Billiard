@@ -113,6 +113,9 @@ function ClockConfirm({ action, manager, today, onStale, onClose, onDone, onRequ
           <FieldError id="relief-err" msg={pickErr} />
         </fieldset>
       )}
+      {action === 'OUT' && today?.current?.shiftId && !today.current.plannedEndAt && (
+        <p className="rounded-xl bg-surface-container-low p-space-sm text-body-sm text-on-surface">Ca này làm tới hết khách: quản lý chốt giờ kết thúc ca rồi mới tính công. Bạn chỉ cần bấm tan ca khi về.</p>
+      )}
       {payUntil && (
         <div className="space-y-space-sm rounded-xl bg-surface-container-low p-space-sm">
           <p className="text-body-sm text-on-surface">

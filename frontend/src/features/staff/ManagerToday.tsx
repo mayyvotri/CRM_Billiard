@@ -7,7 +7,7 @@ import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { Avatar, Banner, FilterChips, Tabs } from '../admin/adminUi'
 import { fmtTime, vnDateKey } from '../customer/format'
-import { AttendanceReview, WalkoutDialog } from './AttendanceRequests'
+import { AttendanceReview, ShiftClosings, WalkoutDialog } from './AttendanceRequests'
 import { Ring } from './employeeCharts'
 import { LateReview } from './LateArrival'
 import { PenaltyButton, PenaltyDialog } from './Penalties'
@@ -17,7 +17,7 @@ import { DAY_STATUS, fmtDuration, fmtOvertime, fmtRange, penaltyLabel, reliefTex
 
 // Dashboard quản lý (23/12/2026): phần chỉ quản lý (nhân viên có quyền shift.manage) thấy trên Dashboard của mình.
 // 30/12/2026 chia 3 tab cho dễ nhìn (khung vào ca / tan ca luôn hiện):
-// - Hôm nay: đơn chờ duyệt, 4 ô số (bấm để lọc danh sách) + nhân viên hôm nay trên trục giờ, người đang trong ca lên đầu; ai bỏ ca thì "Cho ra ca" ngay tại đây (31/12/2026)
+// - Hôm nay: đơn chờ duyệt, 4 ô số (bấm để lọc danh sách) + nhân viên hôm nay trên trục giờ, người đang trong ca lên đầu; ai bỏ ca thì "Cho ra ca" ngay tại đây (31/12/2026); chốt giờ ca tới hết khách (01/01/2027)
 // - Cần duyệt: xin trễ, làm 2 ca, đổi ca, nhiệm vụ, duyệt công; lọc theo loại. Đơn của chính mình → cần người khác duyệt
 // - Công của tôi: children (EmployeeDashboard truyền vào)
 // Các tab chỉ ẩn đi chứ không gỡ ra: số trên tab "Cần duyệt" luôn đúng dù đang xem tab khác.
@@ -98,6 +98,10 @@ export default function ManagerToday({ meId, onLogout, onOpenBoard, clock, child
         value={tab}
         onChange={setTab}
       />
+
+      <div className="empty:hidden" hidden={tab !== 'today'}>
+        <ShiftClosings onLogout={onLogout} onChanged={board.reload} />
+      </div>
 
       {/* Máy tính: 4 ô số ở trên, dưới là nội dung tab bên trái, chấm công + đơn chờ bên phải. Điện thoại: chấm công lên đầu (tab Hôm nay) */}
       <div className="grid grid-cols-1 items-start gap-space-md xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">

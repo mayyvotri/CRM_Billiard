@@ -10,7 +10,7 @@ import { AppError } from '../utils/AppError.js';
 import { resolvePermissions, staffTypeOf } from '../utils/permissions.js';
 import { storeFilter, storeSettingKey } from '../utils/tenant.js';
 import { forEachStore } from '../jobs/perStore.js';
-import { payCapOf, reviewersOf } from './attendance.service.js';
+import { awaitsClose, payCapOf, remindClosings, reviewersOf } from './attendance.service.js';
 import { notifySafe } from './notification.service.js';
 import { bonusOf } from './task.service.js';
 
@@ -203,7 +203,7 @@ async function monthOfUser(userId, month, rates, profile, now, bonuses = null, o
   const bonus = (bonuses ?? (await bonusOf([userId], month))).get(String(userId)) ?? { amount: 0, pending: 0, items: [] };
   const rows = await Attendance.find({ userId, workDate: { $gte: `${month}-01`, $lte: `${month}-31` } }).sort({ checkInAt: 1 }).lean();
   const items = [];
-  const pending = { open: 0, missingOut: 0, overtimePending: 0, overtimeMinutes: 0 };
+  const pending = { open: 0, missingOut: 0, closing: 0, overtimePending: 0, overtimeMinutes: 0 };
   const warnings = new Set();
   const walkout = { count: 0, pending: 0, penalty: 0 }; // bỏ ca: pending = chưa đánh giá mức phạt
   const sum = { minutes: 0, dayMinutes: 0, nightMinutes: 0, amount: 0 };
@@ -213,10 +213,12 @@ async function monthOfUser(userId, month, rates, profile, now, bonuses = null, o
       continue;
     }
     if (a.status !== 'CLOSED') {
-      pending.missingOut += 1;
-      items.push({ id: String(a._id), workDate: a.workDate, shiftName: a.shiftName ?? null, checkInAt: iso(a.checkInAt), checkOutAt: null, status: 'MISSING_OUT', minutes: 0, dayMinutes: 0, nightMinutes: 0, dayRate: null, nightRate: null, amount: 0, overtime: null, parts: [], overtimeApproved: false, fix: null, note: 'Quên tan ca: chưa tính, chờ duyệt sửa công' });
+      const closing = awaitsClose(a); // ca tới hết khách: chờ quản lý chốt giờ, không cần sửa công
+      pending[closing ? 'closing' : 'missingOut'] += 1;
+      items.push({ id: String(a._id), workDate: a.workDate, shiftName: a.shiftName ?? null, checkInAt: iso(a.checkInAt), checkOutAt: null, status: 'MISSING_OUT', minutes: 0, dayMinutes: 0, nightMinutes: 0, dayRate: null, nightRate: null, amount: 0, overtime: null, parts: [], overtimeApproved: false, fix: null, note: closing ? 'Chờ quản lý chốt giờ tan ca: chưa tính' : 'Quên tan ca: chưa tính, chờ duyệt sửa công' });
       continue;
     }
+    if (awaitsClose(a)) pending.closing += 1;
     if ((a.flags ?? []).includes('OVERTIME_PENDING')) {
       pending.overtimePending += 1;
       pending.overtimeMinutes += a.overtimeMinutes ?? 0;
@@ -238,7 +240,7 @@ async function monthOfUser(userId, month, rates, profile, now, bonuses = null, o
       minutes: line.minutes, dayMinutes: line.dayMinutes, nightMinutes: line.nightMinutes, dayRate: line.dayRate, nightRate: line.nightRate, amount: line.amount,
       overtime: line.overtime, parts: line.parts, overtimeApproved: (a.flags ?? []).includes('OVERTIME_APPROVED'),
       fix: a.fix ? { reason: a.fix.reason, added: !!a.fix.added } : null, // quản lý đã sửa / thêm lượt này
-      note: a.walkout ? `Bỏ ca: ${a.walkout.penalty == null ? 'chờ đánh giá mức phạt' : a.walkout.penalty ? `phạt ${a.walkout.penalty.toLocaleString('vi-VN')}đ` : 'không phạt'}` : (a.flags ?? []).includes('OVERTIME_PENDING') ? `Có ${a.overtimeMinutes} phút tăng ca chờ duyệt (chưa tính)` : (a.flags ?? []).includes('OVERTIME_APPROVED') ? 'Đã gồm tăng ca được duyệt' : null,
+      note: a.walkout ? `Bỏ ca: ${a.walkout.penalty == null ? 'chờ đánh giá mức phạt' : a.walkout.penalty ? `phạt ${a.walkout.penalty.toLocaleString('vi-VN')}đ` : 'không phạt'}` : (a.flags ?? []).includes('OVERTIME_PENDING') ? `Có ${a.overtimeMinutes} phút tăng ca chờ duyệt (chưa tính)` : (a.flags ?? []).includes('OVERTIME_APPROVED') ? 'Đã gồm tăng ca được duyệt' : awaitsClose(a) ? 'Chờ quản lý chốt giờ tan ca: chưa tính' : null,
     });
   }
   const today = vnDate(now);
@@ -468,7 +470,7 @@ export async function getPayrollBook({ month } = {}, now = new Date(), actor = n
         amount: rows.reduce((n, r) => n + r.summary.amount, 0),
         bonus: rows.reduce((n, r) => n + r.bonus.amount, 0),
         noWage: rows.filter((r) => r.warnings.includes('NO_WAGE')).length,
-        pending: rows.reduce((n, r) => n + r.pending.missingOut + r.pending.overtimePending, 0),
+        pending: rows.reduce((n, r) => n + r.pending.missingOut + (r.pending.closing ?? 0) + r.pending.overtimePending, 0),
         walkoutPending: rows.reduce((n, r) => n + (r.walkout?.pending ?? 0), 0), // lần bỏ ca chưa đánh giá
         pay: Object.fromEntries(PAY_KEYS.map((k) => [k, rows.reduce((n, r) => n + r.pay[k], 0)])),
       },
@@ -585,7 +587,10 @@ export async function notifyMonthEnd(now = new Date()) {
   return users.length;
 }
 export function startPayrollJob() {
-  const tick = () => forEachStore(() => notifyMonthEnd()).catch((err) => console.error('[lương] Lỗi:', err?.message ?? err));
+  const tick = () => forEachStore(async () => {
+    await notifyMonthEnd();
+    await remindClosings();
+  }).catch((err) => console.error('[lương] Lỗi:', err?.message ?? err));
   const timer = setInterval(tick, 30 * MINUTE);
   timer.unref();
   setTimeout(tick, 60 * 1000).unref();

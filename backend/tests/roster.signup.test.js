@@ -270,7 +270,7 @@ describe('Lịch tuần: nhân viên đăng ký lịch tuần này khi quản l�
     assert.equal((await Shift.findOne({ name: 'Ca sáng' }).lean()).slots[0].count, 2);
   });
 
-  it('chấm công theo lịch đã đăng ký: ca tới hết khách khớp ca, tính trễ, công tới lúc tan ca, không có tăng ca', async () => {
+  it('chấm công theo lịch đã đăng ký: ca tới hết khách khớp ca, tính trễ, công chờ quản lý chốt giờ, không có tăng ca', async () => {
     const other = await newStaff();
     const khuya = shiftOf(await getSignup(actor(other), NOW), WEEK, 'Ca khuya');
     await signUp(actor(other), { shiftId: khuya.id, positionId: pos.quay }, NOW);
@@ -284,7 +284,7 @@ describe('Lịch tuần: nhân viên đăng ký lịch tuần này khi quản l�
     assert.equal(a.lateMinutes, 12);
     assert.ok(!a.flags.includes('OFF_SCHEDULE'));
     const out = await clock('OUT', at('2026-12-29T03:12:00+07:00'));
-    assert.equal(out.workedMinutes, 300);
+    assert.deepEqual([out.workedMinutes, out.closePending], [0, true]);
     assert.equal(out.overtimeMinutes, 0);
     assert.equal(out.earlyMinutes, 0);
   });

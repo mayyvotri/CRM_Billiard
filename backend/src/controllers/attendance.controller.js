@@ -41,6 +41,13 @@ export async function fixTimes(req, res) {
 export async function addManual(req, res) {
   return sendSuccess(res, await attendanceService.addAttendance(req.validated.body, ctx(req)), { status: 201 });
 }
+// Chốt giờ ca tới hết khách
+export async function closings(req, res) {
+  return sendSuccess(res, await attendanceService.listClosings(req.user));
+}
+export async function setClosing(req, res) {
+  return sendSuccess(res, await attendanceService.setClosing(req.validated.params.id, req.validated.body, ctx(req)));
+}
 // Phạt nhân viên
 export async function penalties(req, res) {
   return sendSuccess(res, await penaltyService.listPenalties(req.validated.query, req.user));

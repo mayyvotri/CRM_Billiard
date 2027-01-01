@@ -13,6 +13,7 @@ import { staffIdsOf } from './users.seed.js';
 //     tăng ca chờ duyệt / tăng ca đã duyệt / vào ca đột xuất đã duyệt) + ca hôm nay bắt đầu sau 20 phút → thử được nút chấm công, + ca 2 ngày tới.
 //   - Giao ca: hôm gần nhất An vào thay Huy lúc hết ca, Huy ở lại thêm có lý do (tăng ca chờ duyệt)
 //   - Bỏ ca: 2 lần của Huy (1 chờ cuối tháng đánh giá, 1 đã phạt 50.000đ)
+//   - Ca khuya tới hết khách: 1 ca chờ quản lý chốt giờ (Huy đã bấm tan ca, An quên bấm), 1 ca đã chốt 02:30
 //   - Hôm nay: An (trong ca) và Quân (quản lý) đang làm, Huy chưa tới giờ.
 //   - Tài khoản thật (--staff): bỏ ngày hôm qua và ca hôm nay để không chồng ca thật; ca đang làm do module tasks tạo.
 //   - Duyệt công: 1 đơn sửa công + 1 tăng ca + 1 vào ca đột xuất đang chờ; 1 tăng ca + 1 vào ca đột xuất đã duyệt.
@@ -117,6 +118,25 @@ export default {
       await putAttendance(36, { userId: id.an, shift: 15, name: `${DEMO_PREFIX}Ca khuya`, start, end: start + HOUR, inAt: start, outAt: start + HOUR, status: 'CLOSED' });
     }
 
+    // Ca khuya tới hết khách: chờ chốt giờ và đã chốt
+    if (id.an) {
+      for (const [k, closed] of [false, true].entries()) {
+        const start = midnight - (past.length + back + 1 + k) * DAY + 22 * HOUR;
+        const closeAt = new Date(start + 4.5 * HOUR);
+        const name = `${DEMO_PREFIX}Ca khuya`;
+        await putShift(16 + k, { name, start, end: null, staffIds: [id.huy, id.an], status: 'CLOSED' });
+        await Shift.updateOne({ _id: oid(16 + k) }, {
+          $set: { untilClose: true, plannedEndAt: null, endAt: null, ...(closed && { closing: { at: closeAt, by: id.thinh, setAt: new Date(start + 11 * HOUR) } }) },
+          ...(closed ? {} : { $unset: { closing: 1 } }),
+        });
+        const line = { shift: 16 + k, name, start, end: null, inAt: start };
+        await putAttendance(37 + 2 * k, { ...line, userId: id.huy, outAt: start + 5 * HOUR, status: 'CLOSED', worked: closed ? 270 : 0, flags: closed ? [] : ['CLOSE_PENDING'] });
+        await putAttendance(38 + 2 * k, { ...line, userId: id.an, outAt: closed ? closeAt.getTime() : null, status: closed ? 'CLOSED' : 'MISSING_OUT' });
+        await Attendance.updateMany({ _id: { $in: [oid(37 + 2 * k), oid(38 + 2 * k)] } }, { $set: { plannedEndAt: null, closeAt: closed ? closeAt : null, pressedOutAt: null } });
+        if (closed) await Attendance.updateOne({ _id: oid(37 + 2 * k) }, { $set: { pressedOutAt: new Date(start + 5 * HOUR) } });
+      }
+    }
+
     // Đơn vào ca đột xuất còn chờ duyệt (hôm Huy không có ca)
     const askAt = midnight - (past.length + back) * DAY + 17 * HOUR;
     requests += 1;
@@ -144,7 +164,7 @@ export default {
       await putAttendance(33, { ...free, start: dayStart, inAt: dayStart, status: 'OPEN' });
     }
 
-    return { 'ca làm việc': 14 + (id.an ? 1 : 0) - (staff ? 2 : 0) - (busy ? 1 : 0), 'lượt chấm công': past.length + (id.an ? 1 : 0) + (staff ? 0 : 3), 'đơn sửa công / tăng ca / đột xuất': requests };
+    return { 'ca làm việc': 14 + (id.an ? 3 : 0) - (staff ? 2 : 0) - (busy ? 1 : 0), 'lượt chấm công': past.length + (id.an ? 5 : 0) + (staff ? 0 : 3), 'đơn sửa công / tăng ca / đột xuất': requests };
   },
 
   async reset() {

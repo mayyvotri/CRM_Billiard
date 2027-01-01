@@ -82,7 +82,7 @@ describe('Lương theo giờ', () => {
     await work(khoa, '2026-12-21', '2026-12-21T16:00:00+07:00', '2026-12-22T01:00:00+07:00', { ...shift, workedMinutes: 435, overtimeMinutes: 105, flags: ['OVERTIME_PENDING'] });
     let k = await getMyPay(me(khoa), {}, NOW);
     assert.deepEqual([k.summary.dayMinutes, k.summary.nightMinutes], [360, 75]); // 16–22 thường, 22:00–23:15 khuya
-    assert.deepEqual(k.pending, { open: 0, missingOut: 0, overtimePending: 1, overtimeMinutes: 105 });
+    assert.deepEqual(k.pending, { open: 0, missingOut: 0, closing: 0, overtimePending: 1, overtimeMinutes: 105 });
     assert.match(k.items[0].note, /105 phút tăng ca chờ duyệt/);
     await Attendance.updateMany({}, { $set: { workedMinutes: 540, flags: ['OVERTIME_APPROVED'] } });
     k = await getMyPay(me(khoa), {}, NOW);

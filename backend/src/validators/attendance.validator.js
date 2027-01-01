@@ -55,6 +55,14 @@ const fixFields = { checkInAt: z.iso.datetime({ offset: true, error: 'Giờ vào
 export const fixSchema = z.object(fixFields).strict();
 export const manualSchema = z.object({ userId: z.string().regex(objectIdRe, 'Mã nhân viên không hợp lệ'), ...fixFields }).strict();
 
+// Chốt giờ ca tới hết khách: giờ chung + giờ riêng của từng người
+export const closingSchema = z
+  .object({
+    endAt: z.iso.datetime({ offset: true, error: 'Giờ kết thúc không hợp lệ' }),
+    people: z.array(z.object({ attendanceId: z.string().regex(objectIdRe, 'Mã lượt chấm công không hợp lệ'), endAt: z.iso.datetime({ offset: true, error: 'Giờ kết thúc không hợp lệ' }) }).strict()).max(50).optional(),
+  })
+  .strict();
+
 // Phạt nhân viên: date bỏ trống = hôm nay; confirm = vẫn phạt khi ngày đó đã bị phạt
 const fine = penalty.min(1, 'Số tiền phạt phải lớn hơn 0');
 export const penaltySchema = z

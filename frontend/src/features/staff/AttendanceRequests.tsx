@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { approveAttendanceRequest, createCorrection, endForWalkout, getAttendanceRequests, getWalkouts, rejectAttendanceRequest, reviewWalkout, undoWalkout } from '../../api/attendance'
-import type { Attendance, AttendanceRequest, DayRow, Walkout } from '../../api/attendance'
+import { approveAttendanceRequest, createCorrection, endForWalkout, getAttendanceRequests, getClosings, getWalkouts, rejectAttendanceRequest, reviewWalkout, setClosing, undoWalkout } from '../../api/attendance'
+import type { Attendance, AttendanceRequest, ClosingPerson, DayRow, ShiftClosing, Walkout } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { Banner, CancelBtn, FieldError, Modal, ReviewCard } from '../admin/adminUi'
+import { Avatar, Banner, CancelBtn, FieldError, Modal, ReviewCard } from '../admin/adminUi'
 import { genericError } from '../admin/adminUiUtils'
 import { fmtTime, vnDateKey } from '../customer/format'
 import { addDays, dayMonth, fmtDuration, fmtOvertime, fmtRange, penaltyLabel, vnToIso, weekdayOf } from './workFormat'
@@ -15,6 +15,7 @@ import { addDays, dayMonth, fmtDuration, fmtOvertime, fmtRange, penaltyLabel, vn
 // - CorrectionDialog: nhân viên quên chấm tan ca → khai giờ về thật + lý do, chờ chủ quán duyệt.
 // - AttendanceReview: khối "Duyệt công" ở màn Lịch & Chấm công của chủ quán (đơn sửa công + tăng ca đang chờ): mỗi đơn 1 card, bấm vào mở chi tiết.
 // - WalkoutDialog + WalkoutReview (31/12/2026): cho nhân viên bỏ ca ra ca kèm phạt, và danh sách bỏ ca trong tháng để đánh giá.
+// - ShiftClosings (01/01/2027): quản lý chốt giờ kết thúc ca tới hết khách cho cả ca, sửa giờ riêng từng người.
 
 const inputCls = 'w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none'
 const vnClock = (iso: string) => new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(11, 16)
@@ -527,6 +528,191 @@ function WalkoutDetail({ x, times, onClose, onDone, onLogout }: { x: Walkout; ti
       ) : (
         <p className="text-caption text-on-surface-variant">Bạn chỉ xem được lần này.</p>
       )}
+    </Modal>
+  )
+}
+
+/** Ca tới hết khách: chưa chốt giờ thì chưa tính công. Không có ca nào thì ẩn cả khối. */
+export function ShiftClosings({ onLogout, onChanged }: { onLogout: () => void; onChanged?: () => void }) {
+  const { data, error, reload } = useLoad('closings', getClosings, onLogout)
+  useSocketEvent('attendance:changed', reload)
+  const [opened, setOpened] = useState<ShiftClosing | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [showDone, setShowDone] = useState(false)
+  if (error) return <Banner msg={error} />
+  if (!data?.items.length) return null
+  const done = data.items.filter((x) => x.status === 'DONE')
+  const card = (x: ShiftClosing) => {
+    const title = `${x.shiftName} ${weekdayOf(x.workDate).toLowerCase()} ${dayMonth(x.workDate)}`
+    const noPress = x.people.filter((p) => !p.decided && !p.pressedOutAt).length
+    return (
+      <ReviewCard
+        key={x.shiftId}
+        name={title}
+        label={x.status === 'PENDING' ? `Chốt giờ ${title}` : `Xem giờ đã chốt ${title}`}
+        lines={[
+          x.status === 'DONE' ? `Kết thúc ${fmtTime(x.closeAt!)}` : `${new Set(x.people.map((p) => p.staff.id)).size} người, bắt đầu ${fmtTime(x.startAt)}`,
+          x.people.map((p) => p.staff.fullName ?? 'Nhân viên').filter((n, i, all) => all.indexOf(n) === i).join(', '),
+        ]}
+        tags={x.status === 'DONE' ? pill(x.closedBy ? `${x.closedBy} chốt` : 'Đã chốt') : x.working ? pill(`${x.working} người đang làm`) : noPress ? pill(`${noPress} người quên bấm tan ca`, true) : pill('Đã về hết', true)}
+        onOpen={() => {
+          setNotice(null)
+          setOpened(x)
+        }}
+      />
+    )
+  }
+  return (
+    <section aria-label="Chốt giờ tan ca" className="rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
+      <div className="mb-space-sm flex flex-wrap items-center justify-between gap-space-sm">
+        <h2 className="text-headline-sm text-on-surface">Chốt giờ tan ca</h2>
+        {done.length > 0 && (
+          <button type="button" aria-expanded={showDone} onClick={() => setShowDone(!showDone)} className="cursor-pointer text-body-sm font-semibold text-primary hover:underline">
+            {showDone ? 'Ẩn ca đã chốt' : `Ca đã chốt (${done.length})`}
+          </button>
+        )}
+      </div>
+      {notice && (
+        <p role="status" className="mb-space-sm rounded-xl bg-emerald-500/15 px-space-md py-2 text-body-sm text-on-surface">
+          {notice}
+        </p>
+      )}
+      <p className="mb-space-sm text-body-sm text-on-surface-variant">{data.pending ? 'Ca làm tới hết khách: chốt giờ kết thúc thì mới tính công cho nhân viên.' : 'Các ca đều đã chốt giờ.'}</p>
+      <ul className="grid gap-space-sm sm:grid-cols-2 xl:grid-cols-3">{data.items.filter((x) => x.status === 'PENDING').map(card)}</ul>
+      {showDone && <ul className="mt-space-sm grid gap-space-sm sm:grid-cols-2 xl:grid-cols-3">{done.map(card)}</ul>}
+      {opened && (
+        <ClosingDialog
+          shift={opened}
+          onLogout={onLogout}
+          onClose={() => setOpened(null)}
+          onDone={(text) => {
+            setOpened(null)
+            setNotice(text)
+            reload()
+            onChanged?.()
+          }}
+        />
+      )}
+    </section>
+  )
+}
+
+function ClosingDialog({ shift, onClose, onDone, onLogout }: { shift: ShiftClosing; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
+  const first = shift.closeAt ?? shift.suggestAt
+  const [time, setTime] = useState(() => (first ? vnClock(first) : ''))
+  // Giờ riêng của từng người: mở lại ca đã chốt thì giữ giờ riêng đã đặt
+  const [own, setOwn] = useState<Record<string, string>>(() =>
+    Object.fromEntries(shift.people.filter((p) => p.canEdit && p.closeAt && shift.closeAt && p.closeAt !== shift.closeAt).map((p) => [p.attendanceId, vnClock(p.closeAt!)])),
+  )
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const { busy, error, send } = useSend(onLogout)
+  const toIso = (t: string) => (/^\d{2}:\d{2}$/.test(t) ? afterCheckIn(shift.startAt, t) : null)
+  const end = toIso(time)
+
+  // Giờ tính công của 1 người theo giờ đang chọn (máy chủ tính lại khi lưu)
+  function preview(p: ClosingPerson) {
+    const mine = p.attendanceId in own ? toIso(own[p.attendanceId]) : null
+    const until = mine ?? (end && p.pressedOutAt && Date.parse(p.pressedOutAt) < Date.parse(end) ? p.pressedOutAt : end)
+    if (!until) return null
+    const from = Math.max(Date.parse(p.checkInAt), Date.parse(shift.startAt))
+    return `Tính tới ${fmtTime(until)}, ${fmtDuration(Math.max(0, Math.floor((Date.parse(until) - from) / 60_000)))}`
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    const next: Record<string, string> = {}
+    const check = (key: string, iso: string | null, from: string, what: string) => {
+      if (!iso) next[key] = `Chọn ${what}.`
+      else if (Date.parse(iso) > Date.now()) next[key] = `Giờ này chưa tới. Chọn giờ từ ${fmtTime(from)} tới bây giờ.`
+    }
+    check('all', end, shift.startAt, 'giờ kết thúc ca')
+    const people = Object.entries(own).map(([attendanceId, t]) => {
+      const iso = toIso(t)
+      check(attendanceId, iso, shift.startAt, 'giờ về của người này')
+      return { attendanceId, endAt: iso ?? '' }
+    })
+    setErrors(next)
+    if (Object.keys(next).length) return
+    void send(
+      () => setClosing(shift.shiftId, { endAt: end!, people }),
+      () => onDone(`Đã chốt ${shift.shiftName} ${dayMonth(shift.workDate)} lúc ${fmtTime(end!)}. Nhân viên đã được báo.`),
+    )
+  }
+
+  const locked = shift.lock !== null
+  return (
+    <Modal
+      title={`Chốt giờ ${shift.shiftName}`}
+      subtitle={`${weekdayOf(shift.workDate)}, ${dayMonth(shift.workDate)}, bắt đầu ${fmtTime(shift.startAt)}`}
+      icon="nights_stay"
+      iconCls="bg-primary-container text-on-primary"
+      onClose={onClose}
+      onSubmit={submit}
+      footer={
+        <>
+          <CancelBtn onClose={onClose} label="Đóng" />
+          {!locked && (
+            <button type="submit" disabled={busy} className="cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary disabled:cursor-wait disabled:opacity-60">
+              {busy ? 'Đang lưu…' : shift.status === 'DONE' ? 'Chốt lại' : 'Chốt giờ'}
+            </button>
+          )}
+        </>
+      }
+    >
+      <Banner msg={error} />
+      {locked && <p className="text-body-sm text-on-surface-variant">{shift.lock === 'CLOSED' ? 'Lương tháng này đã chốt nên không đổi được giờ.' : 'Đã quá hạn quản lý nhập lương, cần chủ quán chốt giờ.'}</p>}
+      <label className="block space-y-1 text-body-sm font-semibold text-on-surface">
+        Ca kết thúc lúc
+        <input type="time" value={time} disabled={locked} onChange={(e) => setTime(e.target.value)} aria-describedby="closing-hint closing-err" className={inputCls} />
+      </label>
+      <p id="closing-hint" className="text-caption text-on-surface-variant">Ai về sớm hơn thì tính tới lúc bấm tan ca. Ai bấm muộn hơn hoặc quên bấm thì tính tới giờ này.</p>
+      <FieldError id="closing-err" msg={errors.all} />
+      {shift.working > 0 && !locked && <p className="rounded-xl bg-tertiary-fixed px-space-md py-2 text-body-sm text-on-tertiary-fixed-variant">{shift.working} người chưa bấm tan ca. Chốt xong, họ được tan ca theo giờ bạn chốt.</p>}
+      <ul className="divide-y divide-surface-container">
+        {shift.people.map((p) => {
+          const name = p.staff.fullName ?? 'Nhân viên'
+          const id = p.attendanceId
+          return (
+            <li key={id} className="space-y-space-xs py-space-sm">
+              <div className="flex flex-wrap items-center justify-between gap-space-sm">
+                <span className="flex min-w-0 items-center gap-space-sm">
+                  <Avatar id={p.staff.id} name={name} />
+                  <span className="min-w-0 text-body-sm text-on-surface">
+                    <span className="block font-semibold">{name}</span>
+                    <span className="block text-caption text-on-surface-variant">
+                      Vào {fmtTime(p.checkInAt)}, {p.pressedOutAt ? `bấm tan ca ${fmtTime(p.pressedOutAt)}` : p.working ? 'chưa tan ca' : 'không bấm tan ca'}
+                    </span>
+                  </span>
+                </span>
+                <span className="text-right text-body-sm text-on-surface">
+                  {p.decided ? (p.decided === 'WALKOUT' ? 'Đã ghi bỏ ca' : 'Đã sửa công riêng') : p.canEdit ? preview(p) : 'Cần người khác chốt'}
+                  {p.canEdit && !locked && (
+                    <button
+                      type="button"
+                      aria-label={id in own ? `Bỏ giờ riêng của ${name}` : `Sửa giờ riêng của ${name}`}
+                      onClick={() => {
+                        const rest = { ...own }
+                        if (id in rest) delete rest[id]
+                        else rest[id] = time
+                        setOwn(rest)
+                      }}
+                      className="ml-2 cursor-pointer font-semibold text-primary hover:underline"
+                    >
+                      {id in own ? 'Bỏ giờ riêng' : 'Sửa riêng'}
+                    </button>
+                  )}
+                </span>
+              </div>
+              {id in own && (
+                <>
+                  <input type="time" aria-label={`Giờ về của ${name}`} value={own[id]} disabled={locked} onChange={(e) => setOwn({ ...own, [id]: e.target.value })} aria-describedby={`closing-${id}-err`} className={inputCls} />
+                  <FieldError id={`closing-${id}-err`} msg={errors[id]} />
+                </>
+              )}
+            </li>
+          )
+        })}
+      </ul>
     </Modal>
   )
 }

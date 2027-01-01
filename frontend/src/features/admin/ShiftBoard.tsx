@@ -10,7 +10,7 @@ import type { Shift } from '../../api/shifts'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { AttendanceReview, WalkoutDialog } from '../staff/AttendanceRequests'
+import { AttendanceReview, ShiftClosings, WalkoutDialog } from '../staff/AttendanceRequests'
 import { PenaltyButton, PenaltyDialog, PenaltyTab } from '../staff/Penalties'
 import { LateDetail, needsAction } from '../staff/LateArrival'
 import { DoubleDetail, SwapDetail } from '../staff/ShiftSwap'
@@ -76,6 +76,7 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
         )}
         {tab === 'attendance' && (
           <>
+            <ShiftClosings onLogout={onLogout} />
             <AttendanceReview meId={user.id} onLogout={onLogout} />
             <DayAttendance onLogout={onLogout} />
           </>
