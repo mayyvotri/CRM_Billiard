@@ -422,6 +422,8 @@ describe('Tìm nhanh toàn cục trên header quản trị', () => {
     const { user, input, onNavigate } = setupSearch()
     await user.type(input, 'tich diem')
     const list = await screen.findByRole('listbox', { name: 'Kết quả tìm nhanh' })
+    expect(within(list).getByRole('option', { name: /Cấu hình tích điểm/ })).toHaveAttribute('aria-selected', 'true')
+    await user.keyboard('{ArrowDown}')
     expect(within(list).getByRole('option', { name: /Tích & Đổi điểm/ })).toHaveAttribute('aria-selected', 'true')
     await user.keyboard('{Enter}')
     expect(onNavigate).toHaveBeenCalledWith('pointDesk')
