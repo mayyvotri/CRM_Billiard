@@ -85,6 +85,8 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Loyalty & Ưu đãi',
     icon: 'loyalty',
     items: [
+      // Để đầu nhóm: chưa đặt quy tắc này thì quầy không tạo được mã tích điểm
+      { label: 'Cấu hình tích điểm', icon: 'tune', page: 'pointConfigs', bossOnly: true },
       // Chủ quán: màn quầy tích / đổi điểm; nhân viên: giữ "Sắp ra mắt" như cũ
       { label: 'Tích & Đổi điểm', icon: 'loyalty', page: 'pointDesk', bossOnly: true },
       { label: 'Tích & Đổi điểm', icon: 'loyalty', staffOnly: true },
@@ -112,7 +114,6 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: 'Thông báo hệ thống', icon: 'notifications_active', page: 'notifications' },
       { label: 'Tài khoản nhân viên', icon: 'manage_accounts', page: 'staff', bossOnly: true },
-      { label: 'Cấu hình tích điểm', icon: 'tune', page: 'pointConfigs', bossOnly: true },
     ],
   },
 ]
