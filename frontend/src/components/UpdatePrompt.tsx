@@ -1,23 +1,65 @@
 /// <reference types="vite-plugin-pwa/react" />
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { Icon } from './Icon'
 
 // PWA: đăng ký service worker (chỉ có ở bản build) và báo khi có phiên bản mới.
-// Không tự tải lại: người dùng bấm "Tải lại" khi đã xong thao tác (tránh mất hoá đơn / lượt đổi quà đang nhập dở).
-const CHECK_UPDATE_MS = 60 * 60 * 1000 // app mở lâu (máy quầy) → mỗi giờ kiểm tra bản mới
+// - Hỏi bản mới khi mở app, mỗi lần quay lại app từ nền, khi có mạng lại, và 10 phút 1 lần khi app mở lâu.
+//   (Điện thoại dừng bộ đếm giờ khi app ở nền, nên phải hỏi ngay lúc quay lại.)
+// - Vừa mở app, chưa chạm vào gì mà có bản mới → tự cập nhật luôn.
+// - Đã thao tác rồi → không tự tải lại, chờ bấm "Tải lại" (tránh mất nội dung đang nhập dở). "Để sau" → nhắc lại lần quay lại app kế tiếp.
+const CHECK_UPDATE_MS = 10 * 60 * 1000
+const MIN_GAP_MS = 30 * 1000 // chuyển qua lại liên tục không hỏi dồn
+const AUTO_UPDATE_MS = 20 * 1000 // còn tính là "vừa mở app"
 const OFFLINE_READY_MS = 4000
 
 export default function UpdatePrompt() {
+  const [registration, setRegistration] = useState<ServiceWorkerRegistration | null>(null)
+  const openedAt = useRef(0)
+  const touched = useRef(false)
   const {
     needRefresh: [needRefresh, setNeedRefresh],
     offlineReady: [offlineReady, setOfflineReady],
     updateServiceWorker,
   } = useRegisterSW({
-    onRegisteredSW(_url, registration) {
-      if (registration) setInterval(() => void registration.update(), CHECK_UPDATE_MS)
+    onRegisteredSW(_url, r) {
+      if (r) setRegistration(r)
     },
   })
+
+  useEffect(() => {
+    openedAt.current = Date.now()
+    const touch = () => {
+      touched.current = true
+    }
+    const events = ['pointerdown', 'keydown'] as const
+    events.forEach((e) => window.addEventListener(e, touch, { once: true, capture: true }))
+    return () => events.forEach((e) => window.removeEventListener(e, touch, { capture: true }))
+  }, [])
+
+  useEffect(() => {
+    if (!registration) return
+    let last = Date.now() // lúc đăng ký trình duyệt vừa hỏi rồi
+    const check = () => {
+      if (document.visibilityState !== 'visible') return
+      if (registration.waiting) setNeedRefresh(true)
+      if (Date.now() - last < MIN_GAP_MS) return
+      last = Date.now()
+      registration.update().catch(() => {}) // mất mạng: lần sau hỏi lại
+    }
+    const timer = setInterval(check, CHECK_UPDATE_MS)
+    document.addEventListener('visibilitychange', check)
+    window.addEventListener('online', check)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('online', check)
+    }
+  }, [registration, setNeedRefresh])
+
+  useEffect(() => {
+    if (needRefresh && !touched.current && Date.now() - openedAt.current < AUTO_UPDATE_MS) void updateServiceWorker(true)
+  }, [needRefresh, updateServiceWorker])
 
   useEffect(() => {
     if (!offlineReady) return
