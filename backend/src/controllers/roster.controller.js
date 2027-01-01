@@ -13,10 +13,10 @@ const syncTasks = () => refreshTasks().catch((err) => console.error('[nhiệm v�
 // Kèm việc của từng khu vực để nhân viên biết trước khi đăng ký
 const withTasks = async (week) => ({ ...week, areaTasks: await listAreaTasks(week.weekStart) });
 
-// Đợt 3: nhân viên đăng ký lịch tuần này (khi quản lý mở)
+// Đợt 3: nhân viên đăng ký lịch tuần này / tuần sau (tuần nào quản lý mở)
 export async function signup(req, res) {
   res.set('Cache-Control', 'no-store');
-  return sendSuccess(res, await withTasks(await rosterService.getSignup(req.user)));
+  return sendSuccess(res, await withTasks(await rosterService.getSignup(req.user, new Date(), req.validated.query.weekStart)));
 }
 export async function signUp(req, res) {
   const week = await rosterService.signUp(req.user, req.validated.body);

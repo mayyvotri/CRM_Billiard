@@ -1,18 +1,18 @@
 import { useState } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
 import { cancelShiftSignup, getSignup, signUpShift } from '../../api/roster'
-import type { SignupShift, SignupSlot, SignupWeek } from '../../api/roster'
+import type { SignupShift, SignupSlot, SignupStatus, SignupWeek } from '../../api/roster'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import type { AdminPage } from '../admin/AdminLayout'
-import { Banner, CancelBtn, Modal } from '../admin/adminUi'
+import { Banner, CancelBtn, FilterChips, Modal } from '../admin/adminUi'
 import { genericError } from '../admin/adminUiUtils'
 import StaffLayout from './StaffLayout'
 import WeekGrid, { ChangeCountdown } from './WeekGrid'
 import { dayMonth, fmtDuration, fmtRange, fmtVnd, weekdayOf } from './workFormat'
 
-// Màn "Đăng ký lịch" (lịch tuần – Đợt 3, 23/12/2026): khi quản lý mở đăng ký, nhân viên chọn chỗ (ca + vị trí) cho tuần đang diễn ra, chỉ ca chưa bắt đầu.
+// Màn "Đăng ký lịch" (lịch tuần – Đợt 3, 23/12/2026): khi quản lý mở đăng ký, nhân viên chọn chỗ (ca + vị trí) cho tuần này hoặc tuần sau (mỗi tuần mở riêng), chỉ ca chưa bắt đầu.
 // Bảng tuần (WeekGrid): bấm ô + → xác nhận làm ca → có lịch luôn, ai trước được trước. Có 10 phút để huỷ, sau đó giữ nguyên.
 // Quản lý mở / khoá đăng ký ở Xếp lịch tuần (29/12/2026); chỗ còn trống quản lý xếp.
 // Mỗi ngày 1 ca (27/12/2026): chọn ca thứ 2 trong ngày → gửi quản lý duyệt, duyệt rồi mới có lịch.
@@ -24,8 +24,12 @@ type Props = {
   onNavigate: (page: AdminPage) => void
 }
 
+const STATUS_NOTE: Record<SignupStatus, string> = { NOT_OPEN: 'chưa mở', OPEN: 'đang mở', CLOSED: 'đã khoá' }
+const rangeOf = (w: { weekStart: string; weekEnd: string }) => `${dayMonth(w.weekStart)} – ${dayMonth(w.weekEnd)}`
+
 export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
-  const { data: loaded, error, reload } = useLoad('shiftSignup', getSignup, onLogout)
+  const [week, setWeek] = useState<string | undefined>(undefined) // undefined = máy chủ chọn tuần đang mở
+  const { data: loaded, error, reload } = useLoad(`shiftSignup-${week ?? ''}`, (s) => getSignup(week, s), onLogout)
   const [fresh, setFresh] = useState<SignupWeek | null>(null)
   const data = fresh ?? loaded
   const [busy, setBusy] = useState(false)
@@ -43,7 +47,9 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
     setBusy(true)
     setMsg(null)
     try {
-      setFresh(await fn())
+      const next = await fn()
+      setFresh(next)
+      setWeek(next.weekStart)
       setMsg({ text: ok })
     } catch (err) {
       if (err instanceof ApiError && err.code === 'UNAUTHENTICATED') {
@@ -74,7 +80,7 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
     setPick(p)
   }
   return (
-    <StaffLayout page="shiftSignup" title="Đăng ký lịch tuần này" note={data ? `Tuần ${dayMonth(data.weekStart)} – ${dayMonth(data.weekEnd)}. Bấm ô có dấu + để nhận ca` : undefined} user={user} onNavigate={onNavigate} onLogout={onLogout}>
+    <StaffLayout page="shiftSignup" title="Đăng ký lịch tuần" note={data ? `Tuần ${rangeOf(data)}. Bấm ô có dấu + để nhận ca` : undefined} user={user} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
         <Banner msg={error} />
         {msg && (
@@ -113,6 +119,18 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
               ))}
             </ul>
           </section>
+        )}
+        {data?.weeks && (
+          <FilterChips
+            label="Chọn tuần đăng ký"
+            value={data.weekStart}
+            onChange={(w) => {
+              setFresh(null)
+              setMsg(null)
+              setWeek(w)
+            }}
+            items={data.weeks.map((w, i) => ({ key: w.weekStart, text: `${i ? 'Tuần sau' : 'Tuần này'} ${rangeOf(w)}`, note: STATUS_NOTE[w.status] }))}
+          />
         )}
         {data && <StatusNote data={data} />}
         {data && data.status !== 'NOT_OPEN' && (
@@ -156,7 +174,7 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
               </div>
             )}
             <WeekGrid
-              label="Bảng đăng ký lịch tuần này"
+              label="Bảng đăng ký lịch tuần"
               days={data.days}
               baseRows={empty ? data.templates : undefined}
               pickLabel="Đăng ký"
@@ -240,11 +258,11 @@ export default function ShiftSignup({ user, onLogout, onNavigate }: Props) {
 function StatusNote({ data }: { data: SignupWeek }) {
   const text =
     data.status === 'NOT_OPEN'
-      ? 'Quản lý chưa mở đăng ký lịch tuần này. Khi mở bạn sẽ nhận được thông báo.'
+      ? `Quản lý chưa mở đăng ký lịch tuần ${rangeOf(data)}. Khi mở bạn sẽ nhận được thông báo.`
       : data.status === 'OPEN'
         ? `Đang mở đăng ký, quản lý có thể khoá bất cứ lúc nào nên hãy chọn sớm. Đăng ký xong có 10 phút để đổi ý, sau đó ca được giữ nguyên. Mỗi ngày 1 ca, làm ca thứ 2 phải được quản lý duyệt.`
         : data.published
-          ? 'Lịch tuần này đã chốt. Lịch của bạn có trong mục Lịch làm việc; cần đổi hãy báo quản lý.'
+          ? 'Lịch tuần đã chốt. Lịch của bạn có trong mục Lịch làm việc; cần đổi hãy báo quản lý.'
           : 'Đã khoá đăng ký. Quản lý sẽ xếp các chỗ còn trống, cần đổi lịch hãy báo quản lý.'
   return (
     <p role="note" className={`flex items-start gap-space-sm rounded-xl px-space-md py-2.5 text-body-sm ${data.status === 'OPEN' ? 'bg-emerald-500/15 text-on-surface' : 'bg-surface-container text-on-surface'}`}>
@@ -256,17 +274,18 @@ function StatusNote({ data }: { data: SignupWeek }) {
 
 /** Thẻ nhắc trên Dashboard nhân viên: chỉ hiện khi quản lý đang mở đăng ký. */
 export function SignupReminder({ onLogout, onOpen }: { onLogout: () => void; onOpen: () => void }) {
-  const { data, reload } = useLoad('signupReminder', getSignup, onLogout)
+  const { data, reload } = useLoad('signupReminder', (s) => getSignup(undefined, s), onLogout)
   useSocketEvent('roster:changed', reload)
   const open = data?.vacancies?.length ?? 0
+  const opened = (data?.weeks ?? (data ? [data] : [])).filter((w) => w.status === 'OPEN')
   if (!data || (data.status !== 'OPEN' && !open)) return null
   return (
-    <section aria-label="Đăng ký lịch tuần này" className="flex flex-col items-start justify-between gap-space-sm rounded-2xl bg-surface-container-lowest p-space-lg">
+    <section aria-label="Đăng ký lịch tuần" className="flex flex-col items-start justify-between gap-space-sm rounded-2xl bg-surface-container-lowest p-space-lg">
       <p className="flex items-start gap-space-sm text-body-sm text-on-surface">
         <Icon name="event_available" size={20} />
         <span>
           {open > 0 && <b>Có {open} ca trống cần người. </b>}
-          {data.status === 'OPEN' && `Đang mở đăng ký lịch tuần ${dayMonth(data.weekStart)} – ${dayMonth(data.weekEnd)}. Bạn đã đăng ký ${data.mine.count} ca.`}
+          {data.status === 'OPEN' && `Đang mở đăng ký lịch tuần ${opened.map(rangeOf).join(' và ')}.${opened.length === 1 ? ` Bạn đã đăng ký ${data.mine.count} ca.` : ''}`}
         </span>
       </p>
       <button type="button" onClick={onOpen} className="cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary">

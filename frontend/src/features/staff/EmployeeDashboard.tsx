@@ -470,7 +470,7 @@ function WeekSchedule({ userId, onLogout, onSignup }: { userId: string; onLogout
                   personFooter={(p, s) => p.mine && swapAction(s.id)}
                 />
                 <button type="button" onClick={onSignup} className="flex cursor-pointer items-center gap-space-xs rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary">
-                  <Icon name="event_available" size={18} /> Đăng ký lịch tuần này
+                  <Icon name="event_available" size={18} /> Đăng ký lịch tuần
                 </button>
               </>
             )

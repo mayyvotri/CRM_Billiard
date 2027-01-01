@@ -52,7 +52,7 @@ const renderPage = () => {
 describe('Đăng ký lịch tuần này', () => {
   it('bảng tuần: 7 thứ trên 1 hàng, mỗi ca 1 hàng, mỗi chỗ 1 ô; ô có người ghi tên + vị trí + giờ, ô trống là nút +', async () => {
     renderPage()
-    const table = await screen.findByRole('table', { name: 'Bảng đăng ký lịch tuần này' })
+    const table = await screen.findByRole('table', { name: 'Bảng đăng ký lịch tuần' })
     expect(screen.getByRole('note')).toHaveTextContent('Đăng ký xong có 10 phút để đổi ý')
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Ca', 'Thứ 228/12', 'Thứ 329/12', 'Thứ 430/12', 'Thứ 531/12', 'Thứ 601/01', 'Thứ 702/01', 'Chủ nhật03/01'])
     expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['Ca tối16:00 – 23:00', 'Ca khuya22:00 – hết khách'])
@@ -61,6 +61,29 @@ describe('Đăng ký lịch tuần này', () => {
     expect(boxes).toHaveLength(4) // 1 Quầy + 3 Chạy khu
     expect(boxes[0]).toHaveTextContent('Võ PhátQuầy16:00 – 23:00')
     expect(within(toi).getAllByRole('button', { name: /^Đăng ký Chạy khu/ })).toHaveLength(3)
+  })
+
+  it('chuyển sang tuần sau → tải đúng tuần, đăng ký xong vẫn ở tuần đó', async () => {
+    const asked: (string | null)[] = []
+    const weeks: SignupWeek['weeks'] = [{ weekStart: '2026-12-28', weekEnd: '2027-01-03', status: 'CLOSED' }, { weekStart: '2027-01-04', weekEnd: '2027-01-10', status: 'OPEN' }]
+    const next = week({ weeks, weekStart: '2027-01-04', weekEnd: '2027-01-10' })
+    next.days = next.days.map((d, i) => ({ ...d, date: `2027-01-${String(i + 4).padStart(2, '0')}` }))
+    server.use(
+      http.get('/api/v1/roster/signup', ({ request }) => {
+        const w = new URL(request.url).searchParams.get('weekStart')
+        asked.push(w)
+        return ok(w === '2027-01-04' ? next : week({ weeks, status: 'CLOSED' }))
+      }),
+      http.post('/api/v1/roster/signup', () => ok(next, 201)),
+    )
+    const user = renderPage()
+    expect(await screen.findByRole('button', { name: /Tuần này 28\/12 – 03\/01.*đã khoá/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Tuần sau 04\/01 – 10\/01.*đang mở/ }))
+    await user.click(await screen.findByRole('button', { name: 'Đăng ký Chạy khu – Ca tối thứ 2 04/01 (chỗ 1)' }))
+    await user.click(screen.getByRole('button', { name: 'Xác nhận làm ca' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Đã đăng ký Chạy khu – Ca tối thứ 2 04/01')
+    expect(asked).toEqual([null, '2027-01-04'])
+    expect(screen.getByRole('button', { name: /^Đăng ký Chạy khu – Ca tối thứ 2 04\/01 \(chỗ 1/ })).toBeInTheDocument()
   })
 
   it('bấm + → xác nhận mới gửi; ô của mình có nút huỷ đếm ngược 10 phút; huỷ → gửi DELETE', async () => {
@@ -220,7 +243,7 @@ describe('Đăng ký lịch tuần này', () => {
 
   it('menu nhân viên có "Đăng ký lịch"', async () => {
     renderPage()
-    await screen.findByRole('table', { name: 'Bảng đăng ký lịch tuần này' })
+    await screen.findByRole('table', { name: 'Bảng đăng ký lịch tuần' })
     expect(screen.getAllByRole('button', { name: /Đăng ký lịch/ }).length).toBeGreaterThan(0)
   })
 })

@@ -140,8 +140,8 @@ export default {
         );
       }
     }
-    // Tuần này đang mở đăng ký, ca tự tạo từ ca mẫu khi mở màn (quán đã tự đặt thì giữ nguyên)
-    await Setting.updateOne({ _id: SIGNUP_KEY(thisWeek) }, { $setOnInsert: { value: { open: true, at: new Date(now), demo: true } } }, { upsert: true });
+    // Tuần này + tuần sau đang mở đăng ký, ca tự tạo từ ca mẫu khi mở màn (quán đã tự đặt thì giữ nguyên)
+    for (const w of [thisWeek, weekStart]) await Setting.updateOne({ _id: SIGNUP_KEY(w) }, { $setOnInsert: { value: { open: true, at: new Date(now), demo: true } } }, { upsert: true });
     return { 'vị trí': POSITIONS.length, 'ca mẫu': TEMPLATES.length, 'ca tuần sau': shifts, 'lượt đăng ký': signups };
   },
 

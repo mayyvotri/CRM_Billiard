@@ -259,7 +259,7 @@ describe('Màn Lịch làm việc', () => {
     const table = await screen.findByRole('table', { name: 'Bảng lịch làm việc' })
     expect(within(table).getAllByRole('columnheader')).toHaveLength(8)
     expect(within(table).getAllByRole('listitem').map((x) => x.textContent)).toEqual(['LMLê Thị MaiQuầy16:00 – 23:00', 'VPVõ PhátChạy khu16:00 – 23:00'])
-    await user.click(screen.getByRole('button', { name: 'Đăng ký lịch tuần này' }))
+    await user.click(screen.getByRole('button', { name: 'Đăng ký lịch tuần' }))
     expect(onNavigate).toHaveBeenCalledWith('shiftSignup')
   })
 })
@@ -272,7 +272,7 @@ describe('Thẻ nhắc đăng ký lịch (khi quản lý mở)', () => {
       ),
     )
     const { onNavigate } = renderPage()
-    const card = await screen.findByRole('region', { name: 'Đăng ký lịch tuần này' })
+    const card = await screen.findByRole('region', { name: 'Đăng ký lịch tuần' })
     expect(card).toHaveTextContent('Bạn đã đăng ký 2 ca')
     await userEvent.setup().click(within(card).getByRole('button', { name: 'Đăng ký ngay' }))
     expect(onNavigate).toHaveBeenCalledWith('shiftSignup')

@@ -59,11 +59,11 @@ describe('Lịch tuần: quản lý xếp chỗ trống và chốt lịch', () =
     assert.deepEqual([note.title, note.referenceType], ['Bạn được xếp thêm ca', 'WORK_SHIFT']);
   });
 
-  it('quản lý xếp trước cho tuần sau: tự tạo ca nhưng chưa mở đăng ký được; tuần xa hơn chỉ xem', async () => {
+  it('quản lý xếp trước cho tuần sau: tự tạo ca, mở đăng ký được; tuần xa hơn chỉ xem', async () => {
     const next = await getWeekBoard(actor(manager), { weekStart: '2027-01-04' }, NOW);
-    assert.deepEqual([next.signupStatus, next.canSetSignup, next.planned, next.summary.slots], ['UPCOMING', false, true, 5]);
+    assert.deepEqual([next.signupStatus, next.canSetSignup, next.planned, next.summary.slots], ['NOT_OPEN', true, true, 5]);
     const far = await getWeekBoard(actor(manager), { weekStart: '2027-01-11' }, NOW);
-    assert.deepEqual([far.signupStatus, far.planned, far.summary.slots], ['UPCOMING', false, 0]);
+    assert.deepEqual([far.signupStatus, far.canSetSignup, far.planned, far.summary.slots], ['UPCOMING', false, false, 0]);
     assert.equal((await getWeekBoard(actor(manager), { weekStart: '2026-12-21' }, NOW)).signupStatus, 'PAST');
   });
 

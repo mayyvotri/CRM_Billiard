@@ -49,6 +49,7 @@ export type SignupWeek = {
   weekStart: string
   weekEnd: string
   status: SignupStatus
+  weeks?: { weekStart: string; weekEnd: string; status: SignupStatus }[] // tuần này + tuần sau, để chuyển tuần
   days: { date: string; weekday: number; shifts: SignupShift[] }[]
   vacancies?: (SignupShift & { date: string })[] // chỗ trống do khoá tài khoản nhân viên, nhận được cả khi chưa mở / đã khoá đăng ký
   areaTasks?: { id: string; name: string; reward: number; date: string; shiftTemplateId: string; positionIds: string[] }[] // việc mặc định của ca, đứng khu đó thì tự có; positionIds rỗng = mọi người trong ca
@@ -62,8 +63,9 @@ function stamp<T extends { days: { shifts: { slots: SignupSlot[] }[] }[] }>(week
   for (const d of week.days) for (const s of d.shifts) for (const sl of s.slots) for (const t of sl.taken) t.changeUntil = t.changeLeftMs ? now + t.changeLeftMs : undefined
   return week
 }
-export async function getSignup(signal?: AbortSignal) {
-  return stamp((await apiRequest<SignupWeek>('/roster/signup', { signal })).body.data)
+// weekStart: tuần này hoặc tuần sau; bỏ trống = máy chủ chọn tuần đang mở
+export async function getSignup(weekStart?: string, signal?: AbortSignal) {
+  return stamp((await apiRequest<SignupWeek>(`/roster/signup${weekStart ? `?weekStart=${weekStart}` : ''}`, { signal })).body.data)
 }
 // 409 SIGNUP_NOT_OPEN / SIGNUP_CLOSED / ALREADY_SIGNED / SLOT_FULL / SHIFT_OVERLAP / DOUBLE_SHIFT (đã có ca trong ngày) / DOUBLE_PENDING
 // double: gửi quản lý duyệt làm ca thứ 2 trong ngày (chưa có lịch cho tới khi duyệt)
@@ -81,9 +83,9 @@ export type WeekBoard = {
   templates?: RosterRow[]
   weekStart: string
   weekEnd: string
-  signupStatus: SignupStatus | 'PAST' | 'UPCOMING' // PAST: tuần đã qua · UPCOMING: tuần sau trở đi
+  signupStatus: SignupStatus | 'PAST' | 'UPCOMING' // PAST: tuần đã qua · UPCOMING: sau tuần sau
   planned?: boolean // tuần này + tuần sau: ca tự tạo từ ca mẫu, xếp người được
-  canSetSignup?: boolean // tuần này: mở / khoá đăng ký được
+  canSetSignup?: boolean // tuần này + tuần sau: mở / khoá đăng ký được
   published: { at: string; by: string | null; count: number } | null
   summary: { slots: number; filled: number; missing: number }
   days: { date: string; weekday: number; shifts: WeekShift[] }[]

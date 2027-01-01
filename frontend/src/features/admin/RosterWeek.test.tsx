@@ -181,7 +181,7 @@ describe('Xếp lịch tuần', () => {
     expect(screen.queryByRole('button', { name: /Chốt lịch/ })).not.toBeInTheDocument()
   })
 
-  it('mở / khoá đăng ký: gửi đúng tuần; tuần khác không có nút', async () => {
+  it('mở / khoá đăng ký: gửi đúng tuần, tuần sau cũng mở được; tuần xa hơn không có nút', async () => {
     current = board({ signupStatus: 'NOT_OPEN' })
     const sent: unknown[] = []
     server.use(
@@ -194,13 +194,18 @@ describe('Xếp lịch tuần', () => {
     )
     const user = renderPage()
     await user.click(await screen.findByRole('button', { name: 'Mở đăng ký' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Đã mở đăng ký và báo cho nhân viên')
+    expect(await screen.findByRole('status')).toHaveTextContent('Đã mở đăng ký tuần 28/12 – 03/01 và báo cho nhân viên')
     await user.click(screen.getByRole('button', { name: 'Khoá đăng ký' }))
     expect(await screen.findByRole('button', { name: 'Mở đăng ký' })).toBeInTheDocument()
     expect(sent).toEqual([{ weekStart: '2026-12-28', open: true }, { weekStart: '2026-12-28', open: false }])
-    current = board({ weekStart: '2027-01-04', weekEnd: '2027-01-10', signupStatus: 'UPCOMING', canSetSignup: false })
+    current = board({ weekStart: '2027-01-04', weekEnd: '2027-01-10', signupStatus: 'NOT_OPEN' })
     await user.click(screen.getByRole('button', { name: 'Tuần sau' }))
-    await screen.findByText('04/01 – 10/01')
+    await screen.findByText('Tuần 04/01 – 10/01: chưa mở đăng ký')
+    await user.click(screen.getByRole('button', { name: 'Mở đăng ký' }))
+    await waitFor(() => expect(sent.at(-1)).toEqual({ weekStart: '2027-01-04', open: true }))
+    current = board({ weekStart: '2027-01-11', weekEnd: '2027-01-17', signupStatus: 'UPCOMING', canSetSignup: false })
+    await user.click(await screen.findByRole('button', { name: 'Tuần sau' }))
+    await screen.findByText('11/01 – 17/01')
     expect(screen.queryByRole('button', { name: /đăng ký$/ })).not.toBeInTheDocument()
   })
 

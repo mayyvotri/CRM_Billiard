@@ -78,11 +78,43 @@ describe('Lịch tuần: nhân viên đăng ký lịch tuần này khi quản l�
     await setSignupOpen({ weekStart: WEEK, open: true }, ctx, LATER);
     assert.equal((await Notification.findOne({}).sort({ _id: -1 }).lean()).title, 'Mở lại đăng ký lịch tuần');
     assert.deepEqual((await AuditLog.find({}).sort({ _id: 1 }).lean()).map((x) => x.action), ['ROSTER_SIGNUP_OPEN', 'ROSTER_SIGNUP_LOCK', 'ROSTER_SIGNUP_OPEN']);
-    await assert.rejects(setSignupOpen({ weekStart: '2027-01-04', open: true }, ctx, LATER), reasonIs('NOT_THIS_WEEK'));
+    await assert.rejects(setSignupOpen({ weekStart: '2027-01-11', open: true }, ctx, LATER), reasonIs('NOT_SIGNUP_WEEK'));
     await setSignupOpen({ weekStart: WEEK, open: false }, ctx, LATER);
     await Shift.deleteMany({});
     await ShiftTemplate.updateMany({}, { $set: { staffing: [] } });
     await assert.rejects(setSignupOpen({ weekStart: WEEK, open: true }, ctx, LATER), reasonIs('EMPTY_WEEK'));
+  });
+
+  it('mở tuần sau riêng với tuần này: nhân viên chuyển sang tuần sau đăng ký, huỷ được; tuần chưa mở vẫn bị chặn', async () => {
+    const NEXT = '2027-01-04';
+    const ctx = { actor: actor(boss), requestId: 't' };
+    const board = await setSignupOpen({ weekStart: NEXT, open: true }, ctx, NOW);
+    assert.deepEqual([board.weekStart, board.signupStatus, board.canSetSignup], [NEXT, 'OPEN', true]);
+    assert.match((await Notification.findOne({ userId: staff._id }).lean()).message, /04\/01 – 10\/01/);
+    // Cả 2 tuần mở → mặc định tuần này; chọn được tuần sau; tuần xa hơn → lỗi
+    const first = await getSignup(actor(staff), NOW);
+    assert.equal(first.weekStart, WEEK);
+    assert.deepEqual(first.weeks.map((w) => [w.weekStart, w.weekEnd, w.status]), [[WEEK, '2027-01-03', 'OPEN'], [NEXT, '2027-01-10', 'OPEN']]);
+    await assert.rejects(getSignup(actor(staff), NOW, '2027-01-11'), reasonIs('NOT_SIGNUP_WEEK'));
+    const toi = shiftOf(await getSignup(actor(staff), NOW, NEXT), NEXT, 'Ca tối');
+    const input = { shiftId: toi.id, positionId: pos.quay };
+    const signed = await signUp(actor(staff), input, NOW);
+    assert.deepEqual([signed.weekStart, shiftOf(signed, NEXT, 'Ca tối').myPositionId, signed.mine.count], [NEXT, pos.quay, 1]);
+    assert.equal((await getSignup(actor(staff), NOW, WEEK)).mine.count, 0);
+    const back = await cancelSignUp(actor(staff), toi.id, NOW);
+    assert.deepEqual([back.weekStart, back.mine.count], [NEXT, 0]);
+    // Khoá tuần này không ảnh hưởng tuần sau; màn tự mở tuần đang mở
+    await setOpen(false);
+    assert.equal((await getSignup(actor(staff), NOW)).weekStart, NEXT);
+    await signUp(actor(staff), input, NOW);
+    await setSignupOpen({ weekStart: NEXT, open: false }, ctx, NOW);
+    await setOpen(true);
+    await assert.rejects(signUp(actor(await newStaff()), { ...input, positionId: pos.khu }, NOW), reasonIs('SIGNUP_CLOSED'));
+    // API nhận ?weekStart=, sai dạng → 400
+    const get = (qs) => request(app).get(`/api/v1/roster/signup${qs}`).set('Authorization', `Bearer ${signToken({ role: 'STAFF', userId: staff._id })}`);
+    assert.equal((await get('?weekStart=abc')).status, 400);
+    const now = (await get('')).body.data;
+    assert.equal((await get(`?weekStart=${now.weeks[1].weekStart}`)).body.data.weekStart, now.weeks[1].weekStart);
   });
 
   it('giữa tuần: ca đã bắt đầu không tạo bù, không đăng ký / huỷ được; ca sau đó vẫn đăng ký được', async () => {

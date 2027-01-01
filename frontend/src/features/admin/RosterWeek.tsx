@@ -46,7 +46,7 @@ const STATUS_TEXT: Record<WeekBoard['signupStatus'], string> = {
   OPEN: 'Đang mở đăng ký',
   CLOSED: 'Đã khoá đăng ký',
   PAST: 'Tuần đã qua',
-  UPCOMING: 'Chưa tới tuần này: quản lý xếp trước được',
+  UPCOMING: 'Chưa tới tuần này',
 }
 
 export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
@@ -131,11 +131,11 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
           <div className="flex flex-wrap items-center gap-space-sm">
             {data && canSetSignup && (
               <div role="group" aria-label="Đăng ký lịch của nhân viên" className="flex flex-wrap items-center gap-space-sm">
-                <span className={`rounded-full px-3 py-1 text-caption font-semibold ${signupOpen ? 'bg-[#1d3a2b] text-emerald-300' : 'bg-[#2b2420] text-on-surface'}`}>{STATUS_TEXT[data.signupStatus]}</span>
+                <span className={`rounded-full px-3 py-1 text-caption font-semibold ${signupOpen ? 'bg-[#1d3a2b] text-emerald-300' : 'bg-[#2b2420] text-on-surface'}`}>{`Tuần ${dayMonth(data.weekStart)} – ${dayMonth(data.weekEnd)}: ${STATUS_TEXT[data.signupStatus].toLowerCase()}`}</span>
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void run(() => setSignupOpen(data.weekStart, !signupOpen), () => (signupOpen ? 'Đã khoá đăng ký. Ca đã đăng ký giữ nguyên.' : 'Đã mở đăng ký và báo cho nhân viên.'))}
+                  onClick={() => void run(() => setSignupOpen(data.weekStart, !signupOpen), (b) => (signupOpen ? `Đã khoá đăng ký tuần ${dayMonth(b.weekStart)} – ${dayMonth(b.weekEnd)}. Ca đã đăng ký giữ nguyên.` : `Đã mở đăng ký tuần ${dayMonth(b.weekStart)} – ${dayMonth(b.weekEnd)} và báo cho nhân viên.`))}
                   className={signupOpen ? 'flex cursor-pointer items-center justify-center gap-space-xs rounded-lg bg-surface-container-high px-4 py-2 text-body-sm font-semibold text-on-surface disabled:opacity-60' : primaryBtn}
                 >
                   <Icon name={signupOpen ? 'lock' : 'lock_open'} size={18} /> {signupOpen ? 'Khoá đăng ký' : 'Mở đăng ký'}

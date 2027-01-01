@@ -13,11 +13,11 @@ info:
 
     Mọi thao tác ghi trả lại toàn bộ thiết lập (`RosterSetup`) để màn hình vẽ lại. Xoá = lưu trữ (không xoá hẳn);
     xoá vị trí thì bỏ vị trí đó khỏi định biên mọi ca. Mỗi thay đổi ghi audit `ROSTER_*`. Mỗi quán thiết lập riêng.
-    **Đợt 3: nhân viên đăng ký lịch tuần này khi quản lý mở** (`/roster/signup`, tài khoản loại Nhân viên, **không gồm quản lý**):
+    **Đợt 3: nhân viên đăng ký lịch tuần này / tuần sau khi quản lý mở** (`/roster/signup`, tài khoản loại Nhân viên, **không gồm quản lý**):
     - **Quản lý không có lịch làm việc** (30/12/2026, tài khoản Nhân viên có `shift.manage`): đăng ký ca, đổi / nhường ca, xin đến trễ → 403; không xếp vào ca được
       (409 `MANAGER_NO_SHIFT`, cả `POST /shifts`), không nhận thông báo mở đăng ký / ca trống. Người vừa thành quản lý được rút khỏi các ca chưa bắt đầu
       (khi mở lịch tuần + kiểm tra mỗi 5 phút). Quản lý chỉ chấm công, xem `attendance.yaml`.
-    - Tuần = thứ 2 → chủ nhật giờ VN; đăng ký cho tuần đang diễn ra, chỉ ca chưa bắt đầu (29/12/2026, trước đây là tuần sau). Chủ quán / quản lý mở, khoá bằng
+    - Tuần = thứ 2 → chủ nhật giờ VN; đăng ký cho tuần này hoặc tuần sau (01/01/2027), mỗi tuần mở / khoá riêng, chỉ ca chưa bắt đầu. Chủ quán / quản lý mở, khoá bằng
       `PUT /roster/week/signup` (29/12/2026): chưa mở `NOT_OPEN` (tuần mới luôn bắt đầu ở đây), đang mở `OPEN`, đã khoá `CLOSED` (xem được, không đăng ký được).
       Mở → báo mọi nhân viên (`OPEN_SHIFT`); audit `ROSTER_SIGNUP_OPEN` / `ROSTER_SIGNUP_LOCK`. Quản lý xếp người được ở mọi trạng thái.
     - Lúc mở, hệ thống tạo các ca của tuần (`shifts` có `templateId`, `weekStart`, `slots`, `assignments`) từ ca mẫu + số người
@@ -73,7 +73,8 @@ paths:
     get:
       tags: [Roster]
       operationId: getRosterSignup
-      summary: Lịch tuần này để đăng ký (tài khoản Nhân viên)
+      summary: Lịch 1 tuần để đăng ký (tài khoản Nhân viên); `weeks` = tuần này + tuần sau kèm trạng thái
+      parameters: [{ name: weekStart, in: query, required: false, schema: { type: string, example: '2027-01-04' }, description: 'Thứ 2 của tuần này hoặc tuần sau; bỏ trống = tuần này, hoặc tuần sau nếu chỉ tuần sau đang mở. Tuần khác → 400 NOT_SIGNUP_WEEK' }]
       responses:
         '200':
           description: OK
@@ -86,6 +87,7 @@ paths:
                   weekStart: '2026-12-28'
                   weekEnd: '2027-01-03'
                   status: OPEN
+                  weeks: [{ weekStart: '2026-12-28', weekEnd: '2027-01-03', status: OPEN }, { weekStart: '2027-01-04', weekEnd: '2027-01-10', status: NOT_OPEN }]
                   days:
                     - date: '2026-12-28'
                       weekday: 1
@@ -107,7 +109,7 @@ paths:
     post:
       tags: [Roster]
       operationId: signUpShift
-      summary: Đăng ký 1 chỗ (ca + vị trí) của tuần này (khi quản lý mở)
+      summary: Đăng ký 1 chỗ (ca + vị trí) của tuần này / tuần sau (khi quản lý mở tuần đó)
       requestBody:
         required: true
         content:
@@ -181,14 +183,14 @@ paths:
     put:
       tags: [Roster]
       operationId: setSignupOpen
-      summary: Mở / khoá đăng ký lịch tuần này (shift.manage); mở thì báo mọi nhân viên
+      summary: Mở / khoá đăng ký lịch tuần này hoặc tuần sau (shift.manage); mở thì báo mọi nhân viên
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, required: [weekStart, open], additionalProperties: false, properties: { weekStart: { type: string, description: Phải là tuần này }, open: { type: boolean } } } } }
+        content: { application/json: { schema: { type: object, required: [weekStart, open], additionalProperties: false, properties: { weekStart: { type: string, description: Tuần này hoặc tuần sau }, open: { type: boolean } } } } }
       responses:
         '200': { description: Lưới tuần này sau khi đổi, content: { application/json: { schema: { $ref: '#/components/schemas/WeekBoardResponse' } } } }
         '403': { $ref: '#/components/responses/Error' }
-        '409': { description: 'INVALID_STATE: NOT_THIS_WEEK | EMPTY_WEEK (không còn ca nào chưa bắt đầu)', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: NOT_SIGNUP_WEEK | EMPTY_WEEK (không còn ca nào chưa bắt đầu)', $ref: '#/components/responses/Error' }
   /roster/week/publish:
     post:
       tags: [Roster]

@@ -30,7 +30,7 @@ import {
 // - Đợt 2: thiết lập ca mẫu, vị trí, định biên (chủ quán + quản lý: shift.manage).
 // - Đợt 4: chủ quán + quản lý xếp chỗ còn trống, bỏ / đổi người, chốt lịch tuần (shift.manage).
 const router = Router();
-router.get('/signup', authenticate, asyncHandler(c.signup));
+router.get('/signup', authenticate, validate({ query: weekQuerySchema }), asyncHandler(c.signup));
 router.post('/signup', authenticate, validate({ body: signupSchema }), asyncHandler(c.signUp));
 router.delete('/signup/:shiftId', authenticate, validate({ params: shiftIdParamsSchema }), asyncHandler(c.cancelSignUp));
 
