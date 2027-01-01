@@ -24,6 +24,9 @@ export async function myMonth(req, res) {
 export async function dayBoard(req, res) {
   return sendSuccess(res, await attendanceService.getDayBoard(req.validated.query, new Date(), req.user));
 }
+export async function answerHandover(req, res) {
+  return sendSuccess(res, await attendanceService.answerHandover(req.validated.params.id, req.validated.body, ctx(req)));
+}
 // Bỏ ca
 export async function endForWalkout(req, res) {
   return sendSuccess(res, await attendanceService.endForWalkout(req.validated.params.id, req.validated.body, ctx(req)));

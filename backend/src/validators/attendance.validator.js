@@ -13,8 +13,12 @@ const reason = z.string({ error: 'Vui lòng nhập lý do' }).trim().min(3, 'Lý
 export const clockSchema = z.object({
   action: z.enum(['IN', 'OUT'], { error: 'action chỉ nhận IN (vào ca) hoặc OUT (tan ca)' }),
   relieves: z.string().regex(objectIdRe, 'Mã lượt chấm công không hợp lệ').nullable().optional(),
-  reason: reason.optional(),
+  reason: reason.optional(), // early: ghi chú cho quản lý (không bắt buộc)
+  early: z.boolean().optional(), // IN sớm hơn 5 phút trước giờ ca: xác nhận là vào ca sớm
 });
+
+// Người ca trước trả lời người vào sớm để thay mình
+export const handoverSchema = z.object({ accept: z.boolean({ error: 'accept là true hoặc false' }) }).strict();
 
 // Nhân viên gửi "Sửa công" cho lượt quên chấm tan ca: giờ về thật + lý do
 export const correctionSchema = z

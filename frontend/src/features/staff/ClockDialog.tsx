@@ -15,7 +15,8 @@ import { UnfinishedTasks } from './MyTasks'
 // Giao ca (31/12/2026): vào ca thì chọn mình thay ai trong những người đang làm; tan ca quá giờ tính công thì ghi lý do để quản lý duyệt,
 // không ghi thì công chỉ tính tới giờ đó (máy chủ tính lại).
 // UNSCHEDULED = xin vào ca đột xuất (không có ca trong lịch): cùng điều kiện + lý do, quản lý duyệt mới tính công.
-export type ClockAction = 'IN' | 'OUT' | 'UNSCHEDULED'
+// EARLY = vào ca sớm hơn 5 phút (01/01/2027): thay ai thì người đó xác nhận, không thay ai thì quản lý duyệt, được đồng ý mới tính phần vào sớm.
+export type ClockAction = 'IN' | 'OUT' | 'UNSCHEDULED' | 'EARLY'
 // manager: quản lý không có nhiệm vụ nên không nhắc việc chưa xong khi tan ca
 type Props = { action: ClockAction; manager?: boolean; today?: MyToday | null; onStale?: () => void; onClose: () => void; onDone: (a: Attendance) => void; onRequested: () => void; onLogout: () => void }
 
@@ -23,18 +24,20 @@ export default function ClockDialog(props: Props) {
   return isPhoneBrowser() ? <OpenAppGuide action={props.action} onClose={props.onClose} /> : <ClockConfirm {...props} />
 }
 
-const TITLE: Record<ClockAction, string> = { IN: 'Vào ca', OUT: 'Tan ca', UNSCHEDULED: 'Xin vào ca đột xuất' }
+const TITLE: Record<ClockAction, string> = { IN: 'Vào ca', OUT: 'Tan ca', UNSCHEDULED: 'Xin vào ca đột xuất', EARLY: 'Vào ca sớm' }
 const submitCls = 'flex cursor-pointer items-center justify-center gap-space-xs rounded-lg bg-primary-container px-5 py-2.5 text-body-sm font-semibold text-on-primary hover:bg-primary disabled:cursor-wait disabled:opacity-60'
 
 const NOBODY = 'none'
 function ClockConfirm({ action, manager, today, onStale, onClose, onDone, onRequested, onLogout }: Props) {
   const asking = action === 'UNSCHEDULED'
+  const early = action === 'EARLY'
+  const startAt = today?.earlyShift ? fmtTime(today.earlyShift.startAt) : ''
   const [reason, setReason] = useState('')
   const [reasonErr, setReasonErr] = useState<string | undefined>()
   const [picked, setPicked] = useState('')
   const [pickErr, setPickErr] = useState<string | undefined>()
   const [openedAt] = useState(() => Date.now())
-  const options = action === 'IN' ? (today?.reliefOptions ?? []) : []
+  const options = action === 'IN' || early ? (today?.reliefOptions ?? []) : []
   const choice = picked === NOBODY || options.some((o) => o.attendanceId === picked) ? picked : ''
   const payUntil = action === 'OUT' ? (today?.current?.payUntil ?? null) : null
   const over = !!payUntil && openedAt >= Date.parse(payUntil)
@@ -44,7 +47,7 @@ function ClockConfirm({ action, manager, today, onStale, onClose, onDone, onRequ
   async function submit() {
     if (busy) return
     if (asking && reason.trim().length < 3) return setReasonErr('Ghi lý do (tối thiểu 3 ký tự).')
-    if (over && reason.trim() && reason.trim().length < 3) return setReasonErr('Ghi rõ hơn (tối thiểu 3 ký tự) hoặc để trống.')
+    if ((over || early) && reason.trim() && reason.trim().length < 3) return setReasonErr('Ghi rõ hơn (tối thiểu 3 ký tự) hoặc để trống.')
     if (options.length && !choice) return setPickErr('Chọn người bạn vào thay, hoặc "Không thay ai".')
     setPickErr(undefined)
     setReasonErr(undefined)
@@ -54,7 +57,10 @@ function ClockConfirm({ action, manager, today, onStale, onClose, onDone, onRequ
       if (action === 'UNSCHEDULED') {
         await requestUnscheduled(reason.trim())
         onRequested()
-      } else onDone(await clockAttendance(action, { ...(choice && choice !== NOBODY && { relieves: choice }), ...(over && reason.trim() && { reason: reason.trim() }) }))
+      } else {
+        const extra = { ...(choice && choice !== NOBODY && { relieves: choice }), ...((over || early) && reason.trim() && { reason: reason.trim() }), ...(early && { early: true }) }
+        onDone(await clockAttendance(action === 'OUT' ? 'OUT' : 'IN', extra))
+      }
     } catch (err) {
       if (err instanceof ApiError && err.code === 'UNAUTHENTICATED') {
         clearTokens()
@@ -73,7 +79,7 @@ function ClockConfirm({ action, manager, today, onStale, onClose, onDone, onRequ
   return (
     <Modal
       title={TITLE[action]}
-      subtitle={asking ? 'Bạn không có ca trong lịch giờ này' : 'Chấm công bằng Wi-Fi của quán'}
+      subtitle={asking ? 'Hôm nay bạn không có ca nào khác trong lịch' : early ? `${today?.earlyShift?.name ?? 'Ca của bạn'} bắt đầu lúc ${startAt}` : 'Chấm công bằng Wi-Fi của quán'}
       icon={action === 'OUT' ? 'logout' : 'login'}
       iconCls="bg-primary-container text-on-primary"
       onClose={onClose}
@@ -95,7 +101,7 @@ function ClockConfirm({ action, manager, today, onStale, onClose, onDone, onRequ
       {options.length > 0 && (
         <fieldset aria-describedby="relief-err">
           <legend className="text-body-sm font-semibold text-on-surface">Bạn vào thay ai?</legend>
-          <p className="text-caption text-on-surface-variant">Người đó sẽ được báo để bàn giao và tan ca.</p>
+          <p className="text-caption text-on-surface-variant">{early ? 'Chọn ai thì người đó phải xác nhận giao ca. Không thay ai thì quản lý duyệt.' : 'Người đó sẽ được báo để bàn giao và tan ca.'}</p>
           <div className="mt-2 max-h-64 space-y-1.5 overflow-y-auto">
             {[...options, null].map((o) => {
               const value = o?.attendanceId ?? NOBODY
@@ -113,6 +119,18 @@ function ClockConfirm({ action, manager, today, onStale, onClose, onDone, onRequ
           </div>
           <FieldError id="relief-err" msg={pickErr} />
         </fieldset>
+      )}
+      {early && (
+        <>
+          <p className="rounded-xl bg-surface-container-low p-space-sm text-body-sm text-on-surface">
+            {options.length ? 'Được đồng ý' : 'Quản lý duyệt'} thì giờ công tính từ lúc bạn bấm vào ca. Không thì tính từ {startAt}.
+          </p>
+          <label className="block space-y-1 text-body-sm font-semibold text-on-surface">
+            Ghi chú cho quản lý (không bắt buộc)
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={300} placeholder="Vd: quản lý nhờ vào sớm vì khách đông" aria-describedby="early-reason-err" className="w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none" />
+          </label>
+          <FieldError id="early-reason-err" msg={reasonErr} />
+        </>
       )}
       {action === 'OUT' && today?.current?.shiftId && !today.current.plannedEndAt && (
         <p className="rounded-xl bg-surface-container-low p-space-sm text-body-sm text-on-surface">Ca này làm tới hết khách: quản lý chốt giờ kết thúc ca rồi mới tính công. Bạn chỉ cần bấm tan ca khi về.</p>

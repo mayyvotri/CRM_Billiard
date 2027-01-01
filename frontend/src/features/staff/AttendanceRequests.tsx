@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { approveAttendanceRequest, createCorrection, endForWalkout, getAttendanceRequests, getClosings, getWalkouts, rejectAttendanceRequest, reviewWalkout, setClosing, undoWalkout } from '../../api/attendance'
-import type { Attendance, AttendanceRequest, ClosingPerson, DayRow, ShiftClosing, Walkout } from '../../api/attendance'
+import { answerHandover, approveAttendanceRequest, createCorrection, endForWalkout, getAttendanceRequests, getClosings, getWalkouts, rejectAttendanceRequest, reviewWalkout, setClosing, undoWalkout } from '../../api/attendance'
+import type { Attendance, AttendanceRequest, ClosingPerson, DayRow, Handover, ShiftClosing, Walkout } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
@@ -103,6 +103,10 @@ function describe(r: AttendanceRequest) {
   }
   const a = r.attendance
   const when = a ? `${weekdayOf(a.workDate)}, ${dayMonth(a.workDate)} · ${a.shiftName ?? 'Ngoài lịch'}${a.plannedStartAt ? ` ${fmtRange(a.plannedStartAt, a.plannedEndAt)}` : ''}` : ''
+  if (r.type === 'EARLY') {
+    const asked = r.relieves ? `Xin thay ${r.relieves.fullName ?? 'người ca trước'}, người này ${r.handover === 'DECLINED' ? 'không đồng ý' : 'chưa xác nhận'} giao ca` : 'Không thay ai'
+    return { title: `Vào ca sớm ${fmtOvertime(r.minutes)}`, when, detail: `${asked}. Duyệt thì tính công từ ${fmtTime(r.requestedCheckInAt ?? r.createdAt)}, từ chối thì tính từ ${a?.plannedStartAt ? fmtTime(a.plannedStartAt) : 'giờ bắt đầu ca'}` }
+  }
   if (r.type === 'CORRECTION') {
     return { title: 'Sửa công (quên tan ca)', when, detail: `Vào ${a ? fmtTime(a.checkInAt) : '–'} · Xin ghi giờ về ${r.requestedCheckOutAt ? fmtTime(r.requestedCheckOutAt) : '–'}` }
   }
@@ -134,7 +138,7 @@ export function AttendanceReview({ meId, onLogout, onPending, onChanged }: Revie
             </span>
           )}
         </div>
-        <p className="text-caption text-on-surface-variant">Giờ công chỉ tính trong khung ca (tới giờ kết thúc, hoặc lúc có người vào thay, cộng 15 phút). Ở lại thêm có lý do, sửa công và vào ca đột xuất chỉ được tính khi chủ quán hoặc quản lý duyệt.</p>
+        <p className="text-caption text-on-surface-variant">Giờ công chỉ tính trong khung ca (tới giờ kết thúc, hoặc lúc có người vào thay, cộng 15 phút). Ở lại thêm có lý do, vào ca sớm, sửa công và vào ca đột xuất chỉ được tính khi chủ quán hoặc quản lý duyệt.</p>
         <Banner msg={error} />
         {notice && (
           <p role="status" className="rounded-xl bg-emerald-500/15 px-space-md py-2 text-body-sm text-on-surface">
@@ -263,6 +267,37 @@ function RequestDetail({ r, mine, onClose, onDone, onLogout }: { r: AttendanceRe
         </p>
       )}
     </Modal>
+  )
+}
+
+/** Người ca sau vào sớm để thay mình: xác nhận thì giờ công của mình dừng ở lúc bấm + 15 phút. */
+export function HandoverAsk({ h, onDone, onStale, onLogout }: { h: Handover; onDone: (text: string) => void; onStale: () => void; onLogout: () => void }) {
+  const { busy, error, send } = useSend(onLogout)
+  const name = h.staff.fullName ?? 'Người ca sau'
+  const answer = (accept: boolean) =>
+    send(async () => {
+      try {
+        const r = await answerHandover(h.id, accept)
+        onDone(r.accepted && r.payUntil ? `Đã giao ca cho ${name}. Dọn dẹp xong hãy bấm "Tan ca", giờ công tính tới ${fmtTime(r.payUntil)}.` : `Bạn chưa giao ca cho ${name}. Ca của bạn giữ nguyên.`)
+      } catch (err) {
+        if (err instanceof ApiError && err.details[0]?.reason === 'HANDOVER_GONE') onStale()
+        throw err
+      }
+    }, () => {})
+  const btn = 'cursor-pointer rounded-lg px-4 py-2 text-body-sm font-semibold disabled:cursor-wait disabled:opacity-60'
+  return (
+    <section aria-label={`${name} xin vào thay bạn`} className="space-y-space-sm rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
+      <div className="flex items-center gap-space-sm">
+        <Avatar id={h.staff.id} name={h.staff.fullName} />
+        <h2 className="text-body-lg font-semibold text-on-surface">{name} vào sớm lúc {fmtTime(h.checkInAt)} để thay bạn</h2>
+      </div>
+      <p className="text-body-sm text-on-surface">Xác nhận thì giờ công của bạn tính tới lúc bấm cộng 15 phút dọn dẹp. Chưa giao thì ca của bạn giữ nguyên.</p>
+      <Banner msg={error} />
+      <div className="flex flex-wrap gap-space-xs">
+        <button type="button" disabled={busy} onClick={() => void answer(true)} className={`${btn} bg-primary text-on-primary`}>Xác nhận giao ca</button>
+        <button type="button" disabled={busy} onClick={() => void answer(false)} className={`${btn} bg-surface-container text-on-surface hover:bg-surface-container-high`}>Chưa giao</button>
+      </div>
+    </section>
   )
 }
 

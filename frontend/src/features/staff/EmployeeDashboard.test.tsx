@@ -204,6 +204,38 @@ describe('Dashboard Nhân viên', () => {
     expect(await screen.findByRole('button', { name: 'Tan ca' })).toBeInTheDocument()
   })
 
+  it('bấm Vào ca sớm hơn 5 phút → mục Vào ca sớm: phải chọn thay ai / không thay ai, gửi early', async () => {
+    const startAt = new Date(Date.now() + 3_600_000).toISOString()
+    const shift = { id: 'c9', name: 'Ca tối', startAt }
+    today = { canCheckIn: false, earlyShift: shift, nextShift: { ...shift, endAt: null, checkInFrom: new Date(Date.now() + 3_300_000).toISOString() }, reliefOptions: [{ attendanceId: 'a7', userId: 'u7', fullName: 'Lê Mai', shiftName: 'Ca sáng', area: 'Quầy', plannedEndAt: startAt }] }
+    let sent: unknown
+    server.use(http.post('/api/v1/attendance/clock', async ({ request }) => ((sent = await request.json()), ok(record({ status: 'OPEN', checkOutAt: null, flags: ['EARLY_PENDING'] })))))
+    const { user } = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Vào ca' }))
+    const dlg = screen.getByRole('dialog', { name: 'Vào ca sớm' })
+    await user.click(within(dlg).getByRole('button', { name: 'Xác nhận vào ca sớm' }))
+    expect(within(dlg).getByText('Chọn người bạn vào thay, hoặc "Không thay ai".')).toBeInTheDocument()
+    expect(sent).toBeUndefined()
+    await user.click(within(dlg).getByRole('radio', { name: /Lê Mai/ }))
+    await user.click(within(dlg).getByRole('button', { name: 'Xác nhận vào ca sớm' }))
+    expect(await screen.findByText(/Đã vào ca sớm lúc/)).toBeInTheDocument()
+    expect(sent).toEqual({ action: 'IN', relieves: 'a7', early: true })
+  })
+
+  it('người ca sau vào sớm để thay mình: bấm Xác nhận giao ca → báo giờ công tính tới', async () => {
+    current = record({ status: 'OPEN', checkOutAt: null })
+    today = { handovers: [{ id: 'h1', staff: { id: 'u8', fullName: 'Võ Phát' }, checkInAt: '2026-12-22T08:00:00.000Z' }] }
+    let sent: unknown
+    server.use(http.post('/api/v1/attendance/handover/h1', async ({ request }) => ((sent = await request.json()), (today = {}), ok({ accepted: true, payUntil: '2026-12-22T08:20:00.000Z' }))))
+    const { user } = renderPage()
+    const card = await screen.findByRole('region', { name: 'Võ Phát xin vào thay bạn' })
+    expect(card).toHaveTextContent('Võ Phát vào sớm lúc 15:00 để thay bạn')
+    await user.click(within(card).getByRole('button', { name: 'Xác nhận giao ca' }))
+    expect(await screen.findByText(/Đã giao ca cho Võ Phát.*tính tới 15:20/)).toBeInTheDocument()
+    expect(sent).toEqual({ accept: true })
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Võ Phát xin vào thay bạn' })).not.toBeInTheDocument())
+  })
+
   describe('chỉ chấm công trong app đã cài (điện thoại)', () => {
     const ua = navigator.userAgent
     const setUa = (value: string) => Object.defineProperty(navigator, 'userAgent', { value, configurable: true })

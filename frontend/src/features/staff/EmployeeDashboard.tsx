@@ -11,7 +11,7 @@ import { useSocketEvent } from '../../realtime/useSocketEvent'
 import type { AdminPage } from '../admin/AdminLayout'
 import { Banner, Who } from '../admin/adminUi'
 import { fmtTime, greeting, vnDateKey } from '../customer/format'
-import { CorrectionDialog } from './AttendanceRequests'
+import { CorrectionDialog, HandoverAsk } from './AttendanceRequests'
 import ClockDialog from './ClockDialog'
 import type { ClockAction } from './ClockDialog'
 import { LatePanel } from './LateArrival'
@@ -67,7 +67,9 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
 
   const done = (a: Attendance) => {
     setNotice(
-      a.status === 'OPEN'
+      a.status === 'OPEN' && a.flags?.includes('EARLY_PENDING')
+        ? `Đã vào ca sớm lúc ${fmtTime(a.checkInAt)}. Được đồng ý thì giờ công tính từ lúc này.`
+        : a.status === 'OPEN'
         ? `Đã vào ca lúc ${fmtTime(a.checkInAt)}${a.lateMinutes ? `, trễ ${a.lateMinutes} phút` : ''}.`
         : a.closePending
           ? `Đã tan ca lúc ${fmtTime(a.checkOutAt ?? '')}. Quản lý sẽ chốt giờ kết thúc ca rồi mới tính công.`
@@ -110,6 +112,7 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
         </div>
       )}
       {page !== 'mySchedule' && <Banner msg={today.error ?? history.error} />}
+      {today.data?.handovers?.map((h) => <HandoverAsk key={h.id} h={h} onLogout={onLogout} onStale={today.reload} onDone={(text) => (setNotice(text), today.reload())} />)}
 
       {manager && page === 'myAttendance' && clockPanel}
       {page === 'employeeDashboard' && manager && (
@@ -205,9 +208,10 @@ function ClockPanel({ today, onClock, manager = false, wide = false }: { today: 
   const worked = current ? Math.max(0, Math.floor((now - Date.parse(current.checkInAt)) / 60_000)) : 0
   const nextDay = next ? vnDateKey(next.startAt) : null
   const waiting = !current ? (today?.unscheduled ?? null) : null
-  // Quản lý vào ca lúc nào cũng được (máy chủ trả canCheckIn). Nhân viên: chỉ người có ca mới vào ca được, từ 30 phút trước giờ bắt đầu (máy chủ kiểm tra lại)
+  // Quản lý vào ca lúc nào cũng được (máy chủ trả canCheckIn). Nhân viên: chỉ người có ca mới vào ca được, từ 5 phút trước giờ bắt đầu;
+  // sớm hơn thì bấm "Vào ca" ra mục Vào ca sớm, hôm nay không có ca thì xin vào ca đột xuất (máy chủ kiểm tra lại)
   const canCheckIn = !!today && (today.canCheckIn || (!!next && now >= Date.parse(next.checkInFrom)))
-  const action: ClockAction = current ? 'OUT' : canCheckIn ? 'IN' : 'UNSCHEDULED'
+  const action: ClockAction = current ? 'OUT' : canCheckIn ? 'IN' : today?.earlyShift ? 'EARLY' : 'UNSCHEDULED'
   // Thanh giờ: đang làm = đi được bao nhiêu phần của ca; chưa vào = đếm ngược 3 tiếng cuối trước giờ ca
   const endAt = current?.plannedEndAt ? Date.parse(current.plannedEndAt) : null
   const startIn = next ? Math.floor((Date.parse(next.startAt) - now) / 60_000) : null
@@ -217,7 +221,7 @@ function ClockPanel({ today, onClock, manager = false, wide = false }: { today: 
   const big = current ? fmtDuration(worked) : soon ? fmtDuration(startIn) : fmtTime(new Date(now).toISOString())
   const small = current ? 'đã làm' : soon ? 'nữa tới ca' : 'bây giờ'
   const title = current ? (current.shiftName ?? 'Ngoài lịch') : waiting ? 'Chờ quản lý duyệt' : next ? next.name : manager ? 'Quản lý ca' : 'Chưa có ca'
-  const label = action === 'OUT' ? 'Tan ca' : action === 'IN' ? 'Vào ca' : 'Xin vào ca đột xuất'
+  const label = action === 'OUT' ? 'Tan ca' : action === 'UNSCHEDULED' ? 'Xin vào ca đột xuất' : 'Vào ca'
   return (
     <section aria-label="Chấm công hôm nay" className={`flex min-w-0 flex-col gap-space-md ${wide ? 'lg:flex-row lg:[&>*]:flex-1' : ''}`}>
       <div className={`${cardCls} flex-1`}>
@@ -237,11 +241,11 @@ function ClockPanel({ today, onClock, manager = false, wide = false }: { today: 
           {!today
             ? 'Đang tải…'
             : current
-              ? <>Vào ca lúc {fmtTime(current.checkInAt)}{today.relievedBy && <>. <Who id={today.relievedById} name={today.relievedBy} /> đã vào thay bạn, bàn giao xong hãy bấm "Tan ca"</>}</>
+              ? <>Vào ca lúc {fmtTime(current.checkInAt)}{today.relievedBy && <>. <Who id={today.relievedById} name={today.relievedBy} /> đã vào thay bạn, bàn giao xong hãy bấm "Tan ca"</>}{today.early && <>. Vào sớm {fmtOvertime(today.early.minutes)}, chờ {today.early.waiting === 'STAFF' ? <><Who id={today.early.relieves?.id} name={today.early.relieves?.fullName ?? 'người ca trước'} /> xác nhận giao ca</> : 'quản lý duyệt'}</>}</>
               : waiting
                 ? `Đã xin vào ca đột xuất lúc ${fmtTime(waiting.requestedAt)}, đang chờ quản lý duyệt. Duyệt xong giờ công tính từ lúc gửi.`
                 : next && nextDay
-                  ? `Ca sắp tới: ${nextDay === vnDateKey(new Date(now)) ? 'hôm nay' : `${weekdayOf(nextDay)} ${dayMonth(nextDay)}`}${canCheckIn ? '' : `. Vào ca được từ ${fmtTime(next.checkInFrom)}`}`
+                  ? `Ca sắp tới: ${nextDay === vnDateKey(new Date(now)) ? 'hôm nay' : `${weekdayOf(nextDay)} ${dayMonth(nextDay)}`}${canCheckIn ? '' : action === 'EARLY' ? `. Bấm vào ca trước ${fmtTime(next.checkInFrom)} là vào ca sớm, cần được đồng ý` : `. Vào ca được từ ${fmtTime(next.checkInFrom)}`}`
                   : manager
                     ? 'Bấm "Vào ca" khi bắt đầu làm và "Tan ca" khi về. Giờ công tính theo giờ thật.'
                     : 'Bạn chưa có ca nào sắp tới nên chưa vào ca được.'}
@@ -255,7 +259,7 @@ function ClockPanel({ today, onClock, manager = false, wide = false }: { today: 
           </div>
           <button type="button" onClick={() => onClock(action)} className="group mx-auto flex cursor-pointer flex-col items-center gap-2 pt-1 text-body-semibold text-on-surface">
             <span className="grid h-16 w-16 place-items-center rounded-full bg-white shadow-lg transition-transform group-hover:scale-105 group-active:scale-90">
-              <Icon name={action === 'OUT' ? 'logout' : action === 'IN' ? 'fingerprint' : 'add_alert'} size={28} />
+              <Icon name={action === 'OUT' ? 'logout' : action === 'UNSCHEDULED' ? 'add_alert' : 'fingerprint'} size={28} />
             </span>
             {label}
           </button>
@@ -401,7 +405,7 @@ function Records({ items, failed, pendingFix, onFix }: RecordsProps) {
             {a.status === 'OPEN' && <Tag tone="ok">Đang làm</Tag>}
             {a.status === 'MISSING_OUT' && (a.closePending ? <Tag tone="warn">{FLAG_LABEL.CLOSE_PENDING}</Tag> : <Tag tone="bad">Quên tan ca</Tag>)}
             {(a.flags ?? []).map((f) => (
-              <Tag key={f} tone={f === 'OVERTIME_REJECTED' ? 'bad' : f === 'OVERTIME_APPROVED' || f === 'CORRECTED' || f === 'UNSCHEDULED' || f === 'COVER' ? 'ok' : 'warn'}>
+              <Tag key={f} tone={f === 'OVERTIME_REJECTED' || f === 'EARLY_REJECTED' ? 'bad' : f === 'OVERTIME_APPROVED' || f === 'EARLY_APPROVED' || f === 'CORRECTED' || f === 'UNSCHEDULED' || f === 'COVER' ? 'ok' : 'warn'}>
                 {f === 'OVERTIME_PENDING' ? `Tăng ca ${fmtOvertime(a.overtimeMinutes)} chờ duyệt` : FLAG_LABEL[f]}
               </Tag>
             ))}

@@ -10,7 +10,7 @@ import { Notification } from '../src/models/Notification.js';
 import { Setting } from '../src/models/Setting.js';
 import { Shift } from '../src/models/Shift.js';
 import { User } from '../src/models/User.js';
-import { clock as clockIn, getMyToday, payOf, requestUnscheduled } from '../src/services/attendance.service.js';
+import { answerHandover, clock as clockIn, getMyToday, listRequests, payOf, refreshEarly, requestUnscheduled, setClosing } from '../src/services/attendance.service.js';
 import { getStaffPay } from '../src/services/payroll.service.js';
 import { toAuthUserDTO } from '../src/services/auth.service.js';
 import { networkOf } from '../src/utils/clientIp.js';
@@ -147,7 +147,7 @@ describe('Chấm công: chống gian lận', () => {
 
   it('giờ công chỉ trong khung ca (đến sớm / về muộn không tự cộng); ghi lý do ở lại thêm → yêu cầu tăng ca + báo chủ quán', async () => {
     await plan(START, END);
-    const tIn = new Date(START.getTime() - 25 * MIN); // đến sớm 25 phút
+    const tIn = new Date(START.getTime() - 4 * MIN); // đến sớm 4 phút
     await clock(staff, 'IN', tIn);
     const tOut = new Date(END.getTime() + 2 * HOUR); // về nhà rồi mới tan ca (giả sử vẫn ở quán) → 2 giờ sau giờ kết thúc
     const a = await clock(staff, 'OUT', tOut, { reason: 'Khách đông' });
@@ -166,15 +166,126 @@ describe('Chấm công: chống gian lận', () => {
     assert.deepEqual(payOf({ checkInAt: START, plannedStartAt: START, plannedEndAt: END }, new Date(END.getTime() + 20 * MIN)), { worked: 7 * 60 + 15, extra: 5 });
   });
 
-  it('chỉ người có ca mới vào ca: không có ca → NOT_SCHEDULED; sớm quá 30 phút / hết ca → chặn; đã vào ca thì tan ca trễ được', async () => {
+  it('chỉ người có ca mới vào ca: không có ca → NOT_SCHEDULED; sớm quá 5 phút / hết ca → chặn; đã vào ca thì tan ca trễ được', async () => {
     const mins = (d, n) => new Date(d.getTime() + n * MIN);
     await assert.rejects(clock(staff, 'IN', START), reasonIs('NOT_SCHEDULED'));
     await plan(START, END);
-    await assert.rejects(clock(staff, 'IN', mins(START, -31)), (e) => reasonIs('TOO_EARLY')(e) && /từ 15:30/.test(e.message));
+    await assert.rejects(clock(staff, 'IN', mins(START, -6)), (e) => reasonIs('EARLY_CHECKIN')(e) && /Ca tối bắt đầu 16:00/.test(e.message));
     await assert.rejects(clock(staff, 'IN', mins(END, 1)), reasonIs('NOT_SCHEDULED'));
     assert.equal(await Attendance.countDocuments(), 0);
-    assert.equal((await clock(staff, 'IN', mins(START, -30))).lateMinutes, 0);
+    assert.equal((await clock(staff, 'IN', mins(START, -5))).lateMinutes, 0);
     assert.equal((await clock(staff, 'OUT', mins(END, 180))).status, 'CLOSED');
+  });
+
+  describe('vào ca sớm hơn 5 phút', () => {
+    const mins = (d, n) => new Date(d.getTime() + n * MIN);
+    // Ca sáng 08:00–16:00 của Mai, ca tối 16:00–23:00 của Phát; Phát vào lúc 15:00
+    const MORNING = new Date(START.getTime() - 8 * HOUR);
+    const SOON = mins(START, -60);
+    let phat;
+    let open;
+    beforeEach(async () => {
+      phat = await User.create({ fullName: 'Võ Phát', email: 'phat@t.vn', role: 'STAFF', status: 'ACTIVE' });
+      await plan(MORNING, START);
+      await plan(START, END, [phat._id]);
+      open = await clock(staff, 'IN', MORNING);
+    });
+    const phatClock = (action, t, body = {}) => clock(phat, action, t, { deviceId: 'android-cua-phat-01', ...body });
+    const ask = () => AttendanceRequest.findOne({ type: 'EARLY' }).lean();
+    const answer = async (u, accept, t) => answerHandover((await ask())._id, { accept }, { actor: actor(u) }, t);
+    const titles = (u) => Notification.distinct('title', { userId: u._id });
+
+    it('thay người ca sáng: người đó xác nhận → công của họ tới lúc xác nhận + 15 phút, mình tính từ lúc vào, quản lý chỉ được báo', async () => {
+      const today = await getMyToday(actor(phat), SOON);
+      assert.deepEqual([today.canCheckIn, today.earlyShift.startAt, today.reliefOptions.length], [false, START.toISOString(), 1]);
+      const a = await phatClock('IN', SOON, { early: true, relieves: open.id });
+      assert.deepEqual([a.status, a.flags, a.lateMinutes], ['OPEN', ['EARLY_PENDING'], 0]);
+      const mine = await getMyToday(actor(staff), mins(SOON, 1));
+      assert.deepEqual([mine.handovers[0].staff.fullName, mine.current.payUntil], ['Võ Phát', mins(START, 15).toISOString()]); // chưa xác nhận: chưa đổi gì
+      assert.deepEqual((await getMyToday(actor(phat), mins(SOON, 1))).early, { waiting: 'STAFF', minutes: 60, relieves: { id: String(staff._id), fullName: 'Lê Mai' } });
+      await assert.rejects(answer(phat, true, mins(SOON, 5)), (e) => e.code === 'NOT_FOUND'); // không tự xác nhận hộ
+      assert.equal((await answer(staff, true, mins(SOON, 5))).payUntil, mins(SOON, 20).toISOString());
+      await assert.rejects(answer(staff, true, mins(SOON, 6)), reasonIs('HANDOVER_GONE'));
+      assert.ok((await titles(boss)).includes('Giao ca sớm') && !(await titles(boss)).some((t) => /chờ duyệt/.test(t)));
+      const out = await clock(staff, 'OUT', mins(SOON, 40)); // bấm muộn: chỉ tính tới 15:20
+      assert.deepEqual([out.workedMinutes, out.earlyMinutes, out.overtimeMinutes], [7 * 60 + 20, 0, 0]);
+      const end = await phatClock('OUT', END);
+      assert.deepEqual([end.workedMinutes, end.flags], [8 * 60, ['EARLY_APPROVED']]);
+      await User.updateOne({ _id: phat._id }, { $set: { staffType: 'EMPLOYEE' } });
+      const pay = await getStaffPay(String(phat._id), { month: '2026-12' }, END);
+      assert.equal(pay.summary.minutes, 480);
+    });
+
+    it('bấm trước giờ tính tới thì đúng giờ bấm; quên tan ca thì qua giờ hết ca tự chốt, không tính quên', async () => {
+      await phatClock('IN', SOON, { early: true, relieves: open.id });
+      await answer(staff, true, SOON);
+      await refreshEarly(mins(START, 10));
+      assert.equal((await Attendance.findById(open.id)).status, 'OPEN');
+      await refreshEarly(mins(START, 15));
+      const a = await Attendance.findById(open.id).lean();
+      assert.deepEqual([a.status, a.checkOutAt.toISOString(), a.workedMinutes, a.earlyMinutes], ['CLOSED', mins(SOON, 15).toISOString(), 7 * 60 + 15, 0]);
+      await Attendance.updateOne({ _id: open.id }, { $set: { status: 'OPEN', checkOutAt: null } });
+      assert.equal((await clock(staff, 'OUT', mins(SOON, 7))).workedMinutes, 7 * 60 + 7);
+    });
+
+    it('không đồng ý, hoặc tới giờ ca chưa trả lời → ca của người đó giữ nguyên, chuyển quản lý duyệt', async () => {
+      await phatClock('IN', SOON, { early: true, relieves: open.id });
+      const id = (await ask())._id;
+      const review = (act, body = {}) => request(app).post(`/api/v1/attendance/requests/${id}/${act}`).set('Authorization', auth(boss)).send(body);
+      assert.equal((await review('approve')).body.error.details[0].reason, 'WAITING_STAFF');
+      assert.deepEqual(await answer(staff, false, mins(SOON, 2)), { accepted: false, payUntil: null });
+      const list = await listRequests({ status: 'PENDING' });
+      assert.deepEqual([list.pending, list.items[0].handover, list.items[0].relieves.fullName], [1, 'DECLINED', 'Lê Mai']);
+      assert.equal((await clock(staff, 'OUT', START)).workedMinutes, 480);
+      assert.equal((await phatClock('OUT', END)).workedMinutes, 420); // chưa duyệt: từ 16:00
+      assert.equal((await review('approve')).status, 200); // duyệt sau khi đã tan ca: tính lại
+      assert.equal((await Attendance.findOne({ userId: phat._id })).workedMinutes, 480);
+    });
+
+    it('chưa trả lời: tới giờ bắt đầu ca thì chuyển quản lý, báo 1 lần; người đó không xác nhận được nữa', async () => {
+      await phatClock('IN', SOON, { early: true, relieves: open.id });
+      await refreshEarly(mins(START, -2));
+      assert.equal((await ask()).waiting, 'STAFF');
+      await refreshEarly(START);
+      await refreshEarly(mins(START, 5));
+      assert.deepEqual([(await ask()).waiting, (await ask()).handover], ['MANAGER', 'NO_REPLY']);
+      assert.equal(await Notification.countDocuments({ userId: boss._id, title: 'Yêu cầu vào ca sớm chờ duyệt' }), 1);
+      await assert.rejects(answer(staff, true, mins(START, 6)), reasonIs('HANDOVER_GONE'));
+    });
+
+    it('không thay ai → quản lý duyệt; từ chối thì tính từ giờ bắt đầu ca', async () => {
+      await assert.rejects(phatClock('IN', SOON), reasonIs('EARLY_CHECKIN'));
+      await assert.rejects(requestUnscheduled(actor(phat), { reason: 'Vào phụ' }, SOON, { ip: STORE_IP, deviceId: 'android-cua-phat-01' }), reasonIs('HAS_SHIFT'));
+      await phatClock('IN', SOON, { early: true, reason: 'Khách đông' });
+      const req = await ask();
+      assert.deepEqual([req.waiting, req.minutes, req.reason], ['MANAGER', 60, 'Khách đông']);
+      assert.ok((await titles(boss)).includes('Yêu cầu vào ca sớm chờ duyệt'));
+      const res = await request(app).post(`/api/v1/attendance/requests/${req._id}/reject`).set('Authorization', auth(boss)).send({ note: 'Chưa cần vào sớm' });
+      assert.equal(res.status, 200);
+      const a = await phatClock('OUT', END);
+      assert.deepEqual([a.workedMinutes, a.flags], [420, ['EARLY_REJECTED']]);
+    });
+
+    it('2 người cùng hỏi thay 1 người → chỉ 1 người được, người kia chưa vào ca', async () => {
+      const an = await User.create({ fullName: 'An', email: 'an@t.vn', role: 'STAFF', status: 'ACTIVE' });
+      await Shift.updateOne({ staffIds: phat._id }, { $push: { staffIds: an._id } });
+      await phatClock('IN', SOON, { early: true, relieves: open.id });
+      const anIn = (body) => clock(an, 'IN', mins(SOON, 1), { deviceId: 'android-cua-an-00001', early: true, ...body });
+      assert.equal((await getMyToday(actor(an), mins(SOON, 1))).reliefOptions.length, 0);
+      await assert.rejects(anIn({ relieves: open.id }), reasonIs('RELIEF_GONE'));
+      assert.equal(await Attendance.countDocuments({ userId: an._id }), 0);
+      assert.equal((await anIn()).status, 'OPEN');
+    });
+
+    it('ca tới hết khách vào sớm: được duyệt thì khi chốt giờ tính từ lúc vào', async () => {
+      await Shift.updateOne({ staffIds: phat._id }, { $set: { untilClose: true, plannedEndAt: null } });
+      await phatClock('IN', SOON, { early: true });
+      await phatClock('OUT', END);
+      await request(app).post(`/api/v1/attendance/requests/${(await ask())._id}/approve`).set('Authorization', auth(boss)).send({});
+      assert.equal((await Attendance.findOne({ userId: phat._id })).workedMinutes, 0);
+      await setClosing((await Shift.findOne({ staffIds: phat._id }))._id, { endAt: END.toISOString() }, { actor: actor(boss) }, mins(END, 600));
+      assert.equal((await Attendance.findOne({ userId: phat._id })).workedMinutes, 480);
+    });
   });
 
   describe('giao ca: người vào thay', () => {
@@ -221,9 +332,9 @@ describe('Chấm công: chống gian lận', () => {
     });
 
     it('vào thay sớm: vẫn tính tới hết ca; quên tan ca rồi sửa công cũng theo giờ vào thay', async () => {
-      await phatIn(mins(END, -20));
+      await phatIn(mins(END, -4));
       const planned = { checkInAt: START, plannedStartAt: START, plannedEndAt: END };
-      assert.equal((await clock(staff, 'OUT', mins(END, 10))).workedMinutes, 420);
+      assert.equal((await clock(staff, 'OUT', mins(END, 20))).workedMinutes, 431); // vào thay 22:56 + 15 phút
       assert.equal(payOf({ ...planned, relief: { at: mins(END, 30) } }, mins(END, 120)).worked, 465);
       assert.deepEqual(payOf({ checkInAt: START, plannedEndAt: null, relief: { at: mins(START, 60) } }, mins(START, 100)), { worked: 75, extra: 25 }); // ca không có giờ kết thúc
     });
