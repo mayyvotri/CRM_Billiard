@@ -13,7 +13,7 @@ const midMain = <T extends { page?: string }>(items: T[]) => {
 }
 
 // Tên ngắn cho thanh nút điện thoại
-const SHORT: Record<string, string> = { employeeDashboard: 'Trang chủ', staffDashboard: 'Trang chủ', myAttendance: 'Chấm công', mySchedule: 'Lịch', shiftSignup: 'Đăng ký', counterScan: 'Quét mã', customers: 'Hội viên', rewards: 'Trao quà', shiftBoard: 'Duyệt công', rosterWeek: 'Xếp lịch' }
+const SHORT: Record<string, string> = { employeeDashboard: 'Trang chủ', staffDashboard: 'Trang chủ', myAttendance: 'Chấm công', mySchedule: 'Lịch', shiftSignup: 'Đăng ký', counterScan: 'Quét mã', earnQr: 'Tạo mã', customers: 'Hội viên', rewards: 'Trao quà', shiftBoard: 'Duyệt công', rosterWeek: 'Xếp lịch' }
 import { COMING_SOON } from '../customer/format'
 import { ComingSoonModal } from '../customer/CustomerLayout'
 import CustomerRail from '../customer/CustomerRail'
@@ -47,6 +47,7 @@ const COUNTER_GROUPS: NavGroup[] = [
     items: [
       { label: 'Dashboard của tôi', icon: 'dashboard', page: 'staffDashboard' },
       { label: 'Bàn & Đặt chỗ', icon: 'table_restaurant', soon: PREPARING },
+      { label: 'Tạo mã tích điểm', icon: 'qr_code_2', page: 'earnQr' },
       { label: 'Quét QR / OTP', icon: 'qr_code_scanner', page: 'counterScan' },
     ],
   },

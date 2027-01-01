@@ -1,4 +1,5 @@
 import * as meService from '../services/me.service.js';
+import * as invoiceService from '../services/invoice.service.js';
 import * as rewardService from '../services/reward.service.js';
 import { sendSuccess } from '../utils/response.js';
 
@@ -18,6 +19,11 @@ export async function getPointSummary(req, res) {
 export async function listPointTransactions(req, res) {
   const { items, meta } = await meService.listMyPointTransactions(req.user, req.validated.query);
   return sendSuccess(res, items, { meta });
+}
+
+// POST /api/v1/me/points/claim (khách quét mã QR tích điểm ở quầy)
+export async function claimEarnQr(req, res) {
+  return sendSuccess(res, await invoiceService.claimEarnQr(req.validated.body, { actor: req.user, requestId: req.id }));
 }
 
 // GET /api/v1/me/redemptions (Quà của tôi, M13)

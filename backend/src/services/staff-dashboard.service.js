@@ -160,7 +160,7 @@ function invoiceSummary(inv) {
 async function buildTasks(staffId, now, tables) {
   const attachFrom = new Date(now.getTime() - ATTACH_WINDOW_HOURS * HOUR);
   const [pending, unattached, pickups, adjustments] = await Promise.all([
-    Invoice.find({ staffId, status: 'PENDING' }).sort({ createdAt: -1 }).limit(TASK_LIMIT_PER_TYPE).lean(),
+    Invoice.find({ staffId, status: 'PENDING', earnQr: null }).sort({ createdAt: -1 }).limit(TASK_LIMIT_PER_TYPE).lean(),
     Invoice.find({ staffId, status: 'PAID', customerId: null, paidAt: { $gt: attachFrom, $lte: now } })
       .sort({ paidAt: 1 })
       .limit(TASK_LIMIT_PER_TYPE)
@@ -399,7 +399,7 @@ export async function getStaffDashboard(actor, { range }, now = new Date()) {
     buildActivities(staffId),
     buildCampaigns(now),
   ]);
-  const pendingInvoices = await Invoice.countDocuments({ staffId, status: 'PENDING' });
+  const pendingInvoices = await Invoice.countDocuments({ staffId, status: 'PENDING', earnQr: null });
 
   const handedOut = cur.vouchers + cur.gifts;
   const prevHandedOut = prev.vouchers + prev.gifts;

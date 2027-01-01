@@ -10,6 +10,7 @@ import {
   attachCustomerSchema,
   cancelInvoiceSchema,
   createInvoiceSchema,
+  earnQrSchema,
   invoiceIdParamsSchema,
   listInvoicesQuerySchema,
   payInvoiceSchema,
@@ -25,6 +26,8 @@ const iid = { params: invoiceIdParamsSchema };
 
 router.get('/', ...can('invoice.create'), validate({ query: listInvoicesQuerySchema }), asyncHandler(c.list));
 router.post('/', ...can('invoice.create'), validate({ body: createInvoiceSchema }), idempotency(), asyncHandler(c.create));
+// Mã QR tích điểm: quầy nhập số tiền, khách quét để nhận điểm (dùng 1 lần)
+router.post('/earn-qr', ...can('invoice.pay'), validate({ body: earnQrSchema }), idempotency(), asyncHandler(c.createEarnQr));
 router.get('/:id', ...can('invoice.create'), validate(iid), asyncHandler(c.detail));
 router.put('/:id', ...can('invoice.update'), validate({ ...iid, body: updateInvoiceSchema }), asyncHandler(c.update));
 router.post('/:id/pay', ...can('invoice.pay'), validate({ ...iid, body: payInvoiceSchema }), idempotency(), asyncHandler(c.pay));

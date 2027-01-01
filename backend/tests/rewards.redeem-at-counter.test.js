@@ -8,6 +8,7 @@ import app from '../src/app.js';
 import { AuditLog } from '../src/models/AuditLog.js';
 import { PointConfig } from '../src/models/PointConfig.js';
 import { Customer } from '../src/models/Customer.js';
+import { Invoice } from '../src/models/Invoice.js';
 import { Notification } from '../src/models/Notification.js';
 import { PointTransaction } from '../src/models/PointTransaction.js';
 import { Reward } from '../src/models/Reward.js';
@@ -191,5 +192,79 @@ describe('Tích điểm tại quầy: POST /invoices (dòng tổng tiền) + /pa
       .send({ items: [{ name: 'x', category: 'TABLE_VIP', quantity: 1, unitPrice: 1000 }] });
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, 'VALIDATION_ERROR');
+  });
+});
+
+describe('Mã QR tích điểm tại quầy (POST /invoices/earn-qr, POST /me/points/claim)', () => {
+  before(startTestDB);
+  after(stopTestDB);
+  beforeEach(clearDB);
+
+  const counterId = new Types.ObjectId();
+  const COUNTER = `Bearer ${signToken({ role: 'STAFF', userId: counterId, permissions: ['invoice.create', 'invoice.pay', 'invoice.cancel'] })}`;
+  const post = (path, token, body, key = newKey()) => request(app).post(`/api/v1${path}`).set('Authorization', token).set('Idempotency-Key', key).send(body);
+  const qr = (amount, token = COUNTER) => post('/invoices/earn-qr', token, { amount });
+  const asCustomer = (c) => `Bearer ${signToken({ role: 'CUSTOMER', userId: c.userId, customerId: c._id })}`;
+  const claim = (c, code, key) => post('/me/points/claim', asCustomer(c), { code }, key);
+  const rule = (extra = {}) => PointConfig.create({ name: 'Mặc định', conversionAmount: 10_000, pointsPerUnit: 1, minimumEligibleAmount: 0, startAt: new Date(Date.now() - 86_400_000), status: 'ACTIVE', createdBy: bossId, ...extra });
+  const reasonOf = (res) => res.body.error.details[0].reason;
+
+  it('quầy tạo mã, khách quét: hoá đơn PAID đúng khách, cộng điểm, báo khách; không lưu mã gốc', async () => {
+    await rule({ eligibleCategories: ['DRINK'] });
+    const c = await makeCustomer({ pointBalance: 5 });
+    const made = await qr(125_000);
+    assert.equal(made.status, 201);
+    assert.equal(made.body.data.points, 12);
+    const { code, invoiceId } = made.body.data;
+    const pending = await Invoice.findById(invoiceId);
+    assert.equal(pending.status, 'PENDING');
+    assert.ok(!JSON.stringify(pending).includes(code));
+
+    const res = await claim(c, code);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.points, 12);
+    assert.equal(res.body.data.pointBalance, 17);
+    const inv = await Invoice.findById(invoiceId);
+    assert.deepEqual([inv.status, String(inv.customerId), inv.earnedPoints, String(inv.paidBy)], ['PAID', String(c._id), 12, String(counterId)]);
+    const after = await Customer.findById(c._id);
+    assert.deepEqual([after.pointBalance, after.totalSpent, after.totalVisits], [17, 125_000, 1]);
+    assert.equal(await Notification.countDocuments({ userId: c.userId, type: 'POINT_EARN' }), 1);
+  });
+
+  it('mã chỉ dùng 1 lần: quét lại, người khác quét, 2 người quét cùng lúc', async () => {
+    await rule();
+    const [a, b] = [await makeCustomer(), await makeCustomer()];
+    const { code } = (await qr(50_000)).body.data;
+    const both = await Promise.all([claim(a, code), claim(b, code)]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+    const again = await Promise.all([claim(a, code), claim(b, code)]);
+    assert.deepEqual(again.map(reasonOf), ['ALREADY_CLAIMED', 'ALREADY_CLAIMED']);
+    assert.equal(await PointTransaction.countDocuments({ type: 'EARN' }), 1);
+  });
+
+  it('hết hạn / quầy đã huỷ / mã sai → không cộng; mã hết hạn được huỷ khi tạo mã mới', async () => {
+    await rule();
+    const c = await makeCustomer();
+    const old = (await qr(50_000)).body.data;
+    await Invoice.updateOne({ _id: old.invoiceId }, { $set: { 'earnQr.expiresAt': new Date(Date.now() - 1000) } });
+    assert.equal(reasonOf(await claim(c, old.code)), 'EARN_QR_EXPIRED');
+    const next = (await qr(60_000)).body.data;
+    assert.equal((await Invoice.findById(old.invoiceId)).status, 'CANCELLED');
+    await request(app).post(`/api/v1/invoices/${next.invoiceId}/cancel`).set('Authorization', COUNTER).send({ reason: 'Nhập sai số tiền' }).expect(200);
+    assert.equal(reasonOf(await claim(c, next.code)), 'EARN_QR_EXPIRED');
+    assert.equal((await claim(c, 'x'.repeat(24))).status, 404);
+    assert.equal((await Customer.findById(c._id)).pointBalance, 0);
+  });
+
+  it('chưa có quy tắc, số tiền quá nhỏ, khách bị khoá tích điểm, sai vai trò', async () => {
+    assert.equal(reasonOf(await qr(50_000)), 'NO_CONFIG');
+    await rule();
+    assert.equal(reasonOf(await qr(9_000)), 'ZERO_POINTS');
+    const c = await makeCustomer({ pointsLock: { locked: true } });
+    const { code, invoiceId } = (await qr(50_000)).body.data;
+    assert.equal(reasonOf(await claim(c, code)), 'POINTS_LOCKED');
+    assert.equal((await Invoice.findById(invoiceId)).status, 'PENDING');
+    assert.equal((await post('/me/points/claim', COUNTER, { code })).status, 403);
+    assert.equal((await qr(50_000, asCustomer(c))).status, 403);
   });
 });

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { AuditLog } from '../models/AuditLog.js';
 import { Customer } from '../models/Customer.js';
@@ -13,7 +14,10 @@ import { AppError } from '../utils/AppError.js';
 import { maskPhone } from '../utils/phone.js';
 import { customerSearchFilter } from './customer.service.js';
 import { allocateRefund, computeInvoice, isTableLine, makeTableLine } from './invoice-calc.service.js';
-import { earnForInvoice, previewPoints, reverseForRefund } from './loyalty.service.js';
+import { earnForInvoice, findConfigAt, previewPoints, reverseForRefund } from './loyalty.service.js';
+import { getActiveCustomerOf } from './me.service.js';
+import { calculatePoints } from './point-config.service.js';
+import { emitToUser } from '../sockets/emitter.js';
 import { notifySafe } from './notification.service.js';
 import { notifyTierChange } from './tier.service.js';
 import { storeFilter } from '../utils/tenant.js';
@@ -266,7 +270,7 @@ export async function presentInvoice(inv, viewer, now = new Date(), { detail = t
 
 // ---------------- UC-17 Tạo ----------------
 
-export async function createInvoice(input, { actor, requestId }, now = new Date()) {
+export async function createInvoice(input, { actor, requestId }, now = new Date(), extra = {}) {
   let inv;
   await mongoose.connection.transaction(async (session) => {
     const customer = input.customerId ? await findLiveCustomer(input.customerId, session) : null;
@@ -285,6 +289,7 @@ export async function createInvoice(input, { actor, requestId }, now = new Date(
       status: 'PENDING',
       shiftId: shift?._id ?? null,
       createdBy: actor.id,
+      ...extra,
     });
     await recompute(inv, session, now);
     const over = checkDiscountLimit(inv, actor);
@@ -419,6 +424,74 @@ export async function payInvoice(id, { paymentMethod }, { actor, requestId }, no
   }
   const dto = await presentInvoice(inv, actor, now);
   return { ...dto, alreadyPaid, pointsEarned: alreadyPaid ? inv.earnedPoints : earn.points, pointBalance: dto.customer?.pointBalance ?? null };
+}
+
+// ---------------- Mã QR tích điểm (01/01/2027) ----------------
+// Quầy nhập số tiền khách đã trả → hoá đơn PENDING + mã ngẫu nhiên dùng 1 lần, hết hạn sau EARN_QR_MINUTES phút.
+// Khách đăng nhập, quét mã → hoá đơn PAID gắn đúng khách + cộng điểm trong 1 transaction. Mã không ai quét → hoá đơn huỷ, không tính tiền.
+
+export const EARN_QR_MINUTES = 5;
+const hashEarnCode = (code) => crypto.createHash('sha256').update(code).digest('hex');
+
+/** Huỷ các hoá đơn chờ quét đã quá hạn (gọi mỗi lần tạo mã mới, không cần job riêng) */
+async function cancelExpiredEarnQrs(now) {
+  await Invoice.updateMany({ status: 'PENDING', 'earnQr.expiresAt': { $lte: now } }, { $set: { status: 'CANCELLED', cancelReason: 'Mã QR tích điểm hết hạn', cancelledAt: now } });
+}
+
+/** POST /invoices/earn-qr { amount } → { invoiceId, invoiceCode, amount, points, code, expiresAt }. code chỉ trả về đúng 1 lần này. */
+export async function createEarnQr({ amount }, ctx, now = new Date()) {
+  await cancelExpiredEarnQrs(now);
+  const config = await findConfigAt(now);
+  if (!config) throw new AppError('INVALID_STATE', 'Quán chưa đặt quy tắc tích điểm. Nhờ chủ quán vào mục Cấu hình tích điểm để đặt trước.', [{ reason: 'NO_CONFIG' }]);
+  const points = calculatePoints(config, amount);
+  if (points <= 0) throw new AppError('INVALID_STATE', `Số tiền này chưa đủ để được điểm (cứ ${fmt(config.conversionAmount)}đ được ${fmt(config.pointsPerUnit)} điểm${config.minimumEligibleAmount > config.conversionAmount ? `, từ ${fmt(config.minimumEligibleAmount)}đ trở lên` : ''}).`, [{ reason: 'ZERO_POINTS' }]);
+  const code = crypto.randomBytes(18).toString('base64url');
+  const expiresAt = new Date(now.getTime() + EARN_QR_MINUTES * 60_000);
+  // Quầy chỉ nhập tổng tiền: cả số tiền được tính điểm → xếp vào nhóm đầu tiên mà quy tắc cho tích điểm
+  const category = config.eligibleCategories?.[0] ?? 'OTHER';
+  const inv = await createInvoice({ items: [{ name: 'Tổng tiền tại quầy', category, quantity: 1, unitPrice: amount }] }, ctx, now, { earnQr: { tokenHash: hashEarnCode(code), expiresAt } });
+  return { invoiceId: inv.id, invoiceCode: inv.invoiceCode, amount: inv.totalAmount, points, code, expiresAt: iso(expiresAt) };
+}
+
+/** POST /me/points/claim { code }: khách quét mã. Mã dùng đúng 1 lần, kể cả khi 2 người quét cùng lúc. */
+export async function claimEarnQr({ code }, { actor, requestId }, now = new Date()) {
+  const me = await getActiveCustomerOf(actor);
+  if (me.pointsLock?.locked) throw new AppError('INVALID_STATE', 'Tài khoản của bạn đang tạm khoá tích điểm. Hãy liên hệ quầy.', [{ reason: 'POINTS_LOCKED' }]);
+  let inv;
+  let earn;
+  await mongoose.connection.transaction(async (session) => {
+    inv = await Invoice.findOne({ 'earnQr.tokenHash': hashEarnCode(code) }).session(session);
+    if (!inv) throw new AppError('NOT_FOUND', 'Mã QR không đúng hoặc là của quán khác');
+    if (PAID_STATUSES.includes(inv.status)) {
+      const mine = String(inv.customerId) === String(me._id);
+      throw new AppError('INVALID_STATE', mine ? 'Bạn đã quét mã này rồi, điểm đã được cộng' : 'Mã QR này đã được dùng', [{ reason: 'ALREADY_CLAIMED', mine }]);
+    }
+    if (inv.status !== 'PENDING' || inv.earnQr.expiresAt <= now) throw new AppError('INVALID_STATE', 'Mã QR đã hết hạn. Nhờ quầy tạo mã mới', [{ reason: 'EARN_QR_EXPIRED' }]);
+    // Đổi trạng thái có điều kiện: 2 lượt quét cùng lúc chỉ 1 lượt thắng
+    const won = await Invoice.updateOne({ _id: inv._id, status: 'PENDING', customerId: null }, { $set: { status: 'PAID', customerId: me._id } }, { session });
+    if (!won.modifiedCount) throw new AppError('INVALID_STATE', 'Mã QR này đã được dùng', [{ reason: 'ALREADY_CLAIMED', mine: false }]);
+    Object.assign(inv, { status: 'PAID', customerId: me._id, paidAt: now, paidAmount: inv.totalAmount, paidBy: inv.createdBy, attachedCustomerBy: actor.id, attachedCustomerAt: now });
+    await Customer.updateOne({ _id: me._id }, { $inc: { totalSpent: inv.totalAmount, totalVisits: 1 } }, { session });
+    earn = await earnForInvoice(inv, { session, actor });
+    // Không cộng được điểm → huỷ cả lượt quét, không làm mất mã của khách
+    if (!earn.points) throw new AppError('INVALID_STATE', 'Chưa cộng được điểm cho mã này. Nhờ quầy kiểm tra lại', [{ reason: earn.skipped }]);
+    inv.earnedPoints = earn.points;
+    inv.pointConfigSnapshot = earn.snapshot;
+    await inv.save({ session });
+    await audit(actor, requestId, 'INVOICE_EARN_QR_CLAIM', inv, { status: 'PENDING' }, { status: 'PAID', totalAmount: inv.totalAmount, customerCode: me.customerCode, earnedPoints: earn.points }, null, session);
+  });
+  // Màn quầy đang hiện mã: ẩn ngay (chỉ gửi id, chi tiết màn quầy tự tải)
+  emitToUser(inv.createdBy, 'earn-qr:claimed', { invoiceId: inv._id.toString() });
+  await notifySafe(actor.id, {
+    type: 'POINT_EARN',
+    title: 'Tích điểm thành công',
+    message: `Bạn nhận +${fmt(earn.points)} điểm từ hóa đơn ${inv.invoiceCode} (${fmt(inv.totalAmount)}đ). Số dư mới: ${fmt(earn.pointBalance)} điểm.`,
+    referenceType: 'POINT_TRANSACTION',
+    referenceId: earn.transaction._id,
+    referenceCode: earn.transaction.transactionCode,
+  });
+  await notifyTierChange(actor.id, earn.tierChange);
+  return { invoiceCode: inv.invoiceCode, amount: inv.totalAmount, points: earn.points, pointBalance: earn.pointBalance };
 }
 
 // ---------------- UC-20 Huỷ (PENDING) ----------------

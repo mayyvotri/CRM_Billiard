@@ -13,6 +13,9 @@ export const pointSummaryQuerySchema = z.object({
     .optional(),
 });
 
+// POST /me/points/claim: mã trong QR tích điểm ở quầy
+export const claimEarnQrSchema = z.object({ code: z.string({ error: 'Thiếu mã QR' }).regex(/^[A-Za-z0-9_-]{16,64}$/, 'Mã QR không hợp lệ') });
+
 // GET /me/points/transactions?page&limit&direction&month&q
 export const pointTransactionsQuerySchema = z.object({
   ...paginationQuery,

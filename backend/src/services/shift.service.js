@@ -75,7 +75,7 @@ export function findOpenShift(staffId, session = null) {
 export async function computeShiftSummary(shift) {
   const [paid, pending] = await Promise.all([
     Invoice.find({ shiftId: shift._id, status: { $in: PAID_STATUSES } }, { totalAmount: 1, refundedAmount: 1, paymentMethod: 1 }).lean(),
-    Invoice.find({ status: 'PENDING', $or: [{ shiftId: shift._id }, { staffId: { $in: shift.staffIds } }] }, { invoiceCode: 1, tableCode: 1, totalAmount: 1 }).lean(),
+    Invoice.find({ status: 'PENDING', earnQr: null, $or: [{ shiftId: shift._id }, { staffId: { $in: shift.staffIds } }] }, { invoiceCode: 1, tableCode: 1, totalAmount: 1 }).lean(),
   ]);
   const sum = { invoiceCount: paid.length, totalRevenue: 0, cash: 0, transfer: 0, card: 0, other: 0 };
   for (const inv of paid) {

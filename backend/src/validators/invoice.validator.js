@@ -37,6 +37,9 @@ const body = {
   note: z.string().trim().max(500, 'Ghi chú tối đa 500 ký tự'),
 };
 
+// Mã QR tích điểm: quầy chỉ nhập tổng tiền khách đã trả
+export const earnQrSchema = z.object({ amount: money('Số tiền') });
+
 export const createInvoiceSchema = z.object({ ...Object.fromEntries(Object.entries(body).map(([k, v]) => [k, v.optional()])), items: body.items.default([]) });
 export const updateInvoiceSchema = z
   .object(Object.fromEntries(Object.entries(body).map(([k, v]) => [k, v.optional()])))

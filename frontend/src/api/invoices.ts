@@ -67,3 +67,22 @@ export async function attachCustomer(id: string, input: { phone?: string; custom
   const { body } = await apiRequest<InvoiceSummary & { pointsEarned: number }>(`/invoices/${id}/attach-customer`, { method: 'POST', body: input, idempotencyKey })
   return body.data
 }
+
+// ---- Mã QR tích điểm (01/01/2027): quầy nhập số tiền, khách quét 1 lần để nhận điểm ----
+export type EarnQr = { invoiceId: string; invoiceCode: string; amount: number; points: number; code: string; expiresAt: string }
+
+/** POST /invoices/earn-qr. Lỗi 409: NO_CONFIG (quán chưa đặt quy tắc tích điểm) | ZERO_POINTS (số tiền quá nhỏ) */
+export async function createEarnQr(amount: number, idempotencyKey: string) {
+  const { body } = await apiRequest<EarnQr>('/invoices/earn-qr', { method: 'POST', body: { amount }, idempotencyKey })
+  return body.data
+}
+
+export async function getInvoice(id: string, signal?: AbortSignal) {
+  const { body } = await apiRequest<InvoiceDetail>(`/invoices/${id}`, { signal })
+  return body.data
+}
+
+export async function cancelInvoice(id: string, reason: string) {
+  const { body } = await apiRequest<InvoiceDetail>(`/invoices/${id}/cancel`, { method: 'POST', body: { reason } })
+  return body.data
+}

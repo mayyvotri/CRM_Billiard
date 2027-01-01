@@ -283,6 +283,37 @@ paths:
         '409': { description: NOT_ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   # ---------------- M23: duyệt điều chỉnh điểm (UC-30), quyền point.approve ----------------
+  /invoices/earn-qr:
+    post:
+      operationId: createEarnQr
+      summary: Quầy nhập số tiền, tạo mã QR tích điểm dùng 1 lần
+      description: |
+        Quyền `invoice.pay` (tài khoản quầy, chủ quán). Tạo hoá đơn PENDING kèm mã ngẫu nhiên (DB chỉ giữ sha256), hết hạn sau 5 phút.
+        Khách quét bằng `POST /me/points/claim` → hoá đơn PAID. Không ai quét → hoá đơn CANCELLED. Huỷ tay: `POST /invoices/{id}/cancel`.
+        Cả số tiền được tính điểm theo quy tắc đang hiệu lực.
+
+        409 `INVALID_STATE`, `details[0].reason`: `NO_CONFIG` (chưa đặt quy tắc tích điểm), `ZERO_POINTS` (số tiền quá nhỏ).
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 100 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount]
+              properties:
+                amount: { type: integer, minimum: 1, description: VND }
+      responses:
+        '201':
+          description: Đã tạo mã. `code` chỉ trả về ở lần này
+          content:
+            application/json:
+              example: { success: true, data: { invoiceId: 6740f1c2a9b3e5d4c2a10099, invoiceCode: HD-20270101-0001, amount: 150000, points: 15, code: q8Xb2mVt0Zr4KcYw7LhNsD1e, expiresAt: '2027-01-01T05:05:00.000Z' } }
+        '409': { description: Chưa có quy tắc tích điểm hoặc số tiền quá nhỏ }
+
   /points/adjustments:
     get:
       tags: [PointApprovals]

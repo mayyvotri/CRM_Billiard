@@ -300,6 +300,42 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /me/points/claim:
+    post:
+      tags: [Me]
+      operationId: claimEarnQr
+      summary: Khách quét mã QR tích điểm ở quầy (mã dùng 1 lần)
+      description: |
+        Quầy tạo mã bằng `POST /invoices/earn-qr` (xem `points.yaml`). QR là đường link `<CLIENT_URL>/#tich-diem?ma=<code>`;
+        gửi phần `code` lên đây. Trong 1 transaction: hoá đơn PENDING → PAID gắn khách đang đăng nhập + cộng điểm.
+        Màn quầy nhận sự kiện realtime `earn-qr:claimed { invoiceId }` và ẩn mã.
+
+        - 404 `NOT_FOUND`: mã sai hoặc của quán khác.
+        - 409 `INVALID_STATE`, `details[0].reason`: `ALREADY_CLAIMED` (`mine: true` = chính khách này đã quét),
+          `EARN_QR_EXPIRED` (hết hạn / quầy đã huỷ), `POINTS_LOCKED` (khách đang bị khoá tích điểm).
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 100 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, pattern: '^[A-Za-z0-9_-]{16,64}$' }
+      responses:
+        '200':
+          description: Đã cộng điểm
+          content:
+            application/json:
+              example: { success: true, data: { invoiceCode: HD-20270101-0001, amount: 150000, points: 15, pointBalance: 65 } }
+        '403': { description: Không phải khách hàng }
+        '404': { description: Mã không đúng hoặc của quán khác }
+        '409': { description: Mã đã dùng / hết hạn / khách bị khoá tích điểm }
+
   /me/redemptions:
     get:
       tags: [Me]

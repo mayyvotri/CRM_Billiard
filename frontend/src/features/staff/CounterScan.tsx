@@ -1,10 +1,15 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
 import { findRedemptionByCode, verifyRedemption } from '../../api/rewards'
 import type { AdminRedemption } from '../../api/rewards'
 import { findCustomerVoucherByCode, findCustomerVoucherByOtp, redeemCustomerVoucher, tableNote, VOUCHER_STATUS_LABEL } from '../../api/vouchers'
 import type { CustomerVoucherLookup } from '../../api/vouchers'
+import { cancelInvoice, createEarnQr, getInvoice } from '../../api/invoices'
+import type { EarnQr } from '../../api/invoices'
+import { earnQrUrl } from '../../api/me'
+import { QRCodeSVG } from 'qrcode.react'
+import { useRealtimeConnected, useSocketEvent } from '../../realtime/useSocketEvent'
 import { Icon } from '../../components/Icon'
 import CameraScanner from './CameraScanner'
 import AdminLayout from '../admin/AdminLayout'
@@ -20,7 +25,10 @@ import { Photo } from '../admin/adminUi'
 //   Voucher có "HĐ tối thiểu" → bắt buộc nhập số tiền hoá đơn (backend kiểm + tính tiền giảm).
 // - Mã nhận quà đang chờ → "Xác nhận trao quà" (POST /rewards/redemptions/{id}/verify).
 
+// - Tab "Tạo mã tích điểm" (mode="earn", 01/01/2027): nhập số tiền → mã QR, khách quét 1 lần để nhận điểm.
+
 type Props = {
+  mode?: 'scan' | 'earn'
   user: { fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null }
   onLogout: () => void
   onNavigate: (page: AdminPage) => void
@@ -53,7 +61,7 @@ function previewDiscount(v: Tpl, amount: number) {
   return Math.min(capped, amount)
 }
 
-export default function CounterScan({ user, onLogout, onNavigate }: Props) {
+export default function CounterScan({ mode = 'scan', user, onLogout, onNavigate }: Props) {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [found, setFound] = useState<Found | null>(null)
@@ -114,8 +122,27 @@ export default function CounterScan({ user, onLogout, onNavigate }: Props) {
   }
 
   return (
-    <AdminLayout page="counterScan" user={user} title="Quét QR / OTP" note="Xác nhận voucher và quà của khách" onNavigate={onNavigate} onLogout={onLogout}>
+    <AdminLayout page={mode === 'earn' ? 'earnQr' : 'counterScan'} user={user} title={mode === 'earn' ? 'Tạo mã tích điểm' : 'Quét QR / OTP'} note={mode === 'earn' ? 'Nhập số tiền, khách quét mã để nhận điểm' : 'Xác nhận voucher và quà của khách'} onNavigate={onNavigate} onLogout={onLogout}>
       <div className="flex w-full flex-col gap-space-lg pb-space-xl">
+        <nav aria-label="Việc ở quầy" className="flex w-full gap-1 rounded-2xl bg-surface-container-low p-1 sm:w-fit">
+          {(
+            [
+              ['earnQr', 'Tạo mã tích điểm', 'qr_code_2'],
+              ['counterScan', 'Quét mã khách', 'qr_code_scanner'],
+            ] as const
+          ).map(([p, label, icon]) => {
+            const on = (p === 'earnQr') === (mode === 'earn')
+            return (
+              <button key={p} type="button" aria-current={on ? 'page' : undefined} onClick={() => !on && onNavigate(p)} className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-space-md py-2 text-body-sm font-semibold whitespace-nowrap ${on ? 'bg-primary-container text-on-primary' : 'text-on-surface-variant hover:text-on-surface'}`}>
+                <Icon name={icon} size={18} />
+                {label}
+              </button>
+            )
+          })}
+        </nav>
+        {mode === 'earn' ? (
+          <EarnQrPanel onAuthFail={authFail} />
+        ) : (
         <div className="grid grid-cols-1 gap-space-lg lg:grid-cols-2">
           <section aria-label="Quét hoặc nhập mã" className="flex flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
             <CameraScanner key={scanKey} hint="Hướng camera vào mã QR trên điện thoại khách" fallback="hãy nhập mã bên dưới" disabled={busy} onResult={(text) => void lookup(text)} />
@@ -197,6 +224,7 @@ export default function CounterScan({ user, onLogout, onNavigate }: Props) {
             )}
           </section>
         </div>
+        )}
       </div>
     </AdminLayout>
   )
@@ -468,5 +496,192 @@ function RewardResult({ item, done, onDone, onAuthFail }: { item: AdminRedemptio
         )
       )}
     </article>
+  )
+}
+
+const EARN_QUICK = [50_000, 100_000, 200_000, 300_000, 500_000]
+
+/** Nhập số tiền → mã QR. Khách quét xong thì mã tự biến mất và hiện ai vừa nhận bao nhiêu điểm. */
+function EarnQrPanel({ onAuthFail }: { onAuthFail: (err: unknown) => boolean }) {
+  const [amountText, setAmountText] = useState('')
+  const [qr, setQr] = useState<EarnQr | null>(null)
+  const [done, setDone] = useState<{ amount: number; points: number; name: string | null } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [left, setLeft] = useState(0) // giây còn lại của mã
+  const keyRef = useRef<string | null>(null) // bấm lại khi mất mạng → không tạo 2 mã
+  const connected = useRealtimeConnected()
+  const amount = Number(amountText.replace(/\D/g, '') || '0')
+
+  // Khách đã quét: ẩn mã NGAY, tên khách và số điểm thật tải sau
+  const claimed = useCallback((q: EarnQr) => {
+    setQr(null)
+    setAmountText('')
+    setDone({ amount: q.amount, points: q.points, name: null })
+    getInvoice(q.invoiceId)
+      .then((inv) => setDone({ amount: inv.totalAmount, points: inv.earnedPoints, name: inv.customer?.fullName ?? null }))
+      .catch(() => {}) // đã báo thành công, chỉ thiếu tên khách
+  }, [])
+
+  useSocketEvent<{ invoiceId: string }>('earn-qr:claimed', (d) => {
+    if (qr && d.invoiceId === qr.invoiceId) claimed(qr)
+  })
+
+  // Dự phòng khi mất kết nối realtime: tự hỏi lại
+  useEffect(() => {
+    if (!qr) return
+    let alive = true
+    const check = () =>
+      getInvoice(qr.invoiceId)
+        .then((inv) => {
+          if (!alive) return
+          if (inv.status === 'PAID') claimed(qr)
+          else if (inv.status === 'CANCELLED') setQr(null)
+        })
+        .catch(() => {})
+    const t = setInterval(check, connected ? 15_000 : 3000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [qr, connected, claimed])
+
+  // Đếm ngược; hết giờ thì ẩn mã
+  useEffect(() => {
+    if (!qr) return
+    const t = setInterval(() => {
+      const s = Math.ceil((new Date(qr.expiresAt).getTime() - Date.now()) / 1000)
+      setLeft(Math.max(0, s))
+      if (s <= 0) {
+        setQr(null)
+        setError('Mã đã hết hạn vì chưa có ai quét. Bấm "Tạo mã QR" để tạo mã mới.')
+      }
+    }, 1000)
+    return () => clearInterval(t)
+  }, [qr])
+
+  async function create() {
+    if (!amount || busy) return
+    setBusy(true)
+    setError(null)
+    setDone(null)
+    keyRef.current ??= crypto.randomUUID()
+    try {
+      const made = await createEarnQr(amount, keyRef.current)
+      keyRef.current = null
+      setLeft(Math.ceil((new Date(made.expiresAt).getTime() - Date.now()) / 1000))
+      setQr(made)
+    } catch (err) {
+      if (onAuthFail(err)) return
+      const offline = !(err instanceof ApiError) || err.code === 'NETWORK_ERROR'
+      if (!offline) keyRef.current = null
+      setError(offline ? DEFAULT_ERROR : err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function cancel() {
+    if (!qr) return
+    setBusy(true)
+    setError(null)
+    try {
+      await cancelInvoice(qr.invoiceId, 'Quầy huỷ mã QR tích điểm')
+      setQr(null)
+    } catch (err) {
+      if (onAuthFail(err)) return
+      // Khách vừa quét xong trước khi kịp huỷ
+      const inv = await getInvoice(qr.invoiceId).catch(() => null)
+      if (inv?.status === 'PAID') claimed(qr)
+      else setError(err instanceof ApiError && err.code !== 'NETWORK_ERROR' ? err.message : DEFAULT_ERROR)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const alertBox = error && (
+    <p role="alert" className="rounded-xl bg-error-container/60 px-space-md py-2 text-body-sm text-on-error-container">
+      {error}
+    </p>
+  )
+
+  if (qr)
+    return (
+      <section aria-label="Mã QR tích điểm" className="mx-auto flex w-full max-w-md flex-col items-center gap-space-md rounded-2xl bg-surface-container-lowest p-space-lg text-center shadow-sm">
+        <div>
+          <p className="text-3xl font-bold text-on-surface">{fmtVnd(qr.amount)}</p>
+          <p className="text-body-semibold text-primary">+{fmtPoints(qr.points)} điểm</p>
+        </div>
+        <div className="rounded-2xl bg-white p-3" data-testid="earn-qr">
+          <QRCodeSVG value={earnQrUrl(qr.code)} size={248} level="M" marginSize={1} title="Mã QR tích điểm" className="h-auto w-full max-w-[248px]" />
+        </div>
+        <p className="text-body-sm text-on-surface">Khách mở ứng dụng, bấm "Quét mã" rồi đưa camera vào mã này.</p>
+        <p role="timer" className="text-body-sm text-on-surface-variant">
+          Dùng được 1 lần, còn {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
+        </p>
+        {alertBox}
+        <button type="button" onClick={() => void cancel()} disabled={busy} className="h-11 w-full cursor-pointer rounded-xl bg-surface-container-high text-body-sm font-semibold text-on-surface hover:bg-surface-container-highest disabled:opacity-50">
+          Huỷ mã, nhập lại số tiền
+        </button>
+      </section>
+    )
+
+  return (
+    <section aria-label="Nhập số tiền" className="mx-auto flex w-full max-w-md flex-col gap-space-md rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
+      {done && (
+        <div role="status" className="animate-slide-down flex items-center gap-space-md rounded-2xl bg-emerald-500/15 p-space-md text-body-sm text-on-surface">
+          <Icon name="task_alt" size={28} className="shrink-0 text-emerald-400" />
+          <span>
+            <strong>{done.name ?? 'Khách'}</strong> đã nhận <strong>+{fmtPoints(done.points)} điểm</strong> cho {fmtVnd(done.amount)}. Mã đã hết hiệu lực.
+          </span>
+        </div>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void create()
+        }}
+        className="flex flex-col gap-space-md"
+      >
+        <label htmlFor="earn-amount" className="text-body-sm font-semibold text-on-surface">
+          Số tiền khách đã trả (đồng)
+        </label>
+        <input
+          id="earn-amount"
+          inputMode="numeric"
+          autoComplete="off"
+          value={amountText}
+          onChange={(e) => {
+            const n = Number(e.target.value.replace(/\D/g, '').slice(0, 9) || '0')
+            setAmountText(n ? fmtPoints(n) : '')
+            setError(null)
+            keyRef.current = null
+          }}
+          placeholder="VD: 150.000"
+          className="h-14 w-full rounded-xl border border-white/10 bg-surface-container-low px-space-md text-2xl font-bold text-on-surface placeholder:text-body-regular placeholder:font-normal placeholder:text-on-surface-variant focus:border-primary/60 focus:ring-1 focus:ring-primary focus:outline-none"
+        />
+        <div className="flex flex-wrap gap-2">
+          {EARN_QUICK.map((v) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => {
+                setAmountText(fmtPoints(v))
+                setError(null)
+                keyRef.current = null
+              }}
+              className="cursor-pointer rounded-lg bg-surface-container-low px-3 py-1.5 text-body-sm text-on-surface-variant hover:bg-surface-container hover:text-on-surface"
+            >
+              {fmtVnd(v)}
+            </button>
+          ))}
+        </div>
+        {alertBox}
+        <button type="submit" disabled={!amount || busy} className="flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary-container text-body-semibold text-on-primary hover:bg-primary disabled:cursor-not-allowed disabled:opacity-50">
+          <Icon name="qr_code_2" size={22} />
+          {busy ? 'Đang tạo…' : 'Tạo mã QR'}
+        </button>
+      </form>
+    </section>
   )
 }

@@ -110,7 +110,16 @@ export default {
       );
       await Invoice.updateOne({ _id: doc._id }, { $set: { status: 'PARTIALLY_REFUNDED', refundedAmount: amount } });
     }
-    return { 'ca làm việc': DAYS * 2, 'hóa đơn': invoices.length, 'hoàn tiền': withTable.length };
+    // Mã QR tích điểm: 1 mã khách đã quét, 1 mã hết hạn không ai quét (đã huỷ)
+    const qrItem = [{ name: 'Tổng tiền tại quầy', category: 'TABLE_POCKET', quantity: 1, unitPrice: 150_000, lineAmount: 150_000 }];
+    const qrBase = { source: 'MANUAL', items: qrItem, subtotal: 150_000, totalAmount: 150_000, eligibleAmount: 150_000 };
+    const qrAt = (min) => new Date(now - min * 60_000);
+    for (const inv of [
+      { ...qrBase, invoiceCode: `${DEMO_PREFIX}HD-QR1`, customerId: refs.customers.KH900001, status: 'PAID', paidAt: qrAt(30), paidAmount: 150_000, earnQr: { tokenHash: 'demo-qr-1', expiresAt: qrAt(27) } },
+      { ...qrBase, invoiceCode: `${DEMO_PREFIX}HD-QR2`, customerId: null, status: 'CANCELLED', cancelledAt: qrAt(50), cancelReason: 'Mã QR tích điểm hết hạn', earnQr: { tokenHash: 'demo-qr-2', expiresAt: qrAt(50) } },
+    ])
+      await Invoice.findOneAndUpdate({ invoiceCode: inv.invoiceCode }, { $set: inv }, UPSERT);
+    return { 'ca làm việc': DAYS * 2, 'hóa đơn': invoices.length + 2, 'hoàn tiền': withTable.length };
   },
 
   async reset() {

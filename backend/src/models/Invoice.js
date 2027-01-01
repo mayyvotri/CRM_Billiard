@@ -41,6 +41,10 @@ const appliedVoucherSchema = new mongoose.Schema(
   { _id: false },
 );
 
+// Mã QR tích điểm (01/01/2027): quầy nhập số tiền → hoá đơn PENDING kèm mã dùng 1 lần; khách quét → PAID + cộng điểm.
+// Chỉ lưu sha256 của mã, không lưu mã gốc.
+const earnQrSchema = new mongoose.Schema({ tokenHash: { type: String, required: true }, expiresAt: { type: Date, required: true } }, { _id: false });
+
 const invoiceSchema = new mongoose.Schema(
   {
     invoiceCode: { type: String, required: true }, // HD-YYYYMMDD-#### (F-28)
@@ -73,6 +77,7 @@ const invoiceSchema = new mongoose.Schema(
     note: { type: String, default: '' },
     attachedCustomerBy: ref('User'),
     attachedCustomerAt: { type: Date, default: null },
+    earnQr: { type: earnQrSchema, default: null },
     pointConfigSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
     shiftId: ref('Shift'),
     createdBy: ref('User'),
@@ -91,6 +96,7 @@ invoiceSchema.index(
   { source: 1, externalInvoiceId: 1 },
   { unique: true, partialFilterExpression: { source: 'INTEGRATION', externalInvoiceId: { $type: 'string' } } },
 );
+invoiceSchema.index({ 'earnQr.tokenHash': 1 }, { unique: true, partialFilterExpression: { 'earnQr.tokenHash': { $type: 'string' } } });
 invoiceSchema.index({ status: 1, paidAt: -1 });
 invoiceSchema.index({ customerId: 1, paidAt: -1 });
 invoiceSchema.index({ shiftId: 1 });

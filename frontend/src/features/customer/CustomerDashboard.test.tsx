@@ -1,9 +1,10 @@
 import type { ComponentProps } from 'react'
-import { render, screen, within, cleanup } from '@testing-library/react'
+import { act, render, screen, within, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../../test/setup'
+import { earnQrUrl, keepEarnCode, readEarnCode } from '../../api/me'
 import CustomerDashboard from './CustomerDashboard'
 
 const URL = '/api/v1/me/dashboard'
@@ -238,6 +239,33 @@ describe('CustomerDashboard (GET /me/dashboard, §9.4)', () => {
     // Chuông thông báo đã hoạt động (M14): không còn "Sắp ra mắt"
     expect(screen.getByRole('button', { name: 'Thông báo' })).not.toHaveAttribute('aria-disabled')
     expect(screen.getByRole('contentinfo')).toHaveTextContent(`Điểm Hẹn CRM © ${new Date().getFullYear()}`)
+  })
+
+  it('mở app bằng mã QR tích điểm → tự cộng điểm 1 lần, báo số điểm; mã đã dùng → báo lỗi', async () => {
+    let calls = 0
+    server.use(
+      http.get(URL, () => ok()),
+      http.post('/api/v1/me/points/claim', async ({ request }) => {
+        calls += 1
+        const { code } = (await request.json()) as { code: string }
+        return code.startsWith('used')
+          ? HttpResponse.json({ success: false, error: { code: 'INVALID_STATE', message: 'Mã QR này đã được dùng' } }, { status: 409 })
+          : HttpResponse.json({ success: true, data: { invoiceCode: 'HD-1', amount: 150000, points: 15, pointBalance: 65 } })
+      }),
+    )
+    keepEarnCode('abcdefghijklmnopqrstuvwx')
+    const { user, onNavigate } = renderDashboard()
+    const dialog = await screen.findByRole('dialog', { name: 'Đã nhận điểm' })
+    expect(dialog).toHaveTextContent('+15 điểm')
+    expect(dialog).toHaveTextContent('65 điểm')
+    expect(calls).toBe(1)
+    await user.click(within(dialog).getByRole('button', { name: 'Đổi quà' }))
+    expect(onNavigate).toHaveBeenCalledWith('rewards')
+
+    act(() => keepEarnCode('usedefghijklmnopqrstuvwx'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Mã QR này đã được dùng')
+    expect(readEarnCode(earnQrUrl('abcdefghijklmnopqrstuvwx'))).toBe('abcdefghijklmnopqrstuvwx')
+    expect(readEarnCode('PKT20-7KQ2MX')).toBeNull()
   })
 
   it('"Đặt bàn" (menu chính + menu di động) → popup "Sắp ra mắt"; đóng bằng "Đã hiểu", nút X, Esc; không chuyển màn', async () => {

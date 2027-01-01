@@ -12,7 +12,8 @@ import { authorize } from '../middlewares/authorize.js';
 import { changePasswordSchema } from '../validators/auth.validator.js';
 import { myStoreParamsSchema, myStoreSchema } from '../validators/store.validator.js';
 import { myRedemptionsQuerySchema } from '../validators/reward.validator.js';
-import { pointSummaryQuerySchema, pointTransactionsQuerySchema } from '../validators/me.validator.js';
+import { idempotency } from '../middlewares/idempotency.js';
+import { claimEarnQrSchema, pointSummaryQuerySchema, pointTransactionsQuerySchema } from '../validators/me.validator.js';
 
 // Nhóm /me: dữ liệu của chính người đăng nhập.
 // Customer không có permission (§3.1): service kiểm tra role + customerId trong JWT.
@@ -33,6 +34,9 @@ router.get(
   validate({ query: pointTransactionsQuerySchema }),
   asyncHandler(meController.listPointTransactions),
 );
+
+// Khách quét mã QR tích điểm ở quầy (mã dùng 1 lần)
+router.post('/points/claim', authenticate, validate({ body: claimEarnQrSchema }), idempotency(), asyncHandler(meController.claimEarnQr));
 
 // Quà của tôi (M13): lượt đổi quà của chính khách
 router.get(

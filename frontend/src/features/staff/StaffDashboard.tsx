@@ -277,6 +277,10 @@ export default function StaffDashboard({ user, onLogout, onNavigate = () => {}, 
             Mở bàn
             <kbd className="rounded bg-white/10 px-1.5 py-0.5 text-caption text-on-surface-variant">F2</kbd>
           </button>
+          <button type="button" onClick={() => onNavigate('earnQr')} className="flex cursor-pointer items-center gap-2 rounded-xl bg-primary-container px-4 py-2.5 text-body-sm font-semibold text-on-primary hover:bg-primary">
+            <Icon name="qr_code_2" size={18} />
+            Tạo mã tích điểm
+          </button>
           <button type="button" onClick={() => onNavigate('counterScan')} className="flex cursor-pointer items-center gap-2 rounded-xl bg-primary-container px-4 py-2.5 text-body-sm font-semibold text-on-primary hover:bg-primary">
             <Icon name="qr_code_scanner" size={18} />
             Quét QR

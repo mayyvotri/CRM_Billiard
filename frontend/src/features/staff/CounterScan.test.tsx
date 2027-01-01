@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../../test/setup'
+import { setRealtimeForTest } from '../../realtime/socket'
 import CounterScan from './CounterScan'
 
 // Camera giả: lưu callback đọc mã để test "quét" được 1 mã QR
@@ -221,5 +222,62 @@ describe('CounterScan – Quét QR / OTP tại quầy', () => {
     renderPage()
     const menu = screen.getByRole('complementary', { name: 'Menu nhân viên' })
     expect(within(menu).getByRole('button', { name: 'Quét QR / OTP' })).toHaveAttribute('aria-current', 'page')
+  })
+})
+
+describe('Tạo mã tích điểm (mode="earn")', () => {
+  const made = (x: Record<string, unknown> = {}) => ({ invoiceId: 'i1', invoiceCode: 'HD-1', amount: 150000, points: 15, code: 'abcdefghijklmnopqrstuvwx', expiresAt: new Date(Date.now() + 300_000).toISOString(), ...x })
+  const paid = { id: 'i1', status: 'PAID', totalAmount: 150000, earnedPoints: 15, customer: { id: 'c1', customerCode: 'KH1', fullName: 'Trần Văn Khách', phone: '' } }
+
+  it('nhập số tiền → hiện mã QR; khách quét xong mã tự biến mất, báo ai nhận bao nhiêu điểm', async () => {
+    const handlers = new Map<string, Set<(d: unknown) => void>>()
+    setRealtimeForTest({
+      connected: true,
+      on: (e: string, fn: (d: never) => void) => handlers.set(e, (handlers.get(e) ?? new Set()).add(fn as (d: unknown) => void)),
+      off: (e: string, fn: (d: never) => void) => handlers.get(e)?.delete(fn as (d: unknown) => void),
+    })
+    try {
+      let body: unknown
+      server.use(
+        http.post('/api/v1/invoices/earn-qr', async ({ request }) => {
+          body = await request.json()
+          return ok(made())
+        }),
+        http.get('/api/v1/invoices/i1', () => ok(paid)),
+      )
+      const user = userEvent.setup()
+      render(<CounterScan mode="earn" user={STAFF} onLogout={vi.fn()} onNavigate={vi.fn()} />)
+      await user.type(screen.getByLabelText(/Số tiền khách đã trả/), '150000')
+      await user.click(screen.getByRole('button', { name: 'Tạo mã QR' }))
+      expect(await screen.findByTestId('earn-qr')).toBeInTheDocument()
+      expect(body).toEqual({ amount: 150000 })
+      expect(screen.getByText('+15 điểm')).toBeInTheDocument()
+
+      act(() => handlers.get('earn-qr:claimed')?.forEach((fn) => fn({ invoiceId: 'khac' })))
+      expect(screen.getByTestId('earn-qr')).toBeInTheDocument()
+      act(() => handlers.get('earn-qr:claimed')?.forEach((fn) => fn({ invoiceId: 'i1' })))
+      expect(screen.queryByTestId('earn-qr')).not.toBeInTheDocument()
+      await waitFor(() => expect(screen.getByText('Trần Văn Khách')).toBeInTheDocument())
+      expect(screen.getByLabelText(/Số tiền khách đã trả/)).toHaveValue('')
+    } finally {
+      setRealtimeForTest(null)
+    }
+  })
+
+  it('chưa đặt quy tắc tích điểm → báo lý do; huỷ mã thì quay lại ô nhập, giữ số tiền', async () => {
+    let noRule = true
+    server.use(
+      http.post('/api/v1/invoices/earn-qr', () => (noRule ? err(409, 'INVALID_STATE', 'Quán chưa đặt quy tắc tích điểm.') : ok(made()))),
+      http.post('/api/v1/invoices/i1/cancel', () => ok({ id: 'i1', status: 'CANCELLED' })),
+    )
+    const user = userEvent.setup()
+    render(<CounterScan mode="earn" user={STAFF} onLogout={vi.fn()} onNavigate={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: '200.000đ' }))
+    await user.click(screen.getByRole('button', { name: 'Tạo mã QR' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Quán chưa đặt quy tắc tích điểm.')
+    noRule = false
+    await user.click(screen.getByRole('button', { name: 'Tạo mã QR' }))
+    await user.click(await screen.findByRole('button', { name: 'Huỷ mã, nhập lại số tiền' }))
+    expect(await screen.findByLabelText(/Số tiền khách đã trả/)).toHaveValue('200.000')
   })
 })

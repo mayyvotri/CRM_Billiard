@@ -110,3 +110,41 @@ export async function listMyPointTransactions(query: PointTransactionsQuery = {}
   )
   return { items: body.data, meta: body.meta as PointTransactionsMeta }
 }
+
+// ---- Quét mã QR tích điểm ở quầy (01/01/2027) ----
+export type EarnClaim = { invoiceCode: string; amount: number; points: number; pointBalance: number }
+
+/** POST /me/points/claim: mã dùng 1 lần. Lỗi 404 (mã sai / của quán khác), 409 ALREADY_CLAIMED | EARN_QR_EXPIRED | POINTS_LOCKED */
+export async function claimEarnQr(code: string, idempotencyKey: string) {
+  const { body } = await apiRequest<EarnClaim>('/me/points/claim', { method: 'POST', body: { code }, idempotencyKey })
+  return body.data
+}
+
+// Mã QR là 1 đường link: quét bằng nút "Quét mã" trong ứng dụng hoặc bằng camera điện thoại đều được.
+// Mã nằm sau dấu # nên không gửi lên máy chủ khi mở link.
+const EARN_PREFIX = '#tich-diem?ma='
+const EARN_KEY = 'earnCode'
+export const earnQrUrl = (code: string) => `${window.location.origin}/${EARN_PREFIX}${code}`
+export function readEarnCode(text: string) {
+  const at = text.indexOf(EARN_PREFIX)
+  const code = at < 0 ? '' : text.slice(at + EARN_PREFIX.length)
+  return /^[A-Za-z0-9_-]{16,64}$/.test(code) ? code : null
+}
+/** Mở app bằng link trong mã QR: giữ mã lại tới khi khách đăng nhập xong (CustomerLayout lấy ra dùng 1 lần) */
+export function keepEarnCode(code: string) {
+  try {
+    sessionStorage.setItem(EARN_KEY, code)
+  } catch {
+    // trình duyệt chặn lưu trữ → khách quét lại trong ứng dụng
+  }
+  window.dispatchEvent(new Event('earn-code'))
+}
+export function takeEarnCode() {
+  try {
+    const code = sessionStorage.getItem(EARN_KEY)
+    sessionStorage.removeItem(EARN_KEY)
+    return code
+  } catch {
+    return null
+  }
+}

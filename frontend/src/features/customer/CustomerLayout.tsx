@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { AuthUser } from '../../api/auth'
-import { getSavedSession } from '../../api/client'
-import type { MyCustomer } from '../../api/me'
+import { ApiError, getSavedSession } from '../../api/client'
+import { claimEarnQr, readEarnCode, takeEarnCode } from '../../api/me'
+import type { EarnClaim, MyCustomer } from '../../api/me'
 import { listMyStores } from '../../api/stores'
 import { Icon } from '../../components/Icon'
 import MobileTabs from '../../components/MobileTabs'
-import { COMING_SOON, fmtPoints, greeting } from './format'
+import CameraScanner from '../staff/CameraScanner'
+import { COMING_SOON, DEFAULT_ERROR, fmtPoints, greeting } from './format'
 import AccountMenu from './AccountMenu'
 import NotificationBell from './NotificationBell'
 import CustomerRail from './CustomerRail'
@@ -46,6 +48,17 @@ export default function CustomerLayout({ page, customer, onNavigate, onLogout, c
   }, [])
   // Popup "Sắp ra mắt" cho mục menu chưa làm (vd "Đặt bàn"): lưu tên tính năng đang mở
   const [comingSoon, setComingSoon] = useState<string | null>(null)
+  // Quét mã QR tích điểm ở quầy: null = đóng; code có sẵn khi khách mở app bằng link trong mã
+  const [earn, setEarn] = useState<{ code: string | null } | null>(null)
+  useEffect(() => {
+    const open = () => {
+      const code = takeEarnCode()
+      if (code) setEarn({ code })
+    }
+    open()
+    window.addEventListener('earn-code', open)
+    return () => window.removeEventListener('earn-code', open)
+  }, [])
   return (
     <div className="cust-theme flex min-h-screen pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-body-regular text-on-surface antialiased">
       <LiquidBackground />
@@ -69,6 +82,7 @@ export default function CustomerLayout({ page, customer, onNavigate, onLogout, c
         onNavigate={onNavigate}
         onLogout={onLogout}
         onComingSoon={setComingSoon}
+        onScan={() => setEarn({ code: null })}
         brand={brand}
       />
       <main className="animate-page-in mx-auto w-full max-w-[1360px] flex-1 px-space-md py-space-lg lg:px-space-lg">{children}</main>
@@ -80,9 +94,10 @@ export default function CustomerLayout({ page, customer, onNavigate, onLogout, c
           { label: 'Ví điểm', icon: 'account_balance_wallet', active: page === 'wallet', leaves: true, onSelect: () => onNavigate('wallet') },
           { label: 'Voucher', icon: 'confirmation_number', active: page === 'vouchers', main: true, leaves: true, onSelect: () => onNavigate('vouchers') },
           { label: 'Đổi quà', icon: 'redeem', active: page === 'rewards', leaves: true, onSelect: () => onNavigate('rewards') },
-          { label: 'Đặt bàn', icon: 'table_restaurant', onSelect: () => setComingSoon('Đặt bàn') },
+          { label: 'Quét mã', icon: 'qr_code_scanner', onSelect: () => setEarn({ code: null }) },
         ]}
       />
+      {earn && <EarnScanModal key={earn.code ?? 'scan'} code={earn.code} onClose={() => setEarn(null)} onNavigate={onNavigate} />}
       {comingSoon && <ComingSoonModal feature={comingSoon} onClose={() => setComingSoon(null)} />}
     </div>
   )
@@ -114,6 +129,7 @@ function Header({
   onNavigate,
   onLogout,
   onComingSoon,
+  onScan,
   brand,
 }: {
   page: CustomerPage
@@ -122,6 +138,7 @@ function Header({
   onNavigate: (page: CustomerPage) => void
   onLogout: () => void
   onComingSoon: (feature: string) => void
+  onScan: () => void
 }) {
   // Ảnh đại diện: lấy từ thông tin đăng nhập đã lưu (Hồ sơ cá nhân cập nhật lại khi đổi ảnh)
   const avatarUrl = getSavedSession<AuthUser>()?.user?.avatarUrl ?? null
@@ -148,6 +165,11 @@ function Header({
         <HeaderBilliards />
 
         <div className="flex shrink-0 items-center gap-space-sm">
+          {/* Điện thoại: nút "Quét mã" nằm ở thanh nút dưới màn hình */}
+          <button type="button" onClick={onScan} className="hidden h-10 cursor-pointer items-center gap-2 rounded-lg bg-primary-container px-space-md text-body-sm font-semibold whitespace-nowrap text-on-primary hover:bg-primary lg:flex">
+            <Icon name="qr_code_scanner" size={18} />
+            Quét mã tích điểm
+          </button>
           {/* Nhiều quán: chọn / tham gia quán (ẩn khi hệ thống chỉ có 1 quán) */}
           <StoreSwitcher />
           <NotificationBell onNavigate={onNavigate} />
@@ -357,6 +379,114 @@ export function ComingSoonModal({ feature, title = 'Sắp ra mắt!', onClose }:
         >
           Đã hiểu
         </button>
+      </div>
+    </div>
+  )
+}
+
+// Quét mã QR tích điểm ở quầy: quét xong cộng điểm ngay, mỗi mã dùng đúng 1 lần
+function EarnScanModal({ code, onClose, onNavigate }: { code: string | null; onClose: () => void; onNavigate: (page: CustomerPage) => void }) {
+  const [busy, setBusy] = useState(!!code)
+  const [done, setDone] = useState<EarnClaim | null>(null)
+  const [error, setError] = useState<{ message: string; retry?: string } | null>(null)
+  const [scanKey, setScanKey] = useState(0)
+  const keys = useRef(new Map<string, string>()) // gửi lại cùng mã khi mất mạng → cùng Idempotency-Key
+
+  async function claim(c: string) {
+    setBusy(true)
+    setError(null)
+    if (!keys.current.has(c)) keys.current.set(c, crypto.randomUUID())
+    try {
+      setDone(await claimEarnQr(c, keys.current.get(c)!))
+    } catch (err) {
+      if (err instanceof ApiError && err.code !== 'NETWORK_ERROR') setError({ message: err.message })
+      else setError({ message: DEFAULT_ERROR, retry: c })
+    } finally {
+      setBusy(false)
+    }
+  }
+  // Mở bằng link trong mã QR: cộng điểm ngay (ref chặn chạy 2 lần)
+  const started = useRef(false)
+  useEffect(() => {
+    if (!code || started.current) return
+    started.current = true
+    void claim(code)
+  })
+  const scanned = (text: string) => {
+    const c = readEarnCode(text.trim())
+    if (c) void claim(c)
+    else setError({ message: 'Đây không phải mã tích điểm của quầy.' })
+  }
+  const close = () => {
+    onClose()
+    if (done) window.dispatchEvent(new Event('points-changed')) // số điểm mới hiện ở mọi chỗ
+  }
+  const closeRef = useRef(close)
+  useEffect(() => {
+    closeRef.current = close
+  })
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  const go = (page: CustomerPage) => {
+    close()
+    onNavigate(page)
+  }
+  const btn = 'h-11 flex-1 cursor-pointer rounded-xl text-body-sm font-semibold'
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-space-md backdrop-blur-sm" onClick={close}>
+      <div role="dialog" aria-modal="true" aria-label={done ? 'Đã nhận điểm' : 'Quét mã tích điểm'} onClick={(e) => e.stopPropagation()} className="animate-dialog-in flex max-h-full w-full max-w-sm flex-col gap-space-md overflow-y-auto rounded-2xl bg-surface-container-lowest p-space-lg shadow-xl">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-headline-sm text-on-surface">{done ? 'Đã nhận điểm' : 'Quét mã tích điểm'}</h2>
+          <button type="button" onClick={close} aria-label="Đóng" className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-low">
+            <Icon name="close" size={20} />
+          </button>
+        </div>
+        {done ? (
+          <>
+            <div role="status" className="flex flex-col items-center gap-1 text-center">
+              <Icon name="task_alt" size={44} className="text-emerald-400" />
+              <p className="text-4xl font-bold text-on-surface">+{fmtPoints(done.points)} điểm</p>
+              <p className="text-body-sm text-on-surface-variant">
+                Hoá đơn {fmtPoints(done.amount)}đ. Bạn đang có <strong className="text-on-surface">{fmtPoints(done.pointBalance)} điểm</strong>.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => go('vouchers')} className={`${btn} bg-surface-container-high text-on-surface hover:bg-surface-container-highest`}>
+                Đổi voucher
+              </button>
+              <button type="button" onClick={() => go('rewards')} className={`${btn} bg-primary-container text-on-primary hover:bg-primary`}>
+                Đổi quà
+              </button>
+            </div>
+          </>
+        ) : busy ? (
+          <p role="status" className="py-space-xl text-center text-body-regular text-on-surface-variant">
+            Đang cộng điểm…
+          </p>
+        ) : error ? (
+          <>
+            <p role="alert" className="rounded-xl bg-error-container/60 px-space-md py-space-sm text-body-sm text-on-error-container">
+              {error.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                if (error.retry) return void claim(error.retry)
+                setError(null)
+                setScanKey((k) => k + 1)
+              }}
+              className={`${btn} flex-none bg-primary-container text-on-primary hover:bg-primary`}
+            >
+              {error.retry ? 'Thử lại' : 'Quét mã khác'}
+            </button>
+          </>
+        ) : (
+          <CameraScanner key={scanKey} autoStart hint="Hướng camera vào mã QR trên màn hình quầy" fallback="hãy quét bằng ứng dụng Camera của điện thoại" onResult={scanned} />
+        )}
       </div>
     </div>
   )

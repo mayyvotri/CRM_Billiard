@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useState, useTransition } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useState, useTransition } from 'react'
 import { readLoginInvite, restoreSession } from './api/auth'
 import type { AuthUser, LoginInvite } from './api/auth'
+import { keepEarnCode, readEarnCode } from './api/me'
 import { clearTokens, getSavedSession, isAccessTokenFresh, LAST_VIEW_KEY, updateSavedUser } from './api/client'
 import { disconnectRealtime } from './realtime/socket'
 import type { AdminPage } from './features/admin/AdminLayout'
@@ -115,6 +116,9 @@ function initialView(): View {
   // Quét mã QR quản lý đưa → luôn mở Đăng nhập (kể cả máy đang có phiên của người khác; phiên đó chỉ bị thay khi đăng nhập xong)
   const invite = readLoginInvite()
   if (invite) return { name: 'login', invite }
+  // Mở từ mã QR tích điểm ở quầy: giữ mã, khách đăng nhập xong thì cộng điểm
+  const earn = readEarnCode(window.location.hash)
+  if (earn) keepEarnCode(earn)
   const saved = getSavedSession<AuthUser>()
   if (!saved) return { name: 'login' }
   if (saved.user && isAccessTokenFresh()) return restoredView(saved.user)
@@ -154,8 +158,14 @@ export default function App() {
   // Mã QR đăng nhập nhân viên: đọc xong thì xoá khỏi thanh địa chỉ / lịch sử. App đang mở sẵn mà link đổi phần # → mở lại Đăng nhập
   useEffect(() => {
     const clear = () => window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
-    if (readLoginInvite()) clear()
+    if (readLoginInvite() || readEarnCode(window.location.hash)) clear()
     const onHash = () => {
+      const earn = readEarnCode(window.location.hash)
+      if (earn) {
+        clear()
+        keepEarnCode(earn)
+        return
+      }
       const invite = readLoginInvite()
       if (!invite) return
       clear()
@@ -163,6 +173,14 @@ export default function App() {
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  // Khách vừa nhận điểm bằng mã QR → dựng lại màn đang mở để số điểm mới hiện ở mọi chỗ
+  const [pointsKey, setPointsKey] = useState(0)
+  useEffect(() => {
+    const bump = () => setPointsKey((k) => k + 1)
+    window.addEventListener('points-changed', bump)
+    return () => window.removeEventListener('points-changed', bump)
   }, [])
 
   // Ghi nhớ màn đang mở (bỏ user và thông báo tạm) để F5 quay lại đúng chỗ
@@ -206,7 +224,7 @@ export default function App() {
   return (
     <AdminNavContext.Provider value={adminNav}>
       {switching && <div role="progressbar" aria-label="Đang mở màn" className="animate-pulse fixed top-[env(safe-area-inset-top)] right-0 left-0 z-[200] h-0.5 bg-gradient-to-r from-red-600 via-amber-400 to-red-600" />}
-      <Suspense fallback={<ScreenLoading />}>{renderView()}</Suspense>
+      <Suspense fallback={<ScreenLoading />}><Fragment key={pointsKey}>{renderView()}</Fragment></Suspense>
     </AdminNavContext.Provider>
   )
 
@@ -326,6 +344,7 @@ export default function App() {
       // M29: Boss quản lý danh mục; Staff trao quà (reward.verify)
       if (view.page === 'rewards') return <RewardManager user={user} onLogout={goLogin} onNavigate={navigate} />
       // Quét QR / nhập OTP tại quầy: voucher (xác nhận đã dùng) + mã nhận quà RED-… (trao quà) – Boss & Staff
+      if (view.page === 'earnQr') return <CounterScan mode="earn" user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'counterScan') return <CounterScan user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'points')
         return <PointLedger user={user} onLogout={goLogin} onNavigate={navigate} onOpenCustomer={(customerId) => setView({ name: 'customerDetail', user, customerId })} />

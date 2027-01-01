@@ -12,6 +12,9 @@ export async function list(req, res) {
 export async function create(req, res) {
   return sendSuccess(res, await invoiceService.createInvoice(req.validated.body, ctx(req)), { status: 201 });
 }
+export async function createEarnQr(req, res) {
+  return sendSuccess(res, await invoiceService.createEarnQr(req.validated.body, ctx(req)), { status: 201 });
+}
 export async function detail(req, res) {
   return sendSuccess(res, await invoiceService.getInvoice(id(req), req.user));
 }

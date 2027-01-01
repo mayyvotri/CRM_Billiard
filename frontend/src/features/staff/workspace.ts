@@ -10,7 +10,7 @@ import type { AdminPage } from '../admin/AdminLayout'
 export type Workspace = 'counter' | 'employee'
 
 const PAGES: Record<Workspace, AdminPage[]> = {
-  counter: ['staffDashboard', 'counterScan', 'customers', 'rewards', 'points'],
+  counter: ['staffDashboard', 'counterScan', 'earnQr', 'customers', 'rewards', 'points'],
   employee: ['employeeDashboard', 'myAttendance', 'mySchedule', 'shiftSignup', 'myTasks', 'myPay'],
 }
 const HOME: Record<Workspace, AdminPage> = { counter: 'staffDashboard', employee: 'employeeDashboard' }

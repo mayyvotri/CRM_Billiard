@@ -15,7 +15,8 @@ function cameraError(err: unknown, fallback: string) {
 }
 
 // hint: câu hướng dẫn khi chưa bật camera; fallback: gợi ý khi không dùng được camera
-export default function CameraScanner({ disabled = false, hint, fallback, onResult }: { disabled?: boolean; hint: string; fallback: string; onResult: (text: string) => void }) {
+// autoStart: mở khung là bật camera luôn (khách vừa bấm "Quét mã")
+export default function CameraScanner({ disabled = false, autoStart = false, hint, fallback, onResult }: { disabled?: boolean; autoStart?: boolean; hint: string; fallback: string; onResult: (text: string) => void }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const scannerRef = useRef<Scanner | null>(null)
   const onResultRef = useRef(onResult)
@@ -60,6 +61,10 @@ export default function CameraScanner({ disabled = false, hint, fallback, onResu
       setError(cameraError(err, fallback))
     }
   }
+  const startRef = useRef(start)
+  useEffect(() => {
+    if (autoStart) void startRef.current()
+  }, [autoStart])
   const stop = () => {
     scannerRef.current?.stop()
     setState('idle')
