@@ -213,9 +213,9 @@ async function monthOfUser(userId, month, rates, profile, now, bonuses = null, o
       continue;
     }
     if (a.status !== 'CLOSED') {
-      const closing = awaitsClose(a); // ca tới hết khách: chờ quản lý chốt giờ, không cần sửa công
+      const closing = awaitsClose(a); // ca tới hết khách: chờ quản lý duyệt giờ ra, không cần sửa công
       pending[closing ? 'closing' : 'missingOut'] += 1;
-      items.push({ id: String(a._id), workDate: a.workDate, shiftName: a.shiftName ?? null, checkInAt: iso(a.checkInAt), checkOutAt: null, status: 'MISSING_OUT', minutes: 0, dayMinutes: 0, nightMinutes: 0, dayRate: null, nightRate: null, amount: 0, overtime: null, parts: [], overtimeApproved: false, fix: null, note: closing ? 'Chờ quản lý chốt giờ tan ca: chưa tính' : 'Quên tan ca: chưa tính, chờ duyệt sửa công' });
+      items.push({ id: String(a._id), workDate: a.workDate, shiftName: a.shiftName ?? null, checkInAt: iso(a.checkInAt), checkOutAt: null, status: 'MISSING_OUT', minutes: 0, dayMinutes: 0, nightMinutes: 0, dayRate: null, nightRate: null, amount: 0, overtime: null, parts: [], overtimeApproved: false, fix: null, note: closing ? 'Chờ quản lý duyệt giờ ra: chưa tính' : 'Quên tan ca: chưa tính, chờ duyệt sửa công' });
       continue;
     }
     if (awaitsClose(a)) pending.closing += 1;
@@ -240,7 +240,7 @@ async function monthOfUser(userId, month, rates, profile, now, bonuses = null, o
       minutes: line.minutes, dayMinutes: line.dayMinutes, nightMinutes: line.nightMinutes, dayRate: line.dayRate, nightRate: line.nightRate, amount: line.amount,
       overtime: line.overtime, parts: line.parts, overtimeApproved: (a.flags ?? []).includes('OVERTIME_APPROVED'),
       fix: a.fix ? { reason: a.fix.reason, added: !!a.fix.added } : null, // quản lý đã sửa / thêm lượt này
-      note: a.walkout ? `Bỏ ca: ${a.walkout.penalty == null ? 'chờ đánh giá mức phạt' : a.walkout.penalty ? `phạt ${a.walkout.penalty.toLocaleString('vi-VN')}đ` : 'không phạt'}` : (a.flags ?? []).includes('OVERTIME_PENDING') ? `Có ${a.overtimeMinutes} phút tăng ca chờ duyệt (chưa tính)` : (a.flags ?? []).includes('OVERTIME_APPROVED') ? 'Đã gồm tăng ca được duyệt' : awaitsClose(a) ? 'Chờ quản lý chốt giờ tan ca: chưa tính' : (a.flags ?? []).includes('EARLY_PENDING') ? 'Vào ca sớm chờ duyệt (phần vào sớm chưa tính)' : (a.flags ?? []).includes('EARLY_APPROVED') ? 'Đã gồm phần vào ca sớm được đồng ý' : null,
+      note: a.walkout ? `Bỏ ca: ${a.walkout.penalty == null ? 'chờ đánh giá mức phạt' : a.walkout.penalty ? `phạt ${a.walkout.penalty.toLocaleString('vi-VN')}đ` : 'không phạt'}` : (a.flags ?? []).includes('OVERTIME_PENDING') ? `Có ${a.overtimeMinutes} phút tăng ca chờ duyệt (chưa tính)` : (a.flags ?? []).includes('OVERTIME_APPROVED') ? 'Đã gồm tăng ca được duyệt' : awaitsClose(a) ? 'Chờ quản lý duyệt giờ ra: chưa tính' : (a.flags ?? []).includes('EARLY_PENDING') ? 'Vào ca sớm chờ duyệt (phần vào sớm chưa tính)' : (a.flags ?? []).includes('EARLY_APPROVED') ? 'Đã gồm phần vào ca sớm được đồng ý' : null,
     });
   }
   const today = vnDate(now);

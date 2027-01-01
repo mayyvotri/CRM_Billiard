@@ -9,7 +9,7 @@ export const ATTENDANCE_STATUS = ['OPEN', 'CLOSED', 'MISSING_OUT'];
 // OFF_SCHEDULE làm ngoài lịch (lượt cũ; từ 26/12/2026 phải có ca hoặc được duyệt) · UNSCHEDULED vào ca đột xuất đã duyệt · OVERTIME_PENDING / OVERTIME_APPROVED / OVERTIME_REJECTED tăng ca · CORRECTED đã sửa công
 // COVER: ở lại hỗ trợ người ca sau xin đến trễ (28/12/2026)
 // WALKOUT: bỏ ca, quản lý cho ra ca (31/12/2026)
-// CLOSE_PENDING: ca tới hết khách đã tan, chờ quản lý chốt giờ kết thúc mới tính công (01/01/2027)
+// CLOSE_PENDING: ca tới hết khách đã tan, chờ quản lý duyệt giờ ra mới tính công (01/01/2027)
 // EARLY_PENDING / EARLY_APPROVED / EARLY_REJECTED: vào ca sớm hơn 5 phút (01/01/2027). Chỉ EARLY_APPROVED mới tính công từ lúc bấm vào ca
 // SELF_QR: chỉ còn ở lượt chấm cũ thời dùng mã QR (bỏ 26/12/2026), giữ lại để đọc / duyệt được dữ liệu cũ
 export const ATTENDANCE_FLAGS = ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'OVERTIME_APPROVED', 'OVERTIME_REJECTED', 'CORRECTED', 'SELF_QR', 'UNSCHEDULED', 'COVER', 'WALKOUT', 'CLOSE_PENDING', 'EARLY_PENDING', 'EARLY_APPROVED', 'EARLY_REJECTED'];
@@ -69,8 +69,9 @@ const attendanceSchema = new mongoose.Schema(
     lateMinutes: minutes, // trễ KHÔNG phép (có đơn xin trễ: chỉ tính phần sau giờ đã xin)
     excusedLateMinutes: minutes, // trễ có phép (đơn xin đến trễ đã được chấp nhận)
     coverUntil: { type: Date, default: null }, // ở lại hỗ trợ tới lúc này: khung ca tính công kéo dài theo
-    // Ca tới hết khách (01/01/2027): quản lý chốt giờ kết thúc, giờ công tính tới closeAt. pressedOutAt = giờ nhân viên tự bấm tan ca (null = quên bấm)
+    // Ca tới hết khách (01/01/2027): closeAt = giờ ra quản lý đã duyệt, giờ công tính tới đó. pressedOutAt = giờ nhân viên tự bấm tan ca (null = quên bấm)
     closeAt: { type: Date, default: null },
+    closeBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }, // người duyệt giờ ra
     pressedOutAt: { type: Date, default: null },
     earlyMinutes: minutes,
     // Giờ công được tính: chỉ trong khung ca (giờ bắt đầu → giờ kết thúc + 15 phút, hoặc lúc có người vào thay + 15 phút).

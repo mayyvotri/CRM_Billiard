@@ -13,7 +13,7 @@ import { staffIdsOf } from './users.seed.js';
 //     tăng ca chờ duyệt / tăng ca đã duyệt / vào ca đột xuất đã duyệt) + ca hôm nay bắt đầu sau 20 phút → thử được nút chấm công, + ca 2 ngày tới.
 //   - Giao ca: hôm gần nhất An vào thay Huy lúc hết ca, Huy ở lại thêm có lý do (tăng ca chờ duyệt)
 //   - Bỏ ca: 2 lần của Huy (1 chờ cuối tháng đánh giá, 1 đã phạt 50.000đ)
-//   - Ca khuya tới hết khách: 1 ca chờ quản lý chốt giờ (Huy đã bấm tan ca, An quên bấm), 1 ca đã chốt 02:30
+//   - Ca khuya tới hết khách: 1 ca chờ quản lý duyệt giờ ra (Huy đã bấm tan ca, An quên bấm), 1 ca đã duyệt 02:30 (Huy bấm 03:00, quản lý sửa lại)
 //   - Hôm nay: An (trong ca) và Quân (quản lý) đang làm, Huy chưa tới giờ.
 //   - Tài khoản thật (--staff): bỏ ngày hôm qua và ca hôm nay để không chồng ca thật; ca đang làm do module tasks tạo.
 //   - Duyệt công: 1 đơn sửa công + 1 tăng ca + 1 vào ca đột xuất đang chờ; 1 tăng ca + 1 vào ca đột xuất đã duyệt.
@@ -126,7 +126,7 @@ export default {
       await putAttendance(36, { userId: id.an, shift: 15, name: `${DEMO_PREFIX}Ca khuya`, start, end: start + HOUR, inAt: start, outAt: start + HOUR, status: 'CLOSED' });
     }
 
-    // Ca khuya tới hết khách: chờ chốt giờ và đã chốt
+    // Ca khuya tới hết khách: chờ duyệt giờ ra và đã duyệt
     if (id.an) {
       for (const [k, closed] of [false, true].entries()) {
         const start = midnight - (past.length + back + 1 + k) * DAY + 22 * HOUR;
@@ -138,9 +138,9 @@ export default {
           ...(closed ? {} : { $unset: { closing: 1 } }),
         });
         const line = { shift: 16 + k, name, start, end: null, inAt: start };
-        await putAttendance(37 + 2 * k, { ...line, userId: id.huy, outAt: start + 5 * HOUR, status: 'CLOSED', worked: closed ? 270 : 0, flags: closed ? [] : ['CLOSE_PENDING'] });
+        await putAttendance(37 + 2 * k, { ...line, userId: id.huy, outAt: closed ? closeAt.getTime() : start + 5 * HOUR, status: 'CLOSED', worked: closed ? 270 : 0, flags: closed ? [] : ['CLOSE_PENDING'] });
         await putAttendance(38 + 2 * k, { ...line, userId: id.an, outAt: closed ? closeAt.getTime() : null, status: closed ? 'CLOSED' : 'MISSING_OUT' });
-        await Attendance.updateMany({ _id: { $in: [oid(37 + 2 * k), oid(38 + 2 * k)] } }, { $set: { plannedEndAt: null, closeAt: closed ? closeAt : null, pressedOutAt: null } });
+        await Attendance.updateMany({ _id: { $in: [oid(37 + 2 * k), oid(38 + 2 * k)] } }, { $set: { plannedEndAt: null, closeAt: closed ? closeAt : null, closeBy: closed ? id.thinh : null, pressedOutAt: null } });
         if (closed) await Attendance.updateOne({ _id: oid(37 + 2 * k) }, { $set: { pressedOutAt: new Date(start + 5 * HOUR) } });
       }
     }

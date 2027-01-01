@@ -69,7 +69,7 @@ const heldAssignmentSchema = new mongoose.Schema(
   { _id: false },
 );
 
-// Chốt giờ kết thúc ca tới hết khách (01/01/2027): at = giờ kết thúc chung cho cả ca
+// Ca tới hết khách đã xong: mọi người trong ca đều có giờ ra được duyệt; at = giờ ra muộn nhất
 const closingSchema = new mongoose.Schema(
   {
     at: { type: Date, required: true },
@@ -88,9 +88,9 @@ const shiftSchema = new mongoose.Schema(
     startAt: { type: Date, required: true }, // dự kiến khi SCHEDULED, thực tế khi đã mở
     plannedStartAt: { type: Date, default: null }, // giờ bắt đầu Boss xếp: giữ nguyên khi mở ca (startAt đổi thành giờ thực tế)
     plannedEndAt: { type: Date, default: null },
-    untilClose: { type: Boolean, default: false }, // ca tới hết khách: không có giờ kết thúc, quản lý chốt giờ kết thúc (closing)
+    untilClose: { type: Boolean, default: false }, // ca tới hết khách: không có giờ kết thúc, quản lý duyệt giờ ra từng người
     closing: { type: closingSchema, default: undefined },
-    closeRemindedAt: { type: Date, default: null }, // đã nhắc quản lý chốt giờ
+    closeRemindedAt: { type: Date, default: null }, // đã nhắc quản lý duyệt giờ
     endAt: { type: Date, default: null }, // giờ kết ca thực tế
     staffIds: { type: [mongoose.Schema.Types.ObjectId], ref: 'User', default: [] },
     openedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },

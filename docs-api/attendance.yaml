@@ -54,9 +54,9 @@ info:
       `/attendance/walkouts`. Tiền phạt tự cộng vào cột PHẠT của bảng lương, sửa được tới khi chốt lương. Không tự làm với mình, quản lý không làm với quản lý khác.
       Người đó vẫn vào ca lại được nếu ca còn. Vắng cả ca (không vào ca) không thuộc phần này.
 
-    - **Ca tới hết khách** (ca khuya, 01/01/2027): nhân viên chỉ bấm tan ca, lượt đó `closePending = true`, cờ `CLOSE_PENDING`, `workedMinutes = 0`. Quản lý / chủ quán chốt giờ
-      kết thúc cho cả ca (`PUT /attendance/closings/{id}`) mới tính công: tới lúc tự bấm nhưng không quá giờ chốt, không cộng 15 phút; quên bấm thì lấy giờ chốt (không gửi sửa công, 409 `CLOSE_BY_MANAGER`).
-      Ca này không nằm trong `reliefOptions`. Chưa chốt tới 12:00 trưa hôm sau thì nhắc quản lý + chủ quán.
+    - **Ca tới hết khách** (ca khuya, sửa 02/01/2027): vào ca không chọn người thay (`reliefOptions` rỗng, `relieves` bị bỏ qua), chỉ xét đúng giờ / trễ. Tan ca xong lượt đó
+      `closePending = true`, cờ `CLOSE_PENDING`, `workedMinutes = 0`. Quản lý / chủ quán duyệt giờ ra từng người (`PUT /attendance/closings/{id}`): đúng giờ bấm hoặc sửa lại, công tính tới
+      đúng giờ đó, không cộng 15 phút; quên bấm thì quản lý nhập giờ (không gửi sửa công, 409 `CLOSE_BY_MANAGER`). Duyệt được vào các ngày sau, tới khi chốt lương. 12:00 trưa hôm sau chưa duyệt thì nhắc.
 
     **Quy tắc:**
     - Giờ chấm công lấy từ máy chủ.
@@ -340,11 +340,11 @@ paths:
     get:
       tags: [Attendance]
       operationId: listShiftClosings
-      summary: Ca tới hết khách cần chốt giờ + 10 ca đã chốt gần nhất (quyền shift.manage)
+      summary: Ca tới hết khách còn lượt chờ duyệt giờ ra + 10 ca đã duyệt gần nhất (quyền shift.manage)
       security: [{ BearerAuth: [] }]
       responses:
         '200':
-          description: Chưa chốt lên trước
+          description: Chưa duyệt lên trước
           content:
             application/json:
               schema:
@@ -356,8 +356,8 @@ paths:
     put:
       tags: [Attendance]
       operationId: setShiftClosing
-      summary: Chốt (hoặc chốt lại) giờ kết thúc ca tới hết khách cho cả ca (quyền shift.manage)
-      description: "Ai chưa bấm tan ca thì ra ca luôn theo giờ chốt. Lượt bỏ ca / đã sửa công riêng và lượt của chính mình không đổi. 400 TIME_INVALID; 409 NOT_UNTIL_CLOSE, NOTHING_TO_CLOSE, ATTENDANCE_CHANGED, OVERLAP, PAYROLL_CLOSED, PAYROLL_DEADLINE."
+      summary: Duyệt (hoặc duyệt lại) giờ ra của một hoặc nhiều người trong ca tới hết khách (quyền shift.manage)
+      description: "Ai chưa bấm tan ca mà được duyệt thì ra ca luôn. Không duyệt được lượt bỏ ca / đã sửa công riêng / của chính mình. 400 TIME_INVALID; 409 NOT_UNTIL_CLOSE, ATTENDANCE_CHANGED, OVERLAP, PAYROLL_CLOSED, PAYROLL_DEADLINE."
       security: [{ BearerAuth: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string }, description: Mã ca (shiftId) }
@@ -367,12 +367,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [endAt]
+              required: [people]
               properties:
-                endAt: { type: string, format: date-time, description: Giờ kết thúc chung }
                 people:
                   type: array
-                  description: Giờ riêng của từng người (vd ở lại dọn dẹp)
+                  minItems: 1
+                  description: endAt = giờ ra được duyệt của từng người
                   items: { type: object, required: [attendanceId, endAt], properties: { attendanceId: { type: string }, endAt: { type: string, format: date-time } } }
       responses:
         '200':
@@ -805,7 +805,7 @@ components:
         earlyMinutes: { type: integer }
         workedMinutes: { type: integer, description: Giờ công được tính (trong khung ca + tăng ca đã duyệt) }
         overtimeMinutes: { type: integer, description: Phút ở lại thêm có ghi lý do }
-        closePending: { type: boolean, description: Ca tới hết khách đang chờ quản lý chốt giờ }
+        closePending: { type: boolean, description: Ca tới hết khách đang chờ quản lý duyệt giờ ra }
         payUntil: { type: [string, 'null'], format: date-time, description: Giờ công tính tới lúc này }
         relievedAt: { type: [string, 'null'], format: date-time, description: Có người vào thay từ lúc này }
         flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED, SELF_QR, UNSCHEDULED, COVER, WALKOUT, EARLY_PENDING, EARLY_APPROVED, EARLY_REJECTED, CLOSE_PENDING], description: "SELF_QR chỉ còn ở lượt chấm cũ thời dùng mã QR" } }
@@ -813,7 +813,7 @@ components:
     ShiftClosings:
       type: object
       properties:
-        pending: { type: integer, description: Số ca chưa chốt }
+        pending: { type: integer, description: Số ca còn lượt chưa duyệt }
         items:
           type: array
           items:
@@ -824,10 +824,9 @@ components:
               workDate: { type: string }
               startAt: { type: string, format: date-time }
               status: { type: string, enum: [PENDING, DONE] }
-              closeAt: { type: [string, 'null'], format: date-time }
+              waiting: { type: integer, description: Số lượt chưa duyệt }
               closedById: { type: [string, 'null'] }
               closedBy: { type: [string, 'null'] }
-              suggestAt: { type: [string, 'null'], format: date-time, description: Giờ bấm tan ca muộn nhất }
               working: { type: integer, description: Số người chưa bấm tan ca }
               lock: { type: [string, 'null'], enum: [CLOSED, DEADLINE, null] }
               people:
@@ -840,7 +839,10 @@ components:
                     checkInAt: { type: string, format: date-time }
                     pressedOutAt: { type: [string, 'null'], format: date-time, description: Trống khi chưa bấm hoặc quên bấm }
                     working: { type: boolean }
-                    closeAt: { type: [string, 'null'], format: date-time }
+                    closeAt: { type: [string, 'null'], format: date-time, description: Giờ ra đã duyệt }
+                    payFrom: { type: string, format: date-time, description: Giờ công tính từ lúc này }
+                    lateMinutes: { type: integer }
+                    excusedLateMinutes: { type: integer, description: Trễ có phép }
                     workedMinutes: { type: integer }
                     decided: { type: [string, 'null'], enum: [WALKOUT, FIXED, null] }
                     canEdit: { type: boolean }

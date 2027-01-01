@@ -44,7 +44,7 @@ export async function fixTimes(req, res) {
 export async function addManual(req, res) {
   return sendSuccess(res, await attendanceService.addAttendance(req.validated.body, ctx(req)), { status: 201 });
 }
-// Chốt giờ ca tới hết khách
+// Duyệt giờ ca tới hết khách
 export async function closings(req, res) {
   return sendSuccess(res, await attendanceService.listClosings(req.user));
 }

@@ -33,7 +33,7 @@ const defaultHandlers = [
       data: { weekStart: '2026-12-28', weekEnd: '2027-01-03', status: 'NOT_OPEN', days: [], mine: { count: 0, minutes: 0, untilCloseCount: 0 } },
     }),
   ),
-  // Chốt giờ ca tới hết khách: mặc định không có ca nào (ẩn khối)
+  // Duyệt giờ ca tới hết khách: mặc định không có ca nào (ẩn khối)
   http.get('/api/v1/attendance/closings', () => HttpResponse.json({ success: true, data: { pending: 0, items: [] } })),
   // Xin đến trễ (Dashboard nhân viên, Lịch làm việc, Quản lý chấm công): mặc định không có gì (ẩn khối)
   http.get('/api/v1/roster/late', () => HttpResponse.json({ success: true, data: { shifts: [], items: [], support: [], rules: { noticeHours: 6, maxMinutes: 120 } } })),

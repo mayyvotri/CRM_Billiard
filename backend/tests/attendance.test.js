@@ -69,66 +69,80 @@ describe('Chấm công bằng Wi-Fi quán', () => {
     assert.equal(outAgain.body.error.details[0].reason, 'NOT_CHECKED_IN');
   });
 
-  it('ca tới hết khách: tan ca chưa tính công, quản lý chốt giờ cho cả ca, sửa riêng 1 người, chốt lại được', async () => {
+  it('ca tới hết khách: tan ca chưa tính công, quản lý duyệt từng người (đúng giờ bấm / sửa giờ), duyệt lại được', async () => {
     const third = await User.create({ fullName: 'Trần An', email: 'an@t.vn', role: 'STAFF', status: 'ACTIVE' });
     const night = await plan(at('2026-12-22T22:00:00+07:00'), null, [staff._id, other._id, third._id], { name: 'Ca khuya', untilClose: true });
     const ctx = { actor: actor(boss) };
-    const now = at('2026-12-23T09:00:00+07:00');
+    const now = at('2026-12-25T09:00:00+07:00'); // duyệt sau vài ngày vẫn được
     await clockAt(staff, 'IN', at('2026-12-22T21:55:00+07:00'));
-    await clockAt(other, 'IN', at('2026-12-22T22:00:00+07:00'));
+    await clockAt(other, 'IN', at('2026-12-22T22:12:00+07:00'));
     await clockAt(third, 'IN', at('2026-12-22T22:00:00+07:00'));
-    const out = await clockAt(staff, 'OUT', at('2026-12-23T03:00:00+07:00')); // ra muộn hơn giờ chốt
+    const out = await clockAt(staff, 'OUT', at('2026-12-23T03:00:00+07:00'));
     assert.deepEqual([out.status, out.workedMinutes, out.closePending], ['CLOSED', 0, true]);
-    await clockAt(other, 'OUT', at('2026-12-23T01:00:00+07:00')); // về sớm hơn giờ chốt; third quên bấm
+    await clockAt(other, 'OUT', at('2026-12-23T04:00:00+07:00')); // third quên bấm
     const mineOf = async (u, t = now) => (await getPayroll({ month: '2026-12' }, t)).rows.find((r) => r.id === String(u._id));
     const before = await mineOf(staff);
     assert.deepEqual([before.summary.minutes, before.pending.closing], [0, 1]);
-
-    const list = await listClosings(actor(boss), now);
-    assert.equal(list.pending, 1);
-    assert.equal(list.items[0].suggestAt, '2026-12-22T20:00:00.000Z');
-    assert.equal(list.items[0].people.length, 3);
+    const row = (u) => Attendance.findOne({ userId: u._id }).lean();
+    const ok = async (...list) => setClosing(night._id, { people: await Promise.all(list.map(async ([u, endAt]) => ({ attendanceId: String((await row(u))._id), endAt }))) }, ctx, now);
 
     // Nhắc 1 lần từ 12:00 trưa hôm sau
     assert.equal(await remindClosings(at('2026-12-23T11:50:00+07:00')), 0);
     assert.equal(await remindClosings(at('2026-12-23T12:05:00+07:00')), 1);
     assert.equal(await remindClosings(at('2026-12-23T12:35:00+07:00')), 0);
 
-    await assert.rejects(setClosing(night._id, { endAt: '2026-12-23T10:00:00+07:00' }, ctx, now), reasonIs('TIME_INVALID'));
-    const done = await setClosing(night._id, { endAt: '2026-12-23T02:30:00+07:00' }, ctx, now);
+    const list = await listClosings(actor(boss), now);
+    assert.deepEqual([list.pending, list.items[0].waiting], [1, 3]);
+    assert.deepEqual(list.items[0].people.map((p) => p.lateMinutes), [0, 0, 12]); // theo giờ vào ca
+
+    // Đúng giờ → duyệt 1 người, không cộng 15 phút; 2 người kia vẫn chờ
+    const one = await ok([staff, '2026-12-23T03:00:00+07:00']);
+    assert.deepEqual([one.pending, one.items[0].waiting, one.items[0].closedBy], [1, 2, 'Boss']);
+    const paid = await mineOf(staff);
+    assert.deepEqual([paid.summary.minutes, paid.pending.closing], [300, 0]);
+    assert.equal((await Shift.findById(night._id).lean()).closing, undefined);
+
+    await assert.rejects(ok([other, '2026-12-22T22:00:00+07:00']), reasonIs('TIME_INVALID'));
+    await assert.rejects(ok([other, '2026-12-25T10:00:00+07:00']), reasonIs('TIME_INVALID'));
+    // Sửa giờ ra (bấm 04:00 → 03:00) + nhập giờ cho người quên bấm
+    const done = await ok([other, '2026-12-23T03:00:00+07:00'], [third, '2026-12-23T02:30:00+07:00']);
     assert.deepEqual([done.pending, done.items[0].status], [0, 'DONE']);
-    const worked = async (u) => (await Attendance.findOne({ userId: u._id }).lean()).workedMinutes;
-    assert.deepEqual([await worked(staff), await worked(other), await worked(third)], [270, 180, 270]);
-    const forgot = await Attendance.findOne({ userId: third._id }).lean();
-    assert.deepEqual([forgot.status, forgot.checkOutAt.toISOString(), forgot.pressedOutAt], ['CLOSED', '2026-12-22T19:30:00.000Z', null]);
-    assert.equal(await Notification.countDocuments({ title: 'Đã chốt giờ tan ca' }), 3);
-    const after = await mineOf(staff);
-    assert.deepEqual([after.summary.minutes, after.pending.closing], [270, 0]);
+    const fixed = await row(other);
+    assert.deepEqual([fixed.workedMinutes, fixed.checkOutAt.toISOString(), fixed.pressedOutAt.toISOString()], [288, '2026-12-22T20:00:00.000Z', '2026-12-22T21:00:00.000Z']);
+    const forgot = await row(third);
+    assert.deepEqual([forgot.status, forgot.workedMinutes, forgot.pressedOutAt], ['CLOSED', 270, null]);
+    const notes = await Notification.find({ title: 'Đã duyệt giờ ca khuya' }).lean();
+    assert.equal(notes.length, 3);
+    assert.match(notes.find((n) => String(n.userId) === String(other._id)).message, /sửa giờ ra từ 04:00 23\/12 thành 03:00 23\/12/);
 
-    // Chốt lại: cả ca 02:00, riêng Võ Phát ở lại dọn tới 02:20 (bấm ra 01:00)
-    const phat = await Attendance.findOne({ userId: other._id }).lean();
-    await setClosing(night._id, { endAt: '2026-12-23T02:00:00+07:00', people: [{ attendanceId: String(phat._id), endAt: '2026-12-23T02:20:00+07:00' }] }, ctx, now);
-    assert.deepEqual([await worked(staff), await worked(other), await worked(third)], [240, 260, 240]);
-    // Bỏ giờ riêng → về lại lúc tự bấm
-    await setClosing(night._id, { endAt: '2026-12-23T02:00:00+07:00' }, ctx, now);
-    assert.equal(await worked(other), 180);
+    // Duyệt lại: giờ nhân viên tự bấm vẫn giữ
+    await ok([other, '2026-12-23T03:30:00+07:00']);
+    assert.deepEqual([(await row(other)).workedMinutes, (await row(other)).pressedOutAt.toISOString()], [318, '2026-12-22T21:00:00.000Z']);
 
-    // Sửa công riêng 1 người: lần chốt sau không đè lên
-    await fixAttendance(String(phat._id), { checkInAt: '2026-12-22T22:00:00+07:00', checkOutAt: '2026-12-23T03:00:00+07:00', reason: 'Ở lại kiểm kho' }, ctx, now);
-    await setClosing(night._id, { endAt: '2026-12-23T02:30:00+07:00' }, ctx, now);
-    assert.deepEqual([await worked(staff), await worked(other)], [270, 300]);
+    // Đã sửa công riêng → không duyệt đè ở đây
+    await fixAttendance(String((await row(other))._id), { checkInAt: '2026-12-22T22:00:00+07:00', checkOutAt: '2026-12-23T03:00:00+07:00', reason: 'Ở lại kiểm kho' }, ctx, now);
+    await assert.rejects(ok([other, '2026-12-23T02:30:00+07:00']), reasonIs('ATTENDANCE_CHANGED'));
 
     // Tháng đã chốt lương → không đổi được
     await setClosed({ month: '2026-12', closed: true }, ctx, at('2027-01-02T09:00:00+07:00'));
-    await assert.rejects(setClosing(night._id, { endAt: '2026-12-23T01:00:00+07:00' }, ctx, at('2027-01-02T10:00:00+07:00')), reasonIs('PAYROLL_CLOSED'));
+    await assert.rejects(ok([staff, '2026-12-23T01:00:00+07:00']), reasonIs('PAYROLL_CLOSED'));
   });
 
-  it('ca tới hết khách: chốt khi còn người đang làm → ra ca luôn, không vào lại; không phải gửi sửa công; người ca sáng không thay ca khuya', async () => {
+  it('ca tới hết khách: vào ca không hỏi thay ai; duyệt khi còn đang làm → ra ca luôn, không vào lại; không phải gửi sửa công', async () => {
+    await plan(at('2026-12-22T16:00:00+07:00'), at('2026-12-22T23:00:00+07:00'), [other._id]);
     const night = await plan(at('2026-12-22T22:00:00+07:00'), null, [staff._id], { name: 'Ca khuya', untilClose: true });
-    await plan(at('2026-12-23T08:00:00+07:00'), at('2026-12-23T16:00:00+07:00'), [other._id], { name: 'Ca sáng' });
-    await clockAt(staff, 'IN', at('2026-12-22T22:00:00+07:00'));
-    assert.deepEqual((await getMyToday(actor(other), at('2026-12-23T07:50:00+07:00'))).reliefOptions, []);
-    await setClosing(night._id, { endAt: '2026-12-23T01:30:00+07:00' }, { actor: actor(boss) }, at('2026-12-23T01:31:00+07:00'));
+    const third = await User.create({ fullName: 'Trần An', email: 'an@t.vn', role: 'STAFF', status: 'ACTIVE' });
+    await plan(at('2026-12-23T08:00:00+07:00'), at('2026-12-23T16:00:00+07:00'), [third._id], { name: 'Ca sáng' });
+    const evening = await clockAt(other, 'IN', at('2026-12-22T16:00:00+07:00'));
+    assert.deepEqual((await getMyToday(actor(staff), at('2026-12-22T22:00:00+07:00'))).reliefOptions, []);
+    // Bản cũ của ứng dụng còn gửi người thay → bỏ qua, người ca tối không bị giao ca
+    await clock(actor(staff), { action: 'IN', relieves: evening.id }, at('2026-12-22T22:00:00+07:00'), { ip: IP, deviceId: dev(staff) });
+    assert.ok(!(await Attendance.findById(evening.id).lean()).relief);
+    await clockAt(other, 'OUT', at('2026-12-22T23:00:00+07:00'));
+    assert.deepEqual((await getMyToday(actor(third), at('2026-12-23T07:55:00+07:00'))).reliefOptions, []);
+
+    const a0 = await Attendance.findOne({ userId: staff._id }).lean();
+    await setClosing(night._id, { people: [{ attendanceId: String(a0._id), endAt: '2026-12-23T01:30:00+07:00' }] }, { actor: actor(boss) }, at('2026-12-23T01:31:00+07:00'));
     const a = await Attendance.findOne({ userId: staff._id }).lean();
     assert.deepEqual([a.status, a.workedMinutes], ['CLOSED', 210]);
     await assert.rejects(clockAt(staff, 'IN', at('2026-12-23T01:40:00+07:00')), reasonIs('NOT_SCHEDULED'));
@@ -136,13 +150,14 @@ describe('Chấm công bằng Wi-Fi quán', () => {
     await assert.rejects(createCorrection(actor(staff), { attendanceId: a._id, checkOutAt: '2026-12-23T01:30:00+07:00', reason: 'quên bấm' }, at('2026-12-23T20:00:00+07:00')), reasonIs('CLOSE_BY_MANAGER'));
   });
 
-  it('API chốt giờ: cần quyền shift.manage, body sai 400, ca có giờ kết thúc 409', async () => {
+  it('API duyệt giờ ca khuya: cần quyền shift.manage, body sai 400, ca có giờ kết thúc 409', async () => {
     const day = await planNow([staff._id]);
     const put = (u, perms, body) => request(app).put(`/api/v1/attendance/closings/${day._id}`).set('Authorization', auth(u, perms)).send(body);
     assert.equal((await get('/closings', staff)).status, 403);
     assert.equal((await get('/closings', boss, ['shift.manage'])).status, 200);
     assert.equal((await put(boss, ['shift.manage'], {})).status, 400);
-    assert.equal((await put(boss, ['shift.manage'], { endAt: new Date().toISOString() })).body.error.details[0].reason, 'NOT_UNTIL_CLOSE');
+    assert.equal((await put(boss, ['shift.manage'], { people: [] })).status, 400);
+    assert.equal((await put(boss, ['shift.manage'], { people: [{ attendanceId: String(staff._id), endAt: new Date().toISOString() }] })).body.error.details[0].reason, 'NOT_UNTIL_CLOSE');
   });
 
   it('bấm nhiều lần cùng lúc → chỉ 1 lượt vào ca', async () => {

@@ -15,7 +15,7 @@ import { addDays, dayMonth, fmtDuration, fmtOvertime, fmtRange, penaltyLabel, vn
 // - CorrectionDialog: nhân viên quên chấm tan ca → khai giờ về thật + lý do, chờ chủ quán duyệt.
 // - AttendanceReview: khối "Duyệt công" ở màn Lịch & Chấm công của chủ quán (đơn sửa công + tăng ca đang chờ): mỗi đơn 1 card, bấm vào mở chi tiết.
 // - WalkoutDialog + WalkoutReview (31/12/2026): cho nhân viên bỏ ca ra ca kèm phạt, và danh sách bỏ ca trong tháng để đánh giá.
-// - ShiftClosings (01/01/2027): quản lý chốt giờ kết thúc ca tới hết khách cho cả ca, sửa giờ riêng từng người.
+// - ShiftClosings (01/01/2027): ca tới hết khách: quản lý xem giờ ra từng người, đúng thì duyệt, sai thì sửa rồi duyệt (02/01/2027).
 
 const inputCls = 'w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none'
 const vnClock = (iso: string) => new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(11, 16)
@@ -581,7 +581,7 @@ function WalkoutDetail({ x, times, onClose, onDone, onLogout }: { x: Walkout; ti
   )
 }
 
-/** Ca tới hết khách: chưa chốt giờ thì chưa tính công. Không có ca nào thì ẩn cả khối. */
+/** Ca tới hết khách: chưa duyệt giờ ra thì chưa tính công. Không có ca nào thì ẩn cả khối. */
 export function ShiftClosings({ onLogout, onChanged }: { onLogout: () => void; onChanged?: () => void }) {
   const { data, error, reload } = useLoad('closings', getClosings, onLogout)
   useSocketEvent('attendance:changed', reload)
@@ -593,18 +593,18 @@ export function ShiftClosings({ onLogout, onChanged }: { onLogout: () => void; o
   const done = data.items.filter((x) => x.status === 'DONE')
   const card = (x: ShiftClosing) => {
     const title = `${x.shiftName} ${weekdayOf(x.workDate).toLowerCase()} ${dayMonth(x.workDate)}`
-    const noPress = x.people.filter((p) => !p.decided && !p.pressedOutAt).length
+    const noPress = x.people.filter((p) => !p.decided && !p.closeAt && !p.pressedOutAt && !p.working).length
     return (
       <ReviewCard
         key={x.shiftId}
         people={[...new Map(x.people.map((p) => [p.staff.id, p.staff])).values()]}
         name={title}
-        label={x.status === 'PENDING' ? `Chốt giờ ${title}` : `Xem giờ đã chốt ${title}`}
+        label={x.status === 'PENDING' ? `Duyệt giờ ${title}` : `Xem giờ đã duyệt ${title}`}
         lines={[
-          x.status === 'DONE' ? `Kết thúc ${fmtTime(x.closeAt!)}` : `${new Set(x.people.map((p) => p.staff.id)).size} người, bắt đầu ${fmtTime(x.startAt)}`,
+          `${new Set(x.people.map((p) => p.staff.id)).size} người, bắt đầu ${fmtTime(x.startAt)}`,
           x.people.map((p) => p.staff.fullName ?? 'Nhân viên').filter((n, i, all) => all.indexOf(n) === i).join(', '),
         ]}
-        tags={x.status === 'DONE' ? pill(x.closedBy ? <><Who id={x.closedById} name={x.closedBy} size={16} /> chốt</> : 'Đã chốt') : x.working ? pill(`${x.working} người đang làm`) : noPress ? pill(`${noPress} người quên bấm tan ca`, true) : pill('Đã về hết', true)}
+        tags={x.status === 'DONE' ? pill(x.closedBy ? <><Who id={x.closedById} name={x.closedBy} size={16} /> duyệt</> : 'Đã duyệt') : x.working ? pill(`${x.working} người đang làm`) : noPress ? pill(`${noPress} người quên bấm tan ca`, true) : pill(`${x.waiting} người chờ duyệt`, true)}
         onOpen={() => {
           setNotice(null)
           setOpened(x)
@@ -613,12 +613,12 @@ export function ShiftClosings({ onLogout, onChanged }: { onLogout: () => void; o
     )
   }
   return (
-    <section aria-label="Chốt giờ tan ca" className="rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
+    <section aria-label="Duyệt giờ ca khuya" className="rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
       <div className="mb-space-sm flex flex-wrap items-center justify-between gap-space-sm">
-        <h2 className="text-headline-sm text-on-surface">Chốt giờ tan ca</h2>
+        <h2 className="text-headline-sm text-on-surface">Duyệt giờ ca khuya</h2>
         {done.length > 0 && (
           <button type="button" aria-expanded={showDone} onClick={() => setShowDone(!showDone)} className="cursor-pointer text-body-sm font-semibold text-primary hover:underline">
-            {showDone ? 'Ẩn ca đã chốt' : `Ca đã chốt (${done.length})`}
+            {showDone ? 'Ẩn ca đã duyệt' : `Ca đã duyệt (${done.length})`}
           </button>
         )}
       </div>
@@ -627,7 +627,7 @@ export function ShiftClosings({ onLogout, onChanged }: { onLogout: () => void; o
           {notice}
         </p>
       )}
-      <p className="mb-space-sm text-body-sm text-on-surface-variant">{data.pending ? 'Ca làm tới hết khách: chốt giờ kết thúc thì mới tính công cho nhân viên.' : 'Các ca đều đã chốt giờ.'}</p>
+      <p className="mb-space-sm text-body-sm text-on-surface-variant">{data.pending ? 'Xem giờ ra của từng người. Duyệt xong giờ mới vào bảng lương.' : 'Các ca khuya đều đã duyệt giờ.'}</p>
       <ul className="grid gap-space-sm sm:grid-cols-2 xl:grid-cols-3">{data.items.filter((x) => x.status === 'PENDING').map(card)}</ul>
       {showDone && <ul className="mt-space-sm grid gap-space-sm sm:grid-cols-2 xl:grid-cols-3">{done.map(card)}</ul>}
       {opened && (
@@ -648,80 +648,77 @@ export function ShiftClosings({ onLogout, onChanged }: { onLogout: () => void; o
 }
 
 function ClosingDialog({ shift, onClose, onDone, onLogout }: { shift: ShiftClosing; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
-  const first = shift.closeAt ?? shift.suggestAt
-  const [time, setTime] = useState(() => (first ? vnClock(first) : ''))
-  // Giờ riêng của từng người: mở lại ca đã chốt thì giữ giờ riêng đã đặt
-  const [own, setOwn] = useState<Record<string, string>>(() =>
-    Object.fromEntries(shift.people.filter((p) => p.canEdit && p.closeAt && shift.closeAt && p.closeAt !== shift.closeAt).map((p) => [p.attendanceId, vnClock(p.closeAt!)])),
-  )
+  const locked = shift.lock !== null
+  const editable = locked ? [] : shift.people.filter((p) => p.canEdit)
+  // Giờ ra từng người: đã duyệt → giờ đã duyệt, chưa → giờ nhân viên bấm (quên bấm / đang làm thì để trống)
+  const baseOf = (p: ClosingPerson) => p.closeAt ?? p.pressedOutAt
+  const [times, setTimes] = useState<Record<string, string>>(() => Object.fromEntries(editable.map((p) => [p.attendanceId, baseOf(p) ? vnClock(baseOf(p)!) : ''])))
   const [errors, setErrors] = useState<Record<string, string>>({})
   const { busy, error, send } = useSend(onLogout)
-  const toIso = (t: string) => (/^\d{2}:\d{2}$/.test(t) ? afterCheckIn(shift.startAt, t) : null)
-  const end = toIso(time)
-
-  // Giờ tính công của 1 người theo giờ đang chọn (máy chủ tính lại khi lưu)
-  function preview(p: ClosingPerson) {
-    const mine = p.attendanceId in own ? toIso(own[p.attendanceId]) : null
-    const until = mine ?? (end && p.pressedOutAt && Date.parse(p.pressedOutAt) < Date.parse(end) ? p.pressedOutAt : end)
-    if (!until) return null
-    const from = Math.max(Date.parse(p.checkInAt), Date.parse(shift.startAt))
-    return `Tính tới ${fmtTime(until)}, ${fmtDuration(Math.max(0, Math.floor((Date.parse(until) - from) / 60_000)))}`
+  // Không sửa thì giữ đúng giờ đã bấm (cả giây), sửa thì lấy giờ HH:mm đầu tiên sau lúc vào ca
+  function endOf(p: ClosingPerson) {
+    const t = times[p.attendanceId] ?? ''
+    const base = baseOf(p)
+    if (base && t === vnClock(base)) return base
+    return /^\d{2}:\d{2}$/.test(t) ? afterCheckIn(p.checkInAt, t) : null
   }
+  const changed = (p: ClosingPerson) => !p.closeAt || endOf(p) !== p.closeAt
+  const filled = editable.filter((p) => times[p.attendanceId] && changed(p))
 
-  function submit(e: FormEvent) {
-    e.preventDefault()
+  function approve(list: ClosingPerson[]) {
     const next: Record<string, string> = {}
-    const check = (key: string, iso: string | null, from: string, what: string) => {
-      if (!iso) next[key] = `Chọn ${what}.`
-      else if (Date.parse(iso) > Date.now()) next[key] = `Giờ này chưa tới. Chọn giờ từ ${fmtTime(from)} tới bây giờ.`
+    for (const p of list) {
+      const end = endOf(p)
+      if (!end) next[p.attendanceId] = 'Nhập giờ ra.'
+      else if (Date.parse(end) <= Date.parse(p.checkInAt)) next[p.attendanceId] = `Giờ ra phải sau giờ vào ca (${fmtTime(p.checkInAt)}).`
+      else if (Date.parse(end) > Date.now()) next[p.attendanceId] = `Giờ này chưa tới. Chọn giờ từ ${fmtTime(p.checkInAt)} tới bây giờ.`
     }
-    check('all', end, shift.startAt, 'giờ kết thúc ca')
-    const people = Object.entries(own).map(([attendanceId, t]) => {
-      const iso = toIso(t)
-      check(attendanceId, iso, shift.startAt, 'giờ về của người này')
-      return { attendanceId, endAt: iso ?? '' }
-    })
     setErrors(next)
     if (Object.keys(next).length) return
     void send(
-      () => setClosing(shift.shiftId, { endAt: end!, people }),
-      () => onDone(`Đã chốt ${shift.shiftName} ${dayMonth(shift.workDate)} lúc ${fmtTime(end!)}. Nhân viên đã được báo.`),
+      () => setClosing(shift.shiftId, { people: list.map((p) => ({ attendanceId: p.attendanceId, endAt: endOf(p)! })) }),
+      () => onDone(`Đã duyệt giờ ${list.length === 1 ? (list[0].staff.fullName ?? 'nhân viên') : `${list.length} người`}, ${shift.shiftName} ${dayMonth(shift.workDate)}. Giờ đã vào bảng lương.`),
     )
   }
 
-  const locked = shift.lock !== null
   return (
     <Modal
-      title={`Chốt giờ ${shift.shiftName}`}
+      title={`Duyệt giờ ${shift.shiftName}`}
       subtitle={`${weekdayOf(shift.workDate)}, ${dayMonth(shift.workDate)}, bắt đầu ${fmtTime(shift.startAt)}`}
       icon="nights_stay"
       iconCls="bg-primary-container text-on-primary"
       onClose={onClose}
-      onSubmit={submit}
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault()
+        approve(filled)
+      }}
       footer={
         <>
           <CancelBtn onClose={onClose} label="Đóng" />
           {!locked && (
-            <button type="submit" disabled={busy} className="cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary disabled:cursor-wait disabled:opacity-60">
-              {busy ? 'Đang lưu…' : shift.status === 'DONE' ? 'Chốt lại' : 'Chốt giờ'}
+            <button type="submit" disabled={busy || !filled.length} className="cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary disabled:cursor-not-allowed disabled:opacity-60">
+              {busy ? 'Đang lưu…' : filled.length > 1 ? `Duyệt ${filled.length} người` : 'Duyệt'}
             </button>
           )}
         </>
       }
     >
       <Banner msg={error} />
-      {locked && <p className="text-body-sm text-on-surface-variant">{shift.lock === 'CLOSED' ? 'Lương tháng này đã chốt nên không đổi được giờ.' : 'Đã quá hạn quản lý nhập lương, cần chủ quán chốt giờ.'}</p>}
-      <label className="block space-y-1 text-body-sm font-semibold text-on-surface">
-        Ca kết thúc lúc
-        <input type="time" value={time} disabled={locked} onChange={(e) => setTime(e.target.value)} aria-describedby="closing-hint closing-err" className={inputCls} />
-      </label>
-      <p id="closing-hint" className="text-caption text-on-surface-variant">Ai về sớm hơn thì tính tới lúc bấm tan ca. Ai bấm muộn hơn hoặc quên bấm thì tính tới giờ này.</p>
-      <FieldError id="closing-err" msg={errors.all} />
-      {shift.working > 0 && !locked && <p className="rounded-xl bg-tertiary-fixed px-space-md py-2 text-body-sm text-on-tertiary-fixed-variant">{shift.working} người chưa bấm tan ca. Chốt xong, họ được tan ca theo giờ bạn chốt.</p>}
+      <p className="text-body-sm text-on-surface-variant">
+        {locked
+          ? shift.lock === 'CLOSED'
+            ? 'Lương tháng này đã chốt nên không đổi được giờ.'
+            : 'Đã quá hạn quản lý nhập lương, cần chủ quán duyệt giờ.'
+          : 'Giờ ra đúng thì duyệt luôn, chưa đúng thì sửa rồi duyệt. Công tính tới đúng giờ ra này.'}
+      </p>
       <ul className="divide-y divide-surface-container">
         {shift.people.map((p) => {
           const name = p.staff.fullName ?? 'Nhân viên'
           const id = p.attendanceId
+          const canEdit = !locked && p.canEdit
+          const end = canEdit ? endOf(p) : p.closeAt
+          const minutes = end ? Math.max(0, Math.floor((Date.parse(end) - Date.parse(p.payFrom)) / 60_000)) : 0
+          const late = p.lateMinutes + p.excusedLateMinutes
           return (
             <li key={id} className="space-y-space-xs py-space-sm">
               <div className="flex flex-wrap items-center justify-between gap-space-sm">
@@ -730,35 +727,39 @@ function ClosingDialog({ shift, onClose, onDone, onLogout }: { shift: ShiftClosi
                   <span className="min-w-0 text-body-sm text-on-surface">
                     <span className="block font-semibold">{name}</span>
                     <span className="block text-caption text-on-surface-variant">
-                      Vào {fmtTime(p.checkInAt)}, {p.pressedOutAt ? `bấm tan ca ${fmtTime(p.pressedOutAt)}` : p.working ? 'chưa tan ca' : 'không bấm tan ca'}
+                      Vào {fmtTime(p.checkInAt)}, {late ? `trễ ${late} phút${p.lateMinutes ? '' : ' có phép'}` : 'đúng giờ'}
                     </span>
+                    <span className="block text-caption text-on-surface-variant">{p.pressedOutAt ? `Bấm tan ca ${fmtTime(p.pressedOutAt)}` : p.working ? 'Chưa tan ca' : 'Quên bấm tan ca'}</span>
                   </span>
                 </span>
-                <span className="text-right text-body-sm text-on-surface">
-                  {p.decided ? (p.decided === 'WALKOUT' ? 'Đã ghi bỏ ca' : 'Đã sửa công riêng') : p.canEdit ? preview(p) : 'Cần người khác chốt'}
-                  {p.canEdit && !locked && (
-                    <button
-                      type="button"
-                      aria-label={id in own ? `Bỏ giờ riêng của ${name}` : `Sửa giờ riêng của ${name}`}
-                      onClick={() => {
-                        const rest = { ...own }
-                        if (id in rest) delete rest[id]
-                        else rest[id] = time
-                        setOwn(rest)
-                      }}
-                      className="ml-2 cursor-pointer font-semibold text-primary hover:underline"
-                    >
-                      {id in own ? 'Bỏ giờ riêng' : 'Sửa riêng'}
-                    </button>
-                  )}
-                </span>
+                {canEdit ? (
+                  <span className="flex items-center gap-space-sm">
+                    <input
+                      type="time"
+                      aria-label={`Giờ ra của ${name}`}
+                      aria-invalid={!!errors[id]}
+                      aria-describedby={`closing-${id}-err`}
+                      value={times[id]}
+                      onChange={(e) => setTimes({ ...times, [id]: e.target.value })}
+                      className={`${inputCls} !w-32`}
+                    />
+                    {changed(p) ? (
+                      <button type="button" disabled={busy} aria-label={`Duyệt giờ của ${name}`} onClick={() => approve([p])} className="cursor-pointer rounded-lg bg-surface-container-high px-3 py-2 text-body-sm font-semibold text-on-surface hover:bg-surface-container-highest disabled:opacity-60">
+                        Duyệt
+                      </button>
+                    ) : (
+                      <span className="text-body-sm font-semibold text-emerald-300">Đã duyệt</span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-right text-body-sm text-on-surface">
+                    {p.decided ? (p.decided === 'WALKOUT' ? 'Đã ghi bỏ ca' : 'Đã sửa công riêng') : p.closeAt ? `Đã duyệt tới ${fmtTime(p.closeAt)}` : locked ? 'Chưa duyệt' : 'Cần người khác duyệt'}
+                  </span>
+                )}
               </div>
-              {id in own && (
-                <>
-                  <input type="time" aria-label={`Giờ về của ${name}`} value={own[id]} disabled={locked} onChange={(e) => setOwn({ ...own, [id]: e.target.value })} aria-describedby={`closing-${id}-err`} className={inputCls} />
-                  <FieldError id={`closing-${id}-err`} msg={errors[id]} />
-                </>
-              )}
+              {end && !p.decided && <p className="text-right text-caption text-on-surface-variant">Tính công {fmtDuration(minutes)}</p>}
+              <FieldError id={`closing-${id}-err`} msg={errors[id]} />
+              {canEdit && p.working && <p className="text-caption text-on-surface-variant">Người này chưa bấm tan ca. Nhập giờ ra và duyệt thì họ ra ca luôn.</p>}
             </li>
           )
         })}

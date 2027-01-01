@@ -156,55 +156,62 @@ describe('Quản lý (nhân viên có quyền shift.manage)', () => {
   })
 })
 
-describe('Chốt giờ ca tới hết khách', () => {
-  const person = (o: Record<string, unknown>) => ({ checkInAt: '2026-12-22T15:00:00.000Z', pressedOutAt: null, working: false, closeAt: null, workedMinutes: 0, decided: null, canEdit: true, ...o })
+describe('Duyệt giờ ca khuya (tới hết khách)', () => {
+  const person = (o: Record<string, unknown>) => ({ checkInAt: '2026-12-22T15:00:00.000Z', payFrom: '2026-12-22T15:00:00.000Z', lateMinutes: 0, excusedLateMinutes: 0, pressedOutAt: null, working: false, closeAt: null, workedMinutes: 0, decided: null, canEdit: true, ...o })
   const shift = {
-    shiftId: 'k1', shiftName: 'Ca khuya', workDate: '2026-12-22', startAt: '2026-12-22T15:00:00.000Z', status: 'PENDING', closeAt: null, closedBy: null,
-    suggestAt: '2026-12-22T20:00:00.000Z', working: 0, lock: null,
+    shiftId: 'k1', shiftName: 'Ca khuya', workDate: '2026-12-22', startAt: '2026-12-22T15:00:00.000Z', status: 'PENDING', closedBy: null, waiting: 3, working: 0, lock: null,
     people: [
-      person({ attendanceId: 'a1', staff: { id: 's1', fullName: 'Lê Mai' }, pressedOutAt: '2026-12-22T20:00:00.000Z' }),
-      person({ attendanceId: 'a2', staff: { id: 's2', fullName: 'Võ Phát' }, pressedOutAt: '2026-12-22T18:00:00.000Z' }),
+      person({ attendanceId: 'a1', staff: { id: 's1', fullName: 'Lê Mai' }, pressedOutAt: '2026-12-22T20:00:25.000Z' }),
+      person({ attendanceId: 'a2', staff: { id: 's2', fullName: 'Võ Phát' }, checkInAt: '2026-12-22T15:12:00.000Z', payFrom: '2026-12-22T15:12:00.000Z', lateMinutes: 12, pressedOutAt: '2026-12-22T18:00:00.000Z' }),
       person({ attendanceId: 'a3', staff: { id: 's3', fullName: 'Trần An' } }),
     ],
   }
-
-  it('chọn giờ chung → xem trước giờ từng người, sửa riêng 1 người, gửi đúng giờ hôm sau', async () => {
-    let body: unknown
-    let items: unknown[] = [shift]
+  const openDialog = async (items: unknown[]) => {
+    const sent: unknown[] = []
     server.use(
       http.get('/api/v1/attendance/closings', () => ok({ pending: items.length, items })),
       http.put('/api/v1/attendance/closings/k1', async ({ request }) => {
-        body = await request.json()
-        items = []
-        return ok({ pending: 0, items: [{ ...shift, status: 'DONE', closeAt: '2026-12-22T19:30:00.000Z', closedBy: 'Boss' }] })
+        sent.push(await request.json())
+        return ok({ pending: 0, items: [] })
       }),
     )
     const ue = userEvent.setup()
     render(<ShiftClosings onLogout={vi.fn()} />)
-    const card = await screen.findByRole('button', { name: 'Chốt giờ Ca khuya thứ 3 22/12' })
-    expect(card).toHaveTextContent('1 người quên bấm tan ca')
+    const card = await screen.findByRole('button', { name: 'Duyệt giờ Ca khuya thứ 3 22/12' })
     await ue.click(card)
-    const dialog = screen.getByRole('dialog')
-    const time = within(dialog).getByLabelText('Ca kết thúc lúc')
-    expect(time).toHaveValue('03:00') // người bấm tan ca muộn nhất
-    fireEvent.change(time, { target: { value: '02:30' } })
+    return { ue, sent, card, dialog: screen.getByRole('dialog') }
+  }
+
+  it('đúng giờ → duyệt luôn 1 người với đúng giờ đã bấm; người quên bấm phải nhập giờ', async () => {
+    const { ue, sent, card, dialog } = await openDialog([shift])
+    expect(card).toHaveTextContent('1 người quên bấm tan ca')
     const rows = within(dialog).getAllByRole('listitem')
-    expect(rows[0]).toHaveTextContent('Tính tới 02:30, 4h30')
-    expect(rows[1]).toHaveTextContent('Tính tới 01:00, 3h00')
-    expect(rows[2]).toHaveTextContent('không bấm tan ca')
-    await ue.click(within(rows[2]).getByRole('button', { name: 'Sửa giờ riêng của Trần An' }))
-    fireEvent.change(within(rows[2]).getByLabelText('Giờ về của Trần An'), { target: { value: '02:50' } })
-    await ue.click(within(dialog).getByRole('button', { name: 'Chốt giờ' }))
-    await waitFor(() => expect(body).toEqual({ endAt: '2026-12-22T19:30:00.000Z', people: [{ attendanceId: 'a3', endAt: '2026-12-22T19:50:00.000Z' }] }))
+    expect(rows[0]).toHaveTextContent('đúng giờ')
+    expect(rows[0]).toHaveTextContent('Tính công 5h00')
+    expect(rows[1]).toHaveTextContent('trễ 12 phút')
+    expect(rows[2]).toHaveTextContent('Quên bấm tan ca')
+    await ue.click(within(rows[2]).getByRole('button', { name: 'Duyệt giờ của Trần An' }))
+    expect(rows[2]).toHaveTextContent('Nhập giờ ra.')
+    expect(sent).toEqual([])
+    await ue.click(within(rows[0]).getByRole('button', { name: 'Duyệt giờ của Lê Mai' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Đã duyệt giờ Lê Mai')
+    expect(sent).toEqual([{ people: [{ attendanceId: 'a1', endAt: '2026-12-22T20:00:25.000Z' }] }])
   })
 
-  it('tháng đã chốt lương: chỉ xem; không có ca nào thì ẩn', async () => {
-    server.use(http.get('/api/v1/attendance/closings', () => ok({ pending: 1, items: [{ ...shift, lock: 'CLOSED' }] })))
-    const ue = userEvent.setup()
-    const { unmount } = render(<ShiftClosings onLogout={vi.fn()} />)
-    await ue.click(await screen.findByRole('button', { name: /Chốt giờ Ca khuya/ }))
-    expect(screen.getByRole('dialog')).toHaveTextContent('Lương tháng này đã chốt')
-    expect(screen.queryByRole('button', { name: 'Chốt giờ' })).not.toBeInTheDocument()
-    unmount()
+  it('sai giờ → sửa rồi duyệt cả ca một lần', async () => {
+    const { ue, sent, dialog } = await openDialog([shift])
+    fireEvent.change(within(dialog).getByLabelText('Giờ ra của Võ Phát'), { target: { value: '02:30' } })
+    expect(within(dialog).getAllByRole('listitem')[1]).toHaveTextContent('Tính công 4h18')
+    fireEvent.change(within(dialog).getByLabelText('Giờ ra của Trần An'), { target: { value: '02:50' } })
+    await ue.click(within(dialog).getByRole('button', { name: 'Duyệt 3 người' }))
+    await waitFor(() =>
+      expect(sent).toEqual([{ people: [{ attendanceId: 'a1', endAt: '2026-12-22T20:00:25.000Z' }, { attendanceId: 'a2', endAt: '2026-12-22T19:30:00.000Z' }, { attendanceId: 'a3', endAt: '2026-12-22T19:50:00.000Z' }] }]),
+    )
+  })
+
+  it('tháng đã chốt lương: chỉ xem', async () => {
+    const { dialog } = await openDialog([{ ...shift, lock: 'CLOSED' }])
+    expect(dialog).toHaveTextContent('Lương tháng này đã chốt')
+    expect(within(dialog).queryByRole('button', { name: /Duyệt/ })).not.toBeInTheDocument()
   })
 })

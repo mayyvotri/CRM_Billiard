@@ -21,7 +21,7 @@ export type Attendance = {
   overtimeMinutes: number // phút ở lại thêm có ghi lý do
   flags: AttendanceFlag[]
   status: AttendanceStatus
-  closePending?: boolean // ca tới hết khách, chờ quản lý chốt giờ (chưa tính công)
+  closePending?: boolean // ca tới hết khách, chờ quản lý duyệt giờ (chưa tính công)
   payUntil?: string | null // giờ công tính tới lúc này (null = không giới hạn); ở lại lâu hơn phải ghi lý do
   relievedAt?: string | null // có người vào thay từ lúc này
 }
@@ -36,7 +36,7 @@ export const FLAG_LABEL: Record<AttendanceFlag, string> = {
   UNSCHEDULED: 'Vào ca đột xuất', // quản lý đã duyệt
   COVER: 'Ở lại hỗ trợ', // ở lại thay người ca sau xin đến trễ
   WALKOUT: 'Bỏ ca', // quản lý cho ra ca
-  CLOSE_PENDING: 'Chờ quản lý chốt giờ', // ca tới hết khách, chưa tính công
+  CLOSE_PENDING: 'Chờ quản lý duyệt giờ', // ca tới hết khách, chưa tính công
   EARLY_PENDING: 'Vào sớm chờ duyệt', // phần vào sớm chưa tính công
   EARLY_APPROVED: 'Vào ca sớm',
   EARLY_REJECTED: 'Vào sớm không duyệt', // tính công từ giờ bắt đầu ca
@@ -222,16 +222,19 @@ export async function undoWalkout(id: string) {
   return (await apiRequest<WalkoutMonth>(`/attendance/walkouts/${id}`, { method: 'DELETE' })).body.data
 }
 
-// ---- Chốt giờ ca tới hết khách (shift.manage) ----
+// ---- Duyệt giờ ca tới hết khách (shift.manage) ----
 export type ClosingPerson = {
   attendanceId: string
   staff: { id: string; fullName: string | null }
   checkInAt: string
   pressedOutAt: string | null // null = chưa bấm / quên bấm tan ca
   working: boolean
-  closeAt: string | null // giờ đã chốt cho người này
+  closeAt: string | null // giờ ra đã duyệt
+  payFrom: string // giờ công tính từ lúc này
+  lateMinutes: number
+  excusedLateMinutes: number
   workedMinutes: number
-  decided: 'WALKOUT' | 'FIXED' | null // đã xử lý riêng, chốt ca không đổi
+  decided: 'WALKOUT' | 'FIXED' | null // đã xử lý riêng, không duyệt ở đây
   canEdit: boolean
 }
 export type ShiftClosing = {
@@ -240,10 +243,9 @@ export type ShiftClosing = {
   workDate: string
   startAt: string
   status: 'PENDING' | 'DONE'
-  closeAt: string | null
+  waiting: number // số lượt chưa duyệt
   closedById?: string | null
   closedBy: string | null
-  suggestAt: string | null // người bấm tan ca muộn nhất
   working: number
   lock: 'CLOSED' | 'DEADLINE' | null
   people: ClosingPerson[]
@@ -252,8 +254,8 @@ export type ShiftClosings = { pending: number; items: ShiftClosing[] }
 export async function getClosings(signal?: AbortSignal) {
   return (await apiRequest<ShiftClosings>('/attendance/closings', { signal })).body.data
 }
-// people = giờ riêng của từng người. 409 ATTENDANCE_CHANGED / OVERLAP / NOTHING_TO_CLOSE / PAYROLL_CLOSED / PAYROLL_DEADLINE
-export async function setClosing(shiftId: string, body: { endAt: string; people: { attendanceId: string; endAt: string }[] }) {
+// people = giờ ra được duyệt của từng người. 409 ATTENDANCE_CHANGED / OVERLAP / PAYROLL_CLOSED / PAYROLL_DEADLINE
+export async function setClosing(shiftId: string, body: { people: { attendanceId: string; endAt: string }[] }) {
   return (await apiRequest<ShiftClosings>(`/attendance/closings/${shiftId}`, { method: 'PUT', body })).body.data
 }
 

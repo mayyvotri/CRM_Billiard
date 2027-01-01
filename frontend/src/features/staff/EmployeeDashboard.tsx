@@ -70,9 +70,9 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
       a.status === 'OPEN' && a.flags?.includes('EARLY_PENDING')
         ? `Đã vào ca sớm lúc ${fmtTime(a.checkInAt)}. Được đồng ý thì giờ công tính từ lúc này.`
         : a.status === 'OPEN'
-        ? `Đã vào ca lúc ${fmtTime(a.checkInAt)}${a.lateMinutes ? `, trễ ${a.lateMinutes} phút` : ''}.`
+        ? `Đã vào ca lúc ${fmtTime(a.checkInAt)}${a.lateMinutes ? `, trễ ${a.lateMinutes} phút` : a.shiftId ? ', đúng giờ' : ''}.`
         : a.closePending
-          ? `Đã tan ca lúc ${fmtTime(a.checkOutAt ?? '')}. Quản lý sẽ chốt giờ kết thúc ca rồi mới tính công.`
+          ? `Đã tan ca lúc ${fmtTime(a.checkOutAt ?? '')}. Quản lý duyệt giờ xong thì giờ công vào bảng lương.`
           : `Đã tan ca lúc ${fmtTime(a.checkOutAt ?? '')}, tính công ${fmtDuration(a.workedMinutes)}.${
             a.overtimeMinutes
               ? ` Đã gửi quản lý duyệt thêm ${fmtOvertime(a.overtimeMinutes)} ở lại.`
@@ -377,7 +377,7 @@ const Tag = ({ tone, children }: { tone: 'ok' | 'warn' | 'bad'; children: ReactN
   </span>
 )
 
-// Ca tới hết khách: không có giờ kết thúc, quản lý chốt giờ
+// Ca tới hết khách: không có giờ kết thúc, quản lý duyệt giờ ra
 const untilClose = (a: Attendance) => !!a.shiftId && !a.plannedEndAt
 
 type RecordsProps = { items: Attendance[] | null; failed: boolean; pendingFix: Set<string | undefined>; onFix: (a: Attendance) => void }

@@ -283,7 +283,7 @@ describe('Chấm công: chống gian lận', () => {
       await phatClock('OUT', END);
       await request(app).post(`/api/v1/attendance/requests/${(await ask())._id}/approve`).set('Authorization', auth(boss)).send({});
       assert.equal((await Attendance.findOne({ userId: phat._id })).workedMinutes, 0);
-      await setClosing((await Shift.findOne({ staffIds: phat._id }))._id, { endAt: END.toISOString() }, { actor: actor(boss) }, mins(END, 600));
+      await setClosing((await Shift.findOne({ staffIds: phat._id }))._id, { people: [{ attendanceId: String((await Attendance.findOne({ userId: phat._id }))._id), endAt: END.toISOString() }] }, { actor: actor(boss) }, mins(END, 600));
       assert.equal((await Attendance.findOne({ userId: phat._id })).workedMinutes, 480);
     });
   });

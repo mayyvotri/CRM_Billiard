@@ -401,6 +401,7 @@ const relievable = (userId, shiftId, now) => ({
 
 /** Danh sách để chọn khi vào ca: cùng khu vực lên trước, rồi tới người hết ca sớm nhất. Đã thay 1 người trong ca này thì không hỏi nữa. */
 async function reliefOptions(userId, shift, now) {
+  if (shift.untilClose) return []; // ca khuya không cần chọn người thay
   const mine = await Attendance.distinct('_id', { userId, shiftId: shift._id });
   if (mine.length && (await Attendance.exists({ 'relief.attendanceId': { $in: mine } }))) return [];
   const asked = await AttendanceRequest.distinct('relievesId', { type: 'EARLY', status: 'PENDING', waiting: 'STAFF' }); // đã có người khác hỏi thay
@@ -436,8 +437,9 @@ async function checkIn(userId, now, free, relieves = null, early = false, reason
   shift ??= ahead;
   if (!shift) await rejectNoShift(userId, now);
   const goneError = () => new AppError('INVALID_STATE', 'Người này vừa tan ca hoặc đã có người khác vào thay, hãy chọn lại', [{ reason: 'RELIEF_GONE' }]);
-  const leaving = relieves ? await Attendance.findOne({ _id: relieves, ...relievable(userId, shift._id, now) }).lean() : null;
-  if (relieves && !leaving) throw goneError();
+  // Ca tới hết khách (02/01/2027): không thay ai, chỉ vào ca và xét đúng giờ / trễ
+  const leaving = relieves && !shift.untilClose ? await Attendance.findOne({ _id: relieves, ...relievable(userId, shift._id, now) }).lean() : null;
+  if (relieves && !shift.untilClose && !leaving) throw goneError();
   let request = null;
   // Vào lại cùng một ca (ra ngoài giữa ca): không tính trễ lần nữa, bỏ "về sớm" của lượt trước
   const again = await Attendance.exists({ userId, shiftId: shift._id });
@@ -1110,18 +1112,18 @@ export async function undoWalkout(id, ctx, now = new Date()) {
   return listWalkouts({ month: a.workDate.slice(0, 7) }, ctx.actor, now);
 }
 
-// ---------------- Chốt giờ ca tới hết khách (01/01/2027) ----------------
+// ---------------- Duyệt giờ ca tới hết khách (01/01/2027, duyệt từng người từ 02/01/2027) ----------------
 
-const CLOSING_HISTORY = 10; // số ca đã chốt gần nhất còn hiện để sửa lại
+const CLOSING_HISTORY = 10; // số ca đã duyệt gần nhất còn hiện để sửa lại
 const closingUserFields = { fullName: 1, role: 1, permissions: 1, revokedPermissions: 1, staffType: 1 };
 
-/** GET /attendance/closings (shift.manage): các ca tới hết khách đã có người vào ca, chưa chốt lên trước, kèm vài ca đã chốt gần nhất. */
+/** GET /attendance/closings (shift.manage): các ca tới hết khách đã có người vào ca, còn lượt chưa duyệt lên trước, kèm vài ca đã duyệt gần nhất. */
 export async function listClosings(actor, now = new Date()) {
   const thisMonth = vnDate(now).slice(0, 7);
   const from = `${vnDate(new Date(new Date(`${thisMonth}-01T00:00:00+07:00`) - HOUR)).slice(0, 7)}-01`; // từ đầu tháng trước
   const shifts = await Shift.find({ untilClose: true, scheduledBy: { $ne: null }, shiftDate: { $gte: from }, startAt: { $lte: new Date(now.getTime() + EARLY_CHECKIN_MINUTES * MINUTE) } }).sort({ startAt: -1 }).lean();
   const records = await Attendance.find({ shiftId: { $in: shifts.map((s) => s._id) }, plannedEndAt: null }).sort({ checkInAt: 1 }).lean();
-  const users = await User.find({ _id: { $in: [...records.map((r) => r.userId), ...shifts.map((s) => s.closing?.by).filter(Boolean)] } }, closingUserFields).lean();
+  const users = await User.find({ _id: { $in: [...records.map((r) => r.userId), ...shifts.map((s) => s.closing?.by).filter(Boolean), ...records.map((r) => r.closeBy).filter(Boolean)] } }, closingUserFields).lean();
   const userOf = new Map(users.map((u) => [String(u._id), u]));
   const lockOf = new Map();
   for (const m of new Set(shifts.map((s) => s.shiftDate.slice(0, 7)))) lockOf.set(m, await payrollLock(m, actor, now));
@@ -1129,13 +1131,13 @@ export async function listClosings(actor, now = new Date()) {
   for (const s of shifts) {
     const rows = records.filter((r) => String(r.shiftId) === String(s._id));
     const waiting = rows.some(awaitsClose);
-    if (!waiting && !s.closing) continue;
-    const pressed = rows.map((r) => (r.closeAt ? r.pressedOutAt : r.checkOutAt)).filter(Boolean);
+    if (!waiting && !s.closing && !rows.some((r) => r.closeAt)) continue;
+    const by = rows.findLast((r) => r.closeBy)?.closeBy ?? s.closing?.by ?? null;
     items.push({
       shiftId: String(s._id), shiftName: s.name, workDate: s.shiftDate, startAt: iso(plannedStart(s)),
       status: waiting ? 'PENDING' : 'DONE',
-      closeAt: iso(s.closing?.at), closedById: s.closing ? String(s.closing.by) : null, closedBy: s.closing ? (userOf.get(String(s.closing.by))?.fullName ?? null) : null,
-      suggestAt: pressed.length ? iso(Math.max(...pressed.map((d) => d.getTime()))) : null, // người bấm tan ca muộn nhất
+      waiting: rows.filter(awaitsClose).length, // số lượt chưa duyệt
+      closedById: by ? String(by) : null, closedBy: by ? (userOf.get(String(by))?.fullName ?? null) : null,
       working: rows.filter((r) => r.status === 'OPEN' && !isStale(r, now)).length,
       lock: lockOf.get(s.shiftDate.slice(0, 7)),
       people: rows.map((r) => ({
@@ -1145,8 +1147,11 @@ export async function listClosings(actor, now = new Date()) {
         pressedOutAt: iso(r.closeAt ? r.pressedOutAt : r.checkOutAt),
         working: r.status === 'OPEN' && !isStale(r, now),
         closeAt: iso(r.closeAt),
+        payFrom: iso(payStartOf(r)), // giờ công tính từ lúc này
+        lateMinutes: r.lateMinutes ?? 0,
+        excusedLateMinutes: r.excusedLateMinutes ?? 0,
         workedMinutes: r.workedMinutes,
-        decided: r.walkout ? 'WALKOUT' : r.fix ? 'FIXED' : null, // đã xử lý riêng, chốt ca không đổi
+        decided: r.walkout ? 'WALKOUT' : r.fix ? 'FIXED' : null, // đã xử lý riêng, không duyệt ở đây
         canEdit: closable(r) && !!userOf.get(String(r.userId)) && mayEnd(actor, userOf.get(String(r.userId))),
       })),
     });
@@ -1156,68 +1161,69 @@ export async function listClosings(actor, now = new Date()) {
 }
 
 /**
- * PUT /attendance/closings/:shiftId (shift.manage): chốt giờ kết thúc ca tới hết khách cho cả ca; chốt lại được tới khi chốt lương tháng.
- * Mỗi người: tính tới lúc tự bấm tan ca, nhưng không quá giờ chốt; quên bấm / chưa bấm → ra ca luôn theo giờ chốt.
- * people = giờ riêng của từng người (vd ở lại dọn dẹp), thay cho giờ chung. Lượt bỏ ca / đã sửa công riêng giữ nguyên.
+ * PUT /attendance/closings/:shiftId (shift.manage): duyệt giờ ra của từng người trong ca tới hết khách; duyệt lại được tới khi chốt lương tháng.
+ * endAt = giờ ra được duyệt: đúng như nhân viên bấm, hoặc quản lý sửa lại (quên bấm thì quản lý nhập). Công tính tới đúng giờ này, không cộng 15 phút.
+ * Người còn đang làm mà được duyệt giờ ra → ra ca luôn. Lượt bỏ ca / đã sửa công riêng giữ nguyên. Giờ nhân viên tự bấm còn ở pressedOutAt.
  */
-export async function setClosing(shiftId, { endAt, people = [] }, ctx, now = new Date()) {
+export async function setClosing(shiftId, { people }, ctx, now = new Date()) {
   const shift = await Shift.findOne({ _id: shiftId, scheduledBy: { $ne: null } }).lean();
   if (!shift) throw new AppError('NOT_FOUND', 'Không tìm thấy ca');
-  if (!shift.untilClose) throw new AppError('INVALID_STATE', 'Ca này đã có giờ kết thúc nên không cần chốt', [{ reason: 'NOT_UNTIL_CLOSE' }]);
-  const start = plannedStart(shift);
-  const end = new Date(endAt);
-  const latest = Math.min(now.getTime(), start.getTime() + MAX_OPEN_HOURS * HOUR);
-  const wrongTime = (field) => new AppError('VALIDATION_ERROR', `Giờ kết thúc phải sau giờ bắt đầu ca (${fmtVnTime(start)}), không ở tương lai và không quá ${MAX_OPEN_HOURS} giờ`, [{ field, reason: 'TIME_INVALID' }]);
-  if (end <= start || end > latest) throw wrongTime('body.endAt');
-  const own = new Map(people.map((p) => [p.attendanceId, new Date(p.endAt)]));
+  if (!shift.untilClose) throw new AppError('INVALID_STATE', 'Ca này đã có giờ kết thúc nên không cần duyệt giờ ra', [{ reason: 'NOT_UNTIL_CLOSE' }]);
+  const ends = new Map(people.map((p) => [p.attendanceId, new Date(p.endAt)]));
   const done = [];
   await withOpenPayroll(shift.shiftDate.slice(0, 7), ctx.actor, now, async (session) => {
     done.length = 0; // giao dịch chạy lại thì tính lại từ đầu
     const records = await Attendance.find({ shiftId: shift._id, plannedEndAt: null }).session(session).lean();
     const users = await User.find({ _id: { $in: records.map((r) => r.userId) } }, closingUserFields).lean();
     const userOf = new Map(users.map((u) => [String(u._id), u]));
-    const rows = records.filter((r) => closable(r) && userOf.has(String(r.userId)) && mayEnd(ctx.actor, userOf.get(String(r.userId))));
-    if (!rows.length) throw new AppError('INVALID_STATE', 'Ca này không có ai để bạn chốt giờ', [{ reason: 'NOTHING_TO_CLOSE' }]);
-    const ids = new Set(rows.map((r) => String(r._id)));
-    if ([...own.keys()].some((id) => !ids.has(id))) throw new AppError('INVALID_STATE', 'Danh sách người trong ca vừa thay đổi, hãy tải lại', [{ reason: 'ATTENDANCE_CHANGED' }]);
+    const rows = records.filter((r) => ends.has(String(r._id)) && closable(r) && userOf.has(String(r.userId)) && mayEnd(ctx.actor, userOf.get(String(r.userId))));
+    if (rows.length !== ends.size) throw new AppError('INVALID_STATE', 'Danh sách người trong ca vừa thay đổi, hãy tải lại', [{ reason: 'ATTENDANCE_CHANGED' }]);
     for (const a of rows) {
       const name = userOf.get(String(a.userId)).fullName ?? 'Nhân viên';
-      const mine = own.get(String(a._id));
-      if (mine && (mine < a.checkInAt || mine > latest)) throw wrongTime('body.people');
-      const pressed = (a.closeAt ? a.pressedOutAt : a.checkOutAt) ?? null;
-      const closeAt = mine ?? end;
-      const until = new Date(Math.max(a.checkInAt, mine ?? Math.min(pressed ?? end, end)));
-      const out = pressed && pressed > until ? pressed : until;
-      if (!pressed || out > pressed) {
-        try {
-          await assertNoOverlap(a.userId, a.checkInAt, out, a._id, session);
-        } catch (err) {
-          throw err instanceof AppError ? new AppError(err.code, `${name}: ${err.message}`, err.details) : err;
-        }
+      const end = ends.get(String(a._id));
+      if (end <= a.checkInAt || end > now || end - a.checkInAt > MAX_OPEN_HOURS * HOUR) {
+        throw new AppError('VALIDATION_ERROR', `${name}: giờ ra phải sau giờ vào ca (${fmtVnTime(a.checkInAt)}), không ở tương lai và không quá ${MAX_OPEN_HOURS} giờ`, [{ field: 'body.people', reason: 'TIME_INVALID' }]);
       }
-      const { worked } = payOf({ ...a, closeAt }, out);
+      const pressed = (a.closeAt ? a.pressedOutAt : a.checkOutAt) ?? null;
+      try {
+        await assertNoOverlap(a.userId, a.checkInAt, end, a._id, session);
+      } catch (err) {
+        throw err instanceof AppError ? new AppError(err.code, `${name}: ${err.message}`, err.details) : err;
+      }
+      const { worked } = payOf({ ...a, closeAt: end }, end);
       const res = await Attendance.updateOne(
         { _id: a._id, status: a.status, checkOutAt: a.checkOutAt ?? null, workedMinutes: a.workedMinutes, fix: null, walkout: null },
-        { $set: { status: 'CLOSED', checkOutAt: out, closeAt, pressedOutAt: pressed, workedMinutes: worked, overtimeMinutes: 0 }, $pull: { flags: 'CLOSE_PENDING' } },
+        { $set: { status: 'CLOSED', checkOutAt: end, closeAt: end, closeBy: ctx.actor.id, pressedOutAt: pressed, workedMinutes: worked, overtimeMinutes: 0 }, $pull: { flags: 'CLOSE_PENDING' } },
         { session },
       );
       if (!res.matchedCount) throw new AppError('INVALID_STATE', 'Có người vừa tan ca hoặc vừa được sửa công, hãy tải lại', [{ reason: 'ATTENDANCE_CHANGED' }]);
-      if (!a.closeAt || a.workedMinutes !== worked) done.push({ a, from: payStartOf(a), until, worked });
+      if (!a.closeAt || a.workedMinutes !== worked) done.push({ a, pressed, end, worked });
     }
-    await Shift.updateOne({ _id: shift._id }, { $set: { closing: { at: end, by: ctx.actor.id, setAt: now } } }, { session });
-    await AuditLog.create([{ actorId: ctx.actor.id, action: 'ATTENDANCE_CLOSING', entityType: 'Shift', entityId: shift._id, before: { closeAt: iso(shift.closing?.at) }, after: { closeAt: iso(end), people: rows.length, ownTimes: own.size }, requestId: ctx.requestId ?? null }], { session });
+    // Ai trong ca cũng có giờ ra được duyệt → ca đã xong, không vào lại được nữa
+    const after = await Attendance.find({ shiftId: shift._id, plannedEndAt: null }).session(session).lean();
+    const came = new Set(after.map((r) => String(r.userId)));
+    if (!after.some(awaitsClose) && (shift.staffIds ?? []).every((id) => came.has(String(id)))) {
+      const last = new Date(Math.max(...after.map((r) => r.checkOutAt ?? r.checkInAt)));
+      await Shift.updateOne({ _id: shift._id }, { $set: { closing: { at: last, by: ctx.actor.id, setAt: now } } }, { session });
+    }
+    await AuditLog.create([{
+      actorId: ctx.actor.id, action: 'ATTENDANCE_CLOSING', entityType: 'Shift', entityId: shift._id,
+      before: { people: rows.map((a) => ({ attendanceId: String(a._id), checkOutAt: iso(a.checkOutAt) })) },
+      after: { people: rows.map((a) => ({ attendanceId: String(a._id), checkOutAt: iso(ends.get(String(a._id))) })) }, requestId: ctx.requestId ?? null,
+    }], { session });
   });
-  for (const { a, from, until, worked } of done) {
+  for (const { a, pressed, end, worked } of done) {
+    const changed = pressed && Math.abs(pressed - end) >= MINUTE ? `, quản lý sửa giờ ra từ ${fmtVnTime(pressed)} thành ${fmtVnTime(end)}` : '';
     await notifySafe(a.userId, {
-      type: 'SYSTEM', title: a.closeAt ? 'Giờ tan ca của bạn được chốt lại' : 'Đã chốt giờ tan ca', referenceType: 'ATTENDANCE_REQUEST', referenceId: a._id,
-      message: `${dayText(a)}: ${worked ? `tính công ${fmtVnTime(from)} – ${fmtVnTime(until)} (${Math.floor(worked / 60)}h${String(worked % 60).padStart(2, '0')})` : 'không có giờ công'}. Thấy chưa đúng thì báo quản lý.`,
+      type: 'SYSTEM', title: a.closeAt ? 'Giờ ca khuya được duyệt lại' : 'Đã duyệt giờ ca khuya', referenceType: 'ATTENDANCE_REQUEST', referenceId: a._id,
+      message: `${dayText(a)}: tính công ${fmtVnTime(payStartOf(a))} – ${fmtVnTime(end)} (${Math.floor(worked / 60)}h${String(worked % 60).padStart(2, '0')})${changed}. Thấy chưa đúng thì báo quản lý.`,
     });
   }
   emitToStoreStaff(currentStoreId(), 'attendance:changed', { workDate: shift.shiftDate });
   return listClosings(ctx.actor, now);
 }
 
-/** 12:00 trưa hôm sau mà ca tới hết khách chưa chốt giờ → nhắc quản lý + chủ quán, mỗi ca 1 lần. Chạy từ job lương (30 phút / lần). */
+/** 12:00 trưa hôm sau mà ca tới hết khách còn lượt chưa duyệt giờ → nhắc quản lý + chủ quán, mỗi ca 1 lần. Chạy từ job lương (30 phút / lần). */
 export async function remindClosings(now = new Date()) {
   const shifts = await Shift.find({ untilClose: true, scheduledBy: { $ne: null }, closeRemindedAt: null, startAt: { $gt: new Date(now - 7 * 24 * HOUR), $lte: now } }).lean();
   let sent = 0;
@@ -1226,7 +1232,7 @@ export async function remindClosings(now = new Date()) {
     const n = (await Attendance.find({ shiftId: s._id, plannedEndAt: null }).lean()).filter(awaitsClose).length;
     if (!n || !(await Shift.findOneAndUpdate({ _id: s._id, closeRemindedAt: null }, { $set: { closeRemindedAt: now } }).lean())) continue;
     for (const u of await reviewersOf(null)) {
-      await notifySafe(u._id, { type: 'APPROVAL', title: 'Chưa chốt giờ tan ca', referenceType: 'ATTENDANCE_REQUEST', referenceId: s._id, message: `${s.name} ngày ${s.shiftDate.slice(8)}/${s.shiftDate.slice(5, 7)} có ${n} lượt chưa được tính công. Hãy chốt giờ kết thúc ca.` });
+      await notifySafe(u._id, { type: 'APPROVAL', title: 'Chưa duyệt giờ ca khuya', referenceType: 'ATTENDANCE_REQUEST', referenceId: s._id, message: `${s.name} ngày ${s.shiftDate.slice(8)}/${s.shiftDate.slice(5, 7)} có ${n} lượt chưa được tính công. Hãy xem giờ ra rồi duyệt.` });
     }
     sent += 1;
   }
@@ -1325,7 +1331,7 @@ export async function createCorrection(actor, { attendanceId, checkOutAt, reason
   assertClocker(actor);
   const a = await Attendance.findOne({ _id: attendanceId, userId: actor.id });
   if (!a) throw new AppError('NOT_FOUND', 'Không tìm thấy lượt chấm công');
-  if (awaitsClose(a)) throw new AppError('INVALID_STATE', 'Ca này do quản lý chốt giờ kết thúc, bạn không cần gửi sửa công', [{ reason: 'CLOSE_BY_MANAGER' }]);
+  if (awaitsClose(a)) throw new AppError('INVALID_STATE', 'Ca này do quản lý duyệt giờ ra, bạn không cần gửi sửa công', [{ reason: 'CLOSE_BY_MANAGER' }]);
   if (a.status === 'OPEN' && isStale(a, now)) await markMissing(a._id);
   else if (a.status !== 'MISSING_OUT') {
     throw new AppError('INVALID_STATE', 'Chỉ sửa công được lượt bị ghi "Quên tan ca"', [{ reason: 'NOT_MISSING_OUT', status: a.status }]);
