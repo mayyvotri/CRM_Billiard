@@ -69,7 +69,9 @@ export default function EmployeeDashboard({ page, user, onLogout, onNavigate }: 
     setNotice(
       a.status === 'OPEN'
         ? `Đã vào ca lúc ${fmtTime(a.checkInAt)}${a.lateMinutes ? `, trễ ${a.lateMinutes} phút` : ''}.`
-        : `Đã tan ca lúc ${fmtTime(a.checkOutAt ?? '')}, tính công ${fmtDuration(a.workedMinutes)}.${
+        : a.closePending
+          ? `Đã tan ca lúc ${fmtTime(a.checkOutAt ?? '')}. Quản lý sẽ chốt giờ kết thúc ca rồi mới tính công.`
+          : `Đã tan ca lúc ${fmtTime(a.checkOutAt ?? '')}, tính công ${fmtDuration(a.workedMinutes)}.${
             a.overtimeMinutes
               ? ` Đã gửi quản lý duyệt thêm ${fmtOvertime(a.overtimeMinutes)} ở lại.`
               : a.payUntil && a.checkOutAt && Date.parse(a.checkOutAt) - Date.parse(a.payUntil) >= 60_000
@@ -371,6 +373,9 @@ const Tag = ({ tone, children }: { tone: 'ok' | 'warn' | 'bad'; children: ReactN
   </span>
 )
 
+// Ca tới hết khách: không có giờ kết thúc, quản lý chốt giờ
+const untilClose = (a: Attendance) => !!a.shiftId && !a.plannedEndAt
+
 type RecordsProps = { items: Attendance[] | null; failed: boolean; pendingFix: Set<string | undefined>; onFix: (a: Attendance) => void }
 function Records({ items, failed, pendingFix, onFix }: RecordsProps) {
   if (!items) return <p className="text-body-sm text-on-surface-variant">{failed ? 'Chưa tải được dữ liệu.' : 'Đang tải…'}</p>
@@ -387,19 +392,20 @@ function Records({ items, failed, pendingFix, onFix }: RecordsProps) {
             </p>
             <p className="text-caption text-on-surface-variant">
               Vào {fmtTime(a.checkInAt)}
-              {a.checkOutAt ? ` · Ra ${fmtTime(a.checkOutAt)} · ${fmtDuration(a.workedMinutes)}` : ''}
+              {a.checkOutAt ? ` · Ra ${fmtTime(a.checkOutAt)}${a.closePending ? '' : ` · ${fmtDuration(a.workedMinutes)}`}` : ''}
+              {untilClose(a) && a.payUntil && a.checkOutAt && Date.parse(a.checkOutAt) > Date.parse(a.payUntil) ? ` · tính tới ${fmtTime(a.payUntil)}` : ''}
             </p>
             </div>
           </div>
           <div className="flex flex-wrap gap-1">
             {a.status === 'OPEN' && <Tag tone="ok">Đang làm</Tag>}
-            {a.status === 'MISSING_OUT' && <Tag tone="bad">Quên tan ca</Tag>}
+            {a.status === 'MISSING_OUT' && (a.closePending ? <Tag tone="warn">{FLAG_LABEL.CLOSE_PENDING}</Tag> : <Tag tone="bad">Quên tan ca</Tag>)}
             {(a.flags ?? []).map((f) => (
               <Tag key={f} tone={f === 'OVERTIME_REJECTED' ? 'bad' : f === 'OVERTIME_APPROVED' || f === 'CORRECTED' || f === 'UNSCHEDULED' || f === 'COVER' ? 'ok' : 'warn'}>
                 {f === 'OVERTIME_PENDING' ? `Tăng ca ${fmtOvertime(a.overtimeMinutes)} chờ duyệt` : FLAG_LABEL[f]}
               </Tag>
             ))}
-            {a.status === 'MISSING_OUT' &&
+            {a.status === 'MISSING_OUT' && !a.closePending &&
               (pendingFix.has(a.id) ? (
                 <Tag tone="warn">Chờ duyệt sửa công</Tag>
               ) : (

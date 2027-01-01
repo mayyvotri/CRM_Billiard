@@ -21,11 +21,12 @@ export type Attendance = {
   overtimeMinutes: number // phút ở lại thêm có ghi lý do
   flags: AttendanceFlag[]
   status: AttendanceStatus
+  closePending?: boolean // ca tới hết khách, chờ quản lý chốt giờ (chưa tính công)
   payUntil?: string | null // giờ công tính tới lúc này (null = không giới hạn); ở lại lâu hơn phải ghi lý do
   relievedAt?: string | null // có người vào thay từ lúc này
 }
 
-export type AttendanceFlag = 'OFF_SCHEDULE' | 'OVERTIME_PENDING' | 'OVERTIME_APPROVED' | 'OVERTIME_REJECTED' | 'CORRECTED' | 'SELF_QR' | 'UNSCHEDULED' | 'COVER' | 'WALKOUT'
+export type AttendanceFlag = 'OFF_SCHEDULE' | 'OVERTIME_PENDING' | 'OVERTIME_APPROVED' | 'OVERTIME_REJECTED' | 'CORRECTED' | 'SELF_QR' | 'UNSCHEDULED' | 'COVER' | 'WALKOUT' | 'CLOSE_PENDING'
 export const FLAG_LABEL: Record<AttendanceFlag, string> = {
   OFF_SCHEDULE: 'Làm ngoài lịch',
   OVERTIME_PENDING: 'Tăng ca chờ duyệt',
@@ -35,6 +36,7 @@ export const FLAG_LABEL: Record<AttendanceFlag, string> = {
   UNSCHEDULED: 'Vào ca đột xuất', // quản lý đã duyệt
   COVER: 'Ở lại hỗ trợ', // ở lại thay người ca sau xin đến trễ
   WALKOUT: 'Bỏ ca', // quản lý cho ra ca
+  CLOSE_PENDING: 'Chờ quản lý chốt giờ', // ca tới hết khách, chưa tính công
   SELF_QR: 'Tự chấm (cách cũ)', // chỉ còn ở lượt chấm thời dùng mã QR
 }
 
@@ -200,6 +202,40 @@ export async function reviewWalkout(id: string, body: { penalty: number; note: s
 // Đánh dấu nhầm. 409 ALREADY_BACK (đã vào ca lại)
 export async function undoWalkout(id: string) {
   return (await apiRequest<WalkoutMonth>(`/attendance/walkouts/${id}`, { method: 'DELETE' })).body.data
+}
+
+// ---- Chốt giờ ca tới hết khách (shift.manage) ----
+export type ClosingPerson = {
+  attendanceId: string
+  staff: { id: string; fullName: string | null }
+  checkInAt: string
+  pressedOutAt: string | null // null = chưa bấm / quên bấm tan ca
+  working: boolean
+  closeAt: string | null // giờ đã chốt cho người này
+  workedMinutes: number
+  decided: 'WALKOUT' | 'FIXED' | null // đã xử lý riêng, chốt ca không đổi
+  canEdit: boolean
+}
+export type ShiftClosing = {
+  shiftId: string
+  shiftName: string
+  workDate: string
+  startAt: string
+  status: 'PENDING' | 'DONE'
+  closeAt: string | null
+  closedBy: string | null
+  suggestAt: string | null // người bấm tan ca muộn nhất
+  working: number
+  lock: 'CLOSED' | 'DEADLINE' | null
+  people: ClosingPerson[]
+}
+export type ShiftClosings = { pending: number; items: ShiftClosing[] }
+export async function getClosings(signal?: AbortSignal) {
+  return (await apiRequest<ShiftClosings>('/attendance/closings', { signal })).body.data
+}
+// people = giờ riêng của từng người. 409 ATTENDANCE_CHANGED / OVERLAP / NOTHING_TO_CLOSE / PAYROLL_CLOSED / PAYROLL_DEADLINE
+export async function setClosing(shiftId: string, body: { endAt: string; people: { attendanceId: string; endAt: string }[] }) {
+  return (await apiRequest<ShiftClosings>(`/attendance/closings/${shiftId}`, { method: 'PUT', body })).body.data
 }
 
 // ---- Phạt nhân viên (shift.manage), tự trừ vào lương tháng ----

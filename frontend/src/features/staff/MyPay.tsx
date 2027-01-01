@@ -258,6 +258,7 @@ function PayMonthView({ data, name }: { data: PayMonth; name: string }) {
 export function PendingNote({ pending, self = true }: { pending: PayPending; self?: boolean }) {
   const parts = [
     pending.missingOut > 0 && `${pending.missingOut} lượt quên tan ca (chờ duyệt sửa công)`,
+    !!pending.closing && `${pending.closing} lượt ca khuya chờ quản lý chốt giờ`,
     pending.overtimePending > 0 && `${pending.overtimePending} lượt tăng ca chờ duyệt (${pending.overtimeMinutes} phút)`,
     pending.open > 0 && `${pending.open} lượt đang làm`,
   ].filter(Boolean)
