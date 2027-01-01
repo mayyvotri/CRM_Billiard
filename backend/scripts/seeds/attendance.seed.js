@@ -41,7 +41,7 @@ export default {
         },
         UPSERT,
       );
-    const putAttendance = (n, { userId, shift, name, start, end, inAt, outAt = null, late = 0, early = 0, status, overtime = 0, flags = [], worked, label, walkout, relief }) =>
+    const putAttendance = (n, { userId, shift, name, start, end, inAt, outAt = null, late = 0, early = 0, status, overtime = 0, flags = [], worked, label, walkout, relief, fix }) =>
       Attendance.findOneAndUpdate(
         { _id: oid(n) },
         {
@@ -49,9 +49,9 @@ export default {
             userId, workDate: vnDay(start), shiftId: shift ? oid(shift) : null, shiftName: shift ? name : (label ?? null),
             plannedStartAt: shift ? new Date(start) : null, plannedEndAt: shift ? new Date(end) : null,
             checkInAt: new Date(inAt), checkOutAt: outAt ? new Date(outAt) : null, lateMinutes: late, earlyMinutes: early,
-            workedMinutes: worked ?? (status === 'CLOSED' ? Math.floor((outAt - inAt) / MINUTE) : 0), overtimeMinutes: overtime, flags, status, ...(walkout && { walkout }), ...(relief && { relief }),
+            workedMinutes: worked ?? (status === 'CLOSED' ? Math.floor((outAt - inAt) / MINUTE) : 0), overtimeMinutes: overtime, flags, status, ...(walkout && { walkout }), ...(relief && { relief }), ...(fix && { fix }),
           },
-          ...(walkout && relief ? {} : { $unset: { ...(walkout ? {} : { walkout: 1 }), ...(relief ? {} : { relief: 1 }) } }),
+          ...(walkout && relief && fix ? {} : { $unset: { ...(walkout ? {} : { walkout: 1 }), ...(relief ? {} : { relief: 1 }), ...(fix ? {} : { fix: 1 }) } }),
         },
         UPSERT,
       );
@@ -59,8 +59,9 @@ export default {
 
     // Các ngày đã qua của Huy: 16:00–23:00 giờ VN
     const midnight = Math.floor((now + VN) / DAY) * DAY - VN;
+    // fixed: quản lý đã sửa giờ từ bảng lương
     // missing: quên tan ca (request = đã gửi đơn sửa công) · ot: tăng ca (phút về muộn ngoài khung ca + 15 phút)
-    const past = [{ ot: 50, otStatus: 'PENDING' }, { late: 12 }, { missing: true, request: true }, { early: 25 }, { missing: true }, { offSchedule: true }, { late: 35 }, { ot: 30, otStatus: 'APPROVED' }, { walkout: { penalty: null } }, { walkout: { penalty: 50000 } }];
+    const past = [{ ot: 50, otStatus: 'PENDING' }, { late: 12 }, { missing: true, request: true }, { early: 25 }, { missing: true }, { offSchedule: true }, { late: 35, fixed: true }, { ot: 30, otStatus: 'APPROVED' }, { walkout: { penalty: null } }, { walkout: { penalty: 50000 } }];
     const back = staff ? 2 : 1; // ngày công gần nhất cách hôm nay mấy ngày
     let requests = 0;
     for (const [i, p] of past.entries()) {
@@ -81,7 +82,8 @@ export default {
         },
         // Giao ca: An vào thay đúng giờ hết ca, Huy ở lại thêm vì khách đông
         relief: i === 0 && id.an ? { userId: id.an, attendanceId: oid(36), at: new Date(end) } : undefined,
-        flags: p.walkout ? ['WALKOUT'] : p.offSchedule ? ['UNSCHEDULED'] : p.ot ? [p.otStatus === 'APPROVED' ? 'OVERTIME_APPROVED' : 'OVERTIME_PENDING'] : [],
+        fix: p.fixed && { reason: 'Điện thoại hết pin, vào muộn hơn giờ đã chấm', by: id.thinh, at: new Date(end + HOUR), added: false },
+        flags: p.fixed ? ['CORRECTED'] : p.walkout ? ['WALKOUT'] : p.offSchedule ? ['UNSCHEDULED'] : p.ot ? [p.otStatus === 'APPROVED' ? 'OVERTIME_APPROVED' : 'OVERTIME_PENDING'] : [],
       });
       if (p.ot) {
         requests += 1;

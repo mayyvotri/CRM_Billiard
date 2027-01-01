@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -160,6 +160,67 @@ describe('Lương nhân viên', () => {
     // Đổi lương cơ bản ngay từ bảng chi tiết
     await user.click(within(dlg).getByRole('button', { name: 'Đổi lương cơ bản' }))
     expect(screen.getByRole('dialog', { name: /Đặt lương theo giờ/ })).toHaveTextContent('Trần Khoa')
+  })
+
+  it('giá tiền/h hiện cả ngày nghỉ; quản lý sửa giờ vào – ra, thêm công ngày trống ngay trong bảng', async () => {
+    const zeroPart = { work: null, overtime: null }
+    let fixed = false
+    const sent: unknown[] = []
+    server.use(
+      http.put('/api/v1/attendance/:id/times', async ({ request, params }) => {
+        sent.push([params.id, await request.json()])
+        if (sent.length === 1) return HttpResponse.json({ success: false, error: { code: 'INVALID_STATE', message: 'Giờ này trùng với lượt khác', details: [{ reason: 'OVERLAP' }] } }, { status: 409 })
+        fixed = true
+        return ok({})
+      }),
+      http.post('/api/v1/attendance/manual', async ({ request }) => {
+        sent.push(await request.json())
+        return ok({})
+      }),
+      http.get('/api/v1/payroll/staff/:id', () =>
+        ok({
+          user: { id: 'u1', fullName: 'Trần Khoa', employeeCode: null }, history: [], month: '2026-12', wage: null, upcomingWage: null, store: null, summary: payroll().rows[0].summary, pending: zero, warnings: [],
+          items: [{ id: 'a1', workDate: '2026-12-21', shiftName: 'Ca khuya', checkInAt: '2026-12-21T15:00:20.000Z', checkOutAt: '2026-12-21T19:00:00.000Z', status: 'CLOSED', minutes: 240, dayMinutes: 240, nightMinutes: 0, dayRate: 25000, nightRate: null, amount: 100000, note: null }],
+          table: {
+            rows: [
+              { day: 20, date: '2026-12-20', rate: 25000, overtimeRate: 40000, ...zeroPart },
+              { day: 21, date: '2026-12-21', rate: 25000, overtimeRate: 40000, work: { inAt: '2026-12-21T15:00:20.000Z', outAt: '2026-12-21T19:00:00.000Z', minutes: 240, rate: 25000, amount: 100000, attendanceId: 'a1', ...(fixed && { fix: { reason: 'Máy hết pin', added: false } }) }, overtime: null },
+              { day: 22, date: '2999-12-22', rate: 25000, overtimeRate: 40000, ...zeroPart },
+            ],
+            total: { workMinutes: 240, workAmount: 100000, overtimeMinutes: 0, overtimeAmount: 0 },
+          },
+        }),
+      ),
+    )
+    const user = renderPage(vi.fn(), { fullName: 'Quân', role: 'STAFF', canManageShifts: true })
+    await user.click(await screen.findByRole('button', { name: 'Bảng chi tiết Trần Khoa' }))
+    const dlg = screen.getByRole('dialog', { name: /Lương Trần Khoa/ })
+    const t = await within(dlg).findByRole('table', { name: 'Bảng lương chi tiết' })
+    expect(within(t).getAllByRole('row')[2]).toHaveTextContent('Ngày 20+0h0025.000đ0đNgày 200h0040.000đ0đ')
+    expect(within(t).queryByRole('button', { name: 'Thêm công ngày 22' })).not.toBeInTheDocument() // ngày chưa tới
+
+    await user.click(within(t).getByRole('button', { name: 'Sửa công ngày 21: giờ ra' }))
+    const box = within(dlg).getByRole('group', { name: 'Sửa công' })
+    expect(within(box).getByLabelText('Giờ vào')).toHaveValue('22:00')
+    fireEvent.change(within(box).getByLabelText('Giờ ra (hôm sau)'), { target: { value: '05:30' } })
+    await user.click(within(box).getByRole('button', { name: 'Lưu công' }))
+    expect(box).toHaveTextContent('Vui lòng nhập lý do')
+    await user.type(within(box).getByLabelText('Lý do'), 'Máy hết pin')
+    await user.click(within(box).getByRole('button', { name: 'Lưu công' }))
+    expect(await within(box).findByText('Giờ này trùng với lượt khác')).toBeInTheDocument()
+    await user.click(within(box).getByRole('button', { name: 'Lưu công' }))
+    expect(await within(dlg).findByRole('list', { name: 'Công đã sửa' })).toHaveTextContent('* Ngày 21/12: quản lý sửa công – Máy hết pin')
+    // Giờ vào không đổi: giữ nguyên cả giây
+    expect(sent[1]).toEqual(['a1', { checkInAt: '2026-12-21T15:00:20.000Z', checkOutAt: '2026-12-22T05:30:00+07:00', overtime: false, reason: 'Máy hết pin' }])
+
+    await user.click(within(dlg).getByRole('button', { name: 'Thêm công ngày 20' }))
+    const add = within(dlg).getByRole('group', { name: 'Thêm công' })
+    fireEvent.change(within(add).getByLabelText('Giờ vào'), { target: { value: '08:00' } })
+    fireEvent.change(within(add).getByLabelText('Giờ ra'), { target: { value: '16:00' } })
+    await user.type(within(add).getByLabelText('Lý do'), 'Quên chấm')
+    await user.click(within(add).getByRole('button', { name: 'Lưu công' }))
+    await waitFor(() => expect(add).not.toBeInTheDocument())
+    expect(sent[2]).toEqual({ userId: 'u1', checkInAt: '2026-12-20T08:00:00+07:00', checkOutAt: '2026-12-20T16:00:00+07:00', overtime: false, reason: 'Quên chấm' })
   })
 
   it('bảng tổng đúng cột theo mẫu; nhập khoản gửi đủ, tính trước số thực nhận; lỗi hiện trong hộp', async () => {

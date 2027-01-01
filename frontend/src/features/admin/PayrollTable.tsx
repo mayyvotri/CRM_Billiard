@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import type { PayColumns, PayEntry, PayPart, PayTable, Payroll, PayrollRow, WageInput } from '../../api/payroll'
+import type { FixInput } from '../../api/attendance'
+import type { PayColumns, PayEntry, PayItem, PayPart, PayTable, Payroll, PayrollRow, WageInput } from '../../api/payroll'
 import { Icon } from '../../components/Icon'
 import { fmtTime } from '../customer/format'
-import { fmtDuration, fmtVnd } from '../staff/workFormat'
+import { addDays, dayMonth, fmtDuration, fmtVnd } from '../staff/workFormat'
 import { CancelBtn, FieldError, Modal } from './adminUi'
-import { inputCls, parseWage, wageFormOf } from './adminUiUtils'
+import { inputCls, parseWage, vnToday, wageFormOf } from './adminUiUtils'
 import type { WageForm } from './adminUiUtils'
+import { fromVnInput, toVnInput } from './campaignFormat'
 
 // Hai bảng lương vẽ đúng mẫu Google Sheet của quán (30/12/2026): nền trắng, tiêu đề xanh, đầu cột vàng.
 // - TotalTable: bảng tổng "BẢNG CHỐT LƯƠNG THƯỞNG PHẠT", bấm tên → bảng chi tiết, nút bút → nhập khoản.
@@ -90,18 +92,40 @@ export function TotalTable({ data, onOpen, onEdit }: { data: Payroll; onOpen: (r
   )
 }
 
-/** baseRate / overtimeRate: mức đang áp dụng, ghi ở đầu mỗi bên. onOvertime: bấm giá tiền/h của lượt tăng ca để đặt giá riêng (không truyền = chỉ xem). */
-export function DetailTable({ name, table, baseRate, overtimeRate, onOvertime }: { name: string; table: PayTable; baseRate?: number | null; overtimeRate?: number | null; onOvertime?: (p: PayPart, date: string) => void }) {
+/** baseRate / overtimeRate: mức đang áp dụng, ghi ở đầu mỗi bên. onOvertime: bấm giá tiền/h của lượt tăng ca để đặt giá riêng (không truyền = chỉ xem).
+ * Giá tiền/h ghi đủ mọi ngày, ngày không có công thì chữ nhạt (01/01/2027). onWork: bấm giờ vào / ra để sửa công, ngày trống bấm dấu + để thêm công (part null). */
+export function DetailTable({ name, table, baseRate, overtimeRate, onOvertime, onWork }: { name: string; table: PayTable; baseRate?: number | null; overtimeRate?: number | null; onOvertime?: (p: PayPart, date: string) => void; onWork?: (p: PayPart | null, date: string) => void }) {
   const head = ['Ngày', 'Giờ vào', 'Giờ ra', 'Tổng giờ làm', 'Giá tiền/h', 'Tổng tiền']
-  const side = (day: number, date: string, p: PayPart | null, overtime: boolean) => (
+  const today = vnToday()
+  const fixes = [...new Map(table.rows.flatMap((r) => (r.work?.fix ? [[r.work.attendanceId, { date: r.date, fix: r.work.fix }] as const] : []))).values()]
+  const clock = (day: number, date: string, p: PayPart | null, overtime: boolean, out: boolean) => {
+    const text = !p ? '' : out ? (p.outAt ? fmtTime(p.outAt) : '?') : fmtTime(p.inAt)
+    if (overtime || !onWork) return text
+    if (p?.attendanceId)
+      return (
+        <button type="button" aria-label={`Sửa công ngày ${day}: giờ ${out ? 'ra' : 'vào'}`} onClick={() => onWork(p, date)} className="cursor-pointer text-blue-700 underline">
+          {text}
+        </button>
+      )
+    if (p || out || date > today) return text
+    return (
+      <button type="button" aria-label={`Thêm công ngày ${day}`} onClick={() => onWork(null, date)} className="w-full cursor-pointer text-center font-bold text-blue-700">
+        +
+      </button>
+    )
+  }
+  const side = (day: number, date: string, p: PayPart | null, overtime: boolean, dayRate?: number | null) => (
     <>
       <td className={`${cell} text-[#c55a11]`}>Ngày {day}</td>
-      <td className={money}>{p ? fmtTime(p.inAt) : ''}</td>
-      <td className={money}>{p ? (p.outAt ? fmtTime(p.outAt) : '?') : ''}</td>
+      <td className={money}>{clock(day, date, p, overtime, false)}</td>
+      <td className={money}>
+        {clock(day, date, p, overtime, true)}
+        {p?.fix && !overtime && '*'}
+      </td>
       <td className={money}>{fmtDuration(p?.minutes ?? 0)}</td>
       <td className={money}>
         {p?.rate == null ? (
-          ''
+          dayRate != null && <span className="text-neutral-500">{fmtVnd(dayRate)}</span>
         ) : overtime && onOvertime ? (
           <button type="button" aria-label={`Đổi giá tăng ca ngày ${day}`} onClick={() => onOvertime(p, date)} className="cursor-pointer text-blue-700 underline">
             {fmtVnd(p.rate)}
@@ -153,9 +177,9 @@ export function DetailTable({ name, table, baseRate, overtimeRate, onOvertime }:
         <tbody>
           {table.rows.map((r, i) => (
             <tr key={i}>
-              {side(r.day, r.date, r.work, false)}
+              {side(r.day, r.date, r.work, false, r.rate)}
               {gap}
-              {side(r.day, r.date, r.overtime, true)}
+              {side(r.day, r.date, r.overtime, true, r.overtimeRate)}
             </tr>
           ))}
         </tbody>
@@ -167,6 +191,77 @@ export function DetailTable({ name, table, baseRate, overtimeRate, onOvertime }:
           </tr>
         </tfoot>
       </table>
+      {fixes.length > 0 && (
+        <ul aria-label="Công đã sửa" className="space-y-0.5 px-2 py-2 text-caption text-neutral-700">
+          {fixes.map((f) => (
+            <li key={f.date + f.fix.reason}>
+              * Ngày {dayMonth(f.date)}: quản lý {f.fix.added ? 'thêm' : 'sửa'} công – {f.fix.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Sửa / thêm công ngay trong bảng lương (01/01/2027). item null = thêm lượt bị thiếu.
+ * Chỉ nhập ngày vào + 2 giờ: giờ ra nhỏ hơn giờ vào thì hiểu là hôm sau. Máy chủ tính lại giờ công, tiền.
+ */
+export function WorkFixBox({ item, date, onSave, onClose }: { item: PayItem | null; date: string; onSave: (body: FixInput) => Promise<string | null>; onClose: () => void }) {
+  const was = { in: toVnInput(item?.checkInAt ?? null), out: toVnInput(item?.checkOutAt ?? null) }
+  const [form, setForm] = useState({ day: was.in.slice(0, 10) || date, in: was.in.slice(11), out: was.out.slice(11), overtime: item?.overtimeApproved ?? false, reason: '' })
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const nextDay = !!form.in && !!form.out && form.out < form.in
+  async function save() {
+    if (!form.day || !form.in || !form.out) return setErr('Chọn đủ ngày, giờ vào và giờ ra')
+    if (form.reason.trim().length < 3) return setErr('Vui lòng nhập lý do (tối thiểu 3 ký tự)')
+    const [inAt, outAt] = [`${form.day}T${form.in}`, `${nextDay ? addDays(form.day, 1) : form.day}T${form.out}`]
+    setBusy(true)
+    setErr(null)
+    // Giờ nào không đổi thì gửi lại đúng giờ cũ (ô nhập chỉ tới phút, giờ chấm có cả giây)
+    const msg = await onSave({
+      checkInAt: item && inAt === was.in ? item.checkInAt : fromVnInput(inAt)!,
+      checkOutAt: item?.checkOutAt && outAt === was.out ? item.checkOutAt : fromVnInput(outAt)!,
+      overtime: form.overtime,
+      reason: form.reason.trim(),
+    })
+    setBusy(false)
+    if (msg) setErr(msg)
+  }
+  const field = (key: 'day' | 'in' | 'out' | 'reason', text: string, type: string) => (
+    <label className="block space-y-1">
+      <span className="text-body-sm font-semibold text-on-surface">{text}</span>
+      <input autoFocus={key === 'in'} type={type} value={form[key]} maxLength={key === 'reason' ? 300 : undefined} onChange={(e) => setForm({ ...form, [key]: e.target.value })} className={inputCls()} aria-describedby="work-fix-error" />
+    </label>
+  )
+  return (
+    <div role="group" aria-label={item ? 'Sửa công' : 'Thêm công'} className="space-y-space-sm rounded-xl bg-surface-container-low p-space-md">
+      <p className="text-body-md font-bold text-on-surface">
+        {item ? 'Sửa công' : 'Thêm công'} ngày {dayMonth(date)}
+        {item?.shiftName ? ` · ${item.shiftName}` : ''}
+      </p>
+      <div className="grid gap-space-sm sm:grid-cols-3">
+        {field('day', 'Ngày vào', 'date')}
+        {field('in', 'Giờ vào', 'time')}
+        {field('out', nextDay ? 'Giờ ra (hôm sau)' : 'Giờ ra', 'time')}
+      </div>
+      <label className="flex items-start gap-space-sm text-body-sm text-on-surface">
+        <input type="checkbox" checked={form.overtime} onChange={(e) => setForm({ ...form, overtime: e.target.checked })} className="mt-1" />
+        Phần ở lại sau giờ hết ca tính là tăng ca. Không chọn thì chỉ tính tới hết ca cộng 15 phút.
+      </label>
+      {field('reason', 'Lý do', 'text')}
+      <p className="text-caption text-on-surface-variant">
+        Nhân viên được báo giờ mới và lý do.{item ? ' Nếu chấm nhầm, đặt giờ ra bằng giờ vào để tính 0 giờ.' : ' Có ca trong lịch trùng giờ thì tính theo ca đó.'}
+      </p>
+      <FieldError id="work-fix-error" msg={err ?? undefined} />
+      <div className="flex flex-wrap gap-space-xs">
+        <button type="button" disabled={busy} onClick={() => void save()} className="cursor-pointer rounded-lg bg-primary-container px-4 py-2 text-body-sm font-semibold text-on-primary hover:bg-primary disabled:cursor-not-allowed disabled:opacity-60">
+          {busy ? 'Đang lưu…' : 'Lưu công'}
+        </button>
+        <CancelBtn onClose={onClose} label="Thôi" />
+      </div>
     </div>
   )
 }

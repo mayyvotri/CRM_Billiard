@@ -214,7 +214,7 @@ async function monthOfUser(userId, month, rates, profile, now, bonuses = null, o
     }
     if (a.status !== 'CLOSED') {
       pending.missingOut += 1;
-      items.push({ id: String(a._id), workDate: a.workDate, shiftName: a.shiftName ?? null, checkInAt: iso(a.checkInAt), checkOutAt: null, status: 'MISSING_OUT', minutes: 0, dayMinutes: 0, nightMinutes: 0, dayRate: null, nightRate: null, amount: 0, overtime: null, parts: [], note: 'Quên tan ca: chưa tính, chờ duyệt sửa công' });
+      items.push({ id: String(a._id), workDate: a.workDate, shiftName: a.shiftName ?? null, checkInAt: iso(a.checkInAt), checkOutAt: null, status: 'MISSING_OUT', minutes: 0, dayMinutes: 0, nightMinutes: 0, dayRate: null, nightRate: null, amount: 0, overtime: null, parts: [], overtimeApproved: false, fix: null, note: 'Quên tan ca: chưa tính, chờ duyệt sửa công' });
       continue;
     }
     if ((a.flags ?? []).includes('OVERTIME_PENDING')) {
@@ -236,7 +236,8 @@ async function monthOfUser(userId, month, rates, profile, now, bonuses = null, o
     items.push({
       id: String(a._id), workDate: a.workDate, shiftName: a.shiftName ?? null, checkInAt: iso(a.checkInAt), checkOutAt: iso(a.checkOutAt), status: 'CLOSED',
       minutes: line.minutes, dayMinutes: line.dayMinutes, nightMinutes: line.nightMinutes, dayRate: line.dayRate, nightRate: line.nightRate, amount: line.amount,
-      overtime: line.overtime, parts: line.parts,
+      overtime: line.overtime, parts: line.parts, overtimeApproved: (a.flags ?? []).includes('OVERTIME_APPROVED'),
+      fix: a.fix ? { reason: a.fix.reason, added: !!a.fix.added } : null, // quản lý đã sửa / thêm lượt này
       note: a.walkout ? `Bỏ ca: ${a.walkout.penalty == null ? 'chờ đánh giá mức phạt' : a.walkout.penalty ? `phạt ${a.walkout.penalty.toLocaleString('vi-VN')}đ` : 'không phạt'}` : (a.flags ?? []).includes('OVERTIME_PENDING') ? `Có ${a.overtimeMinutes} phút tăng ca chờ duyệt (chưa tính)` : (a.flags ?? []).includes('OVERTIME_APPROVED') ? 'Đã gồm tăng ca được duyệt' : null,
     });
   }
@@ -256,12 +257,16 @@ async function monthOfUser(userId, month, rates, profile, now, bonuses = null, o
     pending,
     warnings: [...warnings],
     items,
-    table: tableOf(month, items),
+    table: tableOf(month, items, (day) => {
+      const own = effectiveAt(profile?.wageHistory, day);
+      return own ? { rate: own.hourlyRate, overtimeRate: own.overtimeRate ?? effectiveAt(rates.overtime, day)?.rate ?? own.hourlyRate } : { rate: null, overtimeRate: null };
+    }),
   };
 }
 
-/** Bảng chi tiết theo mẫu của quán: đủ ngày trong tháng, bên trái giờ làm, bên phải tăng ca; ngày nhiều ca / nhiều mức có thêm dòng. */
-function tableOf(month, items) {
+/** Bảng chi tiết theo mẫu của quán: đủ ngày trong tháng, bên trái giờ làm, bên phải tăng ca; ngày nhiều ca / nhiều mức có thêm dòng.
+ * rateOn(ngày) = giá tiền/h đang áp dụng ngày đó, ghi cho mọi ngày kể cả ngày nghỉ (01/01/2027). Chỉ để xem, tiền vẫn tính theo từng lượt. */
+function tableOf(month, items, rateOn) {
   const rows = [];
   const total = { workMinutes: 0, workAmount: 0, overtimeMinutes: 0, overtimeAmount: 0 };
   const lastDay = Number(lastDayOf(month).slice(8));
@@ -270,14 +275,18 @@ function tableOf(month, items) {
     const work = [];
     const overtime = [];
     for (const i of items.filter((x) => x.workDate === date)) {
-      if (i.status !== 'CLOSED') work.push({ inAt: i.checkInAt, outAt: null, minutes: 0, rate: null, amount: 0 });
+      if (i.status !== 'CLOSED') work.push({ inAt: i.checkInAt, outAt: null, minutes: 0, rate: null, amount: 0, attendanceId: i.id });
+      else if (!i.parts.some((p) => !p.overtime)) work.push({ inAt: i.checkInAt, outAt: i.checkOutAt, minutes: 0, rate: null, amount: 0, attendanceId: i.id, ...(i.fix ? { fix: i.fix } : {}) }); // 0 phút vẫn hiện để sửa được
       for (const { overtime: isOt, inAt, outAt, minutes, rate, amount } of i.parts) {
-        (isOt ? overtime : work).push({ inAt, outAt, minutes, rate, amount, ...(isOt ? { attendanceId: i.id } : {}) });
+        (isOt ? overtime : work).push({ inAt, outAt, minutes, rate, amount, attendanceId: i.id, ...(i.fix && !isOt ? { fix: i.fix } : {}) });
         total[isOt ? 'overtimeMinutes' : 'workMinutes'] += minutes;
         total[isOt ? 'overtimeAmount' : 'workAmount'] += amount;
       }
     }
-    for (let k = 0; k < Math.max(1, work.length, overtime.length); k += 1) rows.push({ day: d, date, work: work[k] ?? null, overtime: overtime[k] ?? null });
+    const day = rateOn(date);
+    for (let k = 0; k < Math.max(1, work.length, overtime.length); k += 1) {
+      rows.push({ day: d, date, rate: k === 0 || work[k] ? day.rate : null, overtimeRate: k === 0 || overtime[k] ? day.overtimeRate : null, work: work[k] ?? null, overtime: overtime[k] ?? null });
+    }
   }
   return { rows, total };
 }

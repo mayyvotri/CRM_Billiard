@@ -50,6 +50,11 @@ const penalty = z.number({ error: 'Mức phạt là số nguyên' }).int('Mức 
 export const walkoutSchema = z.object({ leftAt: z.iso.datetime({ offset: true, error: 'Giờ rời đi không hợp lệ' }).optional(), reason, penalty: penalty.nullable().optional() }).strict();
 export const walkoutReviewSchema = z.object({ penalty, note: z.string().trim().max(300, 'Ghi chú tối đa 300 ký tự').optional() }).strict();
 
+// Sửa công trực tiếp: giờ vào, giờ ra, lý do; overtime = phần ở lại sau ca tính luôn là tăng ca
+const fixFields = { checkInAt: z.iso.datetime({ offset: true, error: 'Giờ vào không hợp lệ' }), checkOutAt: z.iso.datetime({ offset: true, error: 'Giờ ra không hợp lệ' }), overtime: z.boolean().optional(), reason };
+export const fixSchema = z.object(fixFields).strict();
+export const manualSchema = z.object({ userId: z.string().regex(objectIdRe, 'Mã nhân viên không hợp lệ'), ...fixFields }).strict();
+
 // Phạt nhân viên: date bỏ trống = hôm nay; confirm = vẫn phạt khi ngày đó đã bị phạt
 const fine = penalty.min(1, 'Số tiền phạt phải lớn hơn 0');
 export const penaltySchema = z

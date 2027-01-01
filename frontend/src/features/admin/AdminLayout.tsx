@@ -16,8 +16,6 @@ import NotificationBell from '../customer/NotificationBell'
 import { ApprovalActions } from './adminUi'
 import ChangePasswordDialog from './ChangePasswordDialog'
 import { AdminNavContext, adminNotificationTarget, foldVi } from './adminUiUtils'
-import { listTables } from '../../api/catalog'
-import type { PlayTable } from '../../api/catalog'
 import { listCustomers } from '../../api/customers'
 import { INVOICE_STATUS_LABEL, listInvoices } from '../../api/invoices'
 import { findRedemptionByCode } from '../../api/rewards'
@@ -25,21 +23,22 @@ import { listStores } from '../../api/stores'
 import { listTemplates, searchCustomerVouchers, VOUCHER_STATUS_LABEL } from '../../api/vouchers'
 import { fmtDate, fmtPhone, fmtPoints } from '../customer/format'
 
+// 01/01/2027: bỏ "Đặt bàn & Giữ chỗ", "Hóa đơn quầy POS", "Đối soát sổ cái", "Bảng giá & Bàn chơi".
 // Khung quản trị (chủ quán / admin) đồng bộ giao diện khách hàng (21/12/2026): nền tối nhấn đỏ (.cust-theme) +
 // nền chất lỏng, desktop dùng menu dọc co giãn #040 (chia nhóm), điện thoại/tablet dùng ngăn kéo cũ.
 // Header: tìm nhanh ⌘K, Tạo mới, chuông, tài khoản.
 // Mục/nút chưa có màn → "Sắp ra mắt" (aria-disabled). Khối "Trạng thái sàn đấu" chưa có dữ liệu bàn → bỏ.
 
 // dashboard: M30 (chỉ Boss) · customers: M19 + chi tiết M20 (Boss, Staff) · points: M21 (quyền point.view)
-// pointApprovals: M23 · reconciliation: M22 · pointConfigs: M24 (chỉ Boss: point.approve / reconcile / config)
+// pointApprovals: M23 · pointConfigs: M24 (chỉ Boss: point.approve / config)
 // voucherTemplates: M25 · campaigns: M26 (+ wizard M27) – chỉ Boss (voucher.manage / campaign.manage)
 // rewards: M29 quà tặng & lượt đổi (Boss đủ quyền; Staff chỉ trao quà) · reports: M31 báo cáo chuyên sâu (chỉ Boss)
 // staff: M32 tài khoản nhân viên & phân quyền (chỉ Boss, user.manage)
-// staffDashboard: M36 dashboard ca cá nhân (chỉ Staff, quyền report.shift) · catalog: M18 danh mục (chỉ Boss)
+// staffDashboard: M36 dashboard ca cá nhân (chỉ Staff, quyền report.shift)
 // employeeDashboard / myAttendance / mySchedule: Dashboard nhân viên (chỉ Staff) · shiftBoard: xếp ca + bảng công (Boss)
 // tiers: hạng thành viên của quán (chủ quán đặt ngưỡng) · stores: quản lý quán + chủ quán (chỉ ADMIN, nhiều quán 14/12/2026)
 // adminDashboard / auditLogs / security: màn của ADMIN (tổng quan hệ thống, nhật ký thao tác, chính sách bảo mật)
-export type AdminPage = 'dashboard' | 'staffDashboard' | 'notifications' | 'catalog' | 'customers' | 'points' | 'pointApprovals' | 'reconciliation' | 'pointConfigs' | 'voucherTemplates' | 'campaigns' | 'rewards' | 'reports' | 'staff' | 'tiers' | 'stores' | 'adminDashboard' | 'auditLogs' | 'security' | 'alerts' | 'profile' | 'pointDesk' | 'counterScan' | 'employeeDashboard' | 'myAttendance' | 'mySchedule' | 'shiftBoard' | 'rosterSetup' | 'shiftSignup' | 'rosterWeek' | 'payroll' | 'myPay' | 'myTasks' | 'taskBoard'
+export type AdminPage = 'dashboard' | 'staffDashboard' | 'notifications' | 'customers' | 'points' | 'pointApprovals' | 'pointConfigs' | 'voucherTemplates' | 'campaigns' | 'rewards' | 'reports' | 'staff' | 'tiers' | 'stores' | 'adminDashboard' | 'auditLogs' | 'security' | 'alerts' | 'profile' | 'pointDesk' | 'counterScan' | 'employeeDashboard' | 'myAttendance' | 'mySchedule' | 'shiftBoard' | 'rosterSetup' | 'shiftSignup' | 'rosterWeek' | 'payroll' | 'myPay' | 'myTasks' | 'taskBoard'
 
 type NavItem = { label: string; icon: string; page?: AdminPage; bossOnly?: boolean; staffOnly?: boolean }
 // icon: icon của nhóm trên menu dọc thu gọn
@@ -83,14 +82,6 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    title: 'Bán hàng',
-    icon: 'point_of_sale',
-    items: [
-      { label: 'Đặt bàn & Giữ chỗ', icon: 'event_available' },
-      { label: 'Hóa đơn quầy POS', icon: 'point_of_sale' },
-    ],
-  },
-  {
     title: 'Loyalty & Ưu đãi',
     icon: 'loyalty',
     items: [
@@ -101,7 +92,6 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Quà tặng & Lượt đổi', icon: 'card_giftcard', page: 'rewards' },
       { label: 'Giao dịch điểm', icon: 'receipt_long', page: 'points' },
       { label: 'Duyệt điều chỉnh điểm', icon: 'published_with_changes', page: 'pointApprovals', bossOnly: true },
-      { label: 'Đối soát sổ cái', icon: 'balance', page: 'reconciliation', bossOnly: true },
       { label: 'Voucher & Chiến dịch', icon: 'confirmation_number', page: 'campaigns', bossOnly: true },
       { label: 'Mẫu voucher', icon: 'local_activity', page: 'voucherTemplates', bossOnly: true },
     ],
@@ -122,7 +112,6 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: 'Thông báo hệ thống', icon: 'notifications_active', page: 'notifications' },
       { label: 'Tài khoản nhân viên', icon: 'manage_accounts', page: 'staff', bossOnly: true },
-      { label: 'Bảng giá & Bàn chơi', icon: 'table_restaurant', page: 'catalog' },
       { label: 'Cấu hình tích điểm', icon: 'tune', page: 'pointConfigs', bossOnly: true },
     ],
   },
@@ -503,7 +492,7 @@ function StoreBrand({ role, fallbackStore }: { role: string; fallbackStore: { na
 
 // ---------------- Tìm nhanh toàn cục (header) ----------------
 // Gõ ≥ 2 ký tự: tìm song song trong các nguồn đã có API (mỗi nguồn 5 kết quả), nguồn nào lỗi / không có quyền thì bỏ qua.
-// Chủ quán / nhân viên: chức năng, hội viên (tên, SĐT, mã), hóa đơn (mã), bàn chơi (mã / tên), mã nhận quà RED-…,
+// Chủ quán / nhân viên: chức năng, hội viên (tên, SĐT, mã), hóa đơn (mã), mã nhận quà RED-…,
 // voucher của khách (đoạn mã voucher, tên / SĐT / mã khách), mẫu voucher (chủ quán).
 // ADMIN: chức năng + quán. ↑/↓ chọn, Enter mở, Esc đóng; ⌘K / Ctrl+K để nhảy vào ô tìm.
 
@@ -519,7 +508,6 @@ function GlobalSearch({ role, onLogout, onNavigate }: { role: string; onLogout: 
   const [result, setResult] = useState<{ q: string; sections: HitSection[] } | null>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const tablesRef = useRef<PlayTable[] | null>(null) // danh sách bàn ít thay đổi → tải 1 lần
   const listId = useId()
   const q = text.trim()
   const isAdmin = role === 'ADMIN'
@@ -601,13 +589,6 @@ function GlobalSearch({ role, onLogout, onNavigate }: { role: string; onLogout: 
                 }
               : null,
           ),
-          safe(async () => (tablesRef.current ??= (await listTables({}, signal)).items)).then((tables) => {
-            const f = foldVi(q)
-            const items = (tables ?? []).filter((t) => foldVi(t.tableCode + ' ' + t.name).includes(f)).slice(0, 5)
-            return items.length
-              ? { key: 'tables', title: 'Bàn chơi', hits: items.map((t) => ({ id: 'tbl-' + t.id, icon: 'table_restaurant', title: t.tableCode + ' · ' + t.name, subtitle: (t.area === 'POCKET' ? 'Pocket' : 'Carom') + ' · ' + fmtPoints(t.hourlyRate) + ' đ/giờ', onSelect: () => onNavigate('catalog') })) }
-              : null
-          }),
         )
         // Mã nhận quà dạng RED-2026-00001
         if (/^red-?\d/i.test(q)) {

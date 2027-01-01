@@ -414,7 +414,7 @@ function approveError(err: unknown) {
     const reason = (err.details[0] as { reason?: string } | undefined)?.reason
     if (reason === 'ALREADY_REVIEWED') return 'Yêu cầu đã được người khác xử lý.'
     if (reason === 'ALREADY_BALANCED') return 'Sổ cái đã khớp số dư ví, không cần điều chỉnh nữa. Hãy từ chối yêu cầu này.'
-    if (reason === 'GAP_CHANGED') return 'Mức lệch đã thay đổi và vượt ngưỡng duyệt. Hãy từ chối rồi tạo đề xuất mới từ màn Đối soát.'
+    if (reason === 'GAP_CHANGED') return 'Mức lệch đã thay đổi và vượt ngưỡng duyệt. Hãy từ chối yêu cầu này.'
     if (reason === 'SELF_APPROVAL') return 'Bạn không thể tự duyệt yêu cầu do chính mình gửi.'
   }
   return genericError(err)

@@ -231,7 +231,7 @@ describe('CustomerList (M19, UC-10/11/12)', () => {
     expect(within(row('KH000891')).queryByRole('button', { name: /Gửi lại OTP/ })).not.toBeInTheDocument()
   })
 
-  it('TC-M19-13/14: menu dòng – Boss có "Gộp", Staff không; mục là "Sắp ra mắt"; Esc đóng', async () => {
+  it('TC-M19-13/14: menu dòng – Boss có "Gộp", Staff không; không còn "Tạo hóa đơn POS"; Esc đóng', async () => {
     useList()
     const { user } = renderList(BOSS)
     await screen.findByRole('checkbox', { name: 'Chọn KH000123' })
@@ -239,12 +239,9 @@ describe('CustomerList (M19, UC-10/11/12)', () => {
     const menu = screen.getByRole('menu', { name: 'Thao tác KH000123' })
     expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent)).toEqual([
       'account_circleXem hồ sơ chi tiết',
-      'receipt_longTạo hóa đơn POS',
       'historyLịch sử tích điểm',
       'mergeGộp vào tài khoản khác',
     ])
-    // M20 đã có: hồ sơ / lịch sử điểm / gộp mở màn chi tiết; tạo hóa đơn (M16) vẫn Sắp ra mắt
-    expect(within(menu).getByRole('menuitem', { name: /Tạo hóa đơn POS/ })).toHaveAttribute('aria-disabled', 'true')
     expect(within(menu).getByRole('menuitem', { name: /Xem hồ sơ chi tiết/ })).not.toHaveAttribute('aria-disabled')
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()

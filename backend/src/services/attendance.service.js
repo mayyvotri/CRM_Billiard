@@ -694,15 +694,17 @@ export function mayEnd(actor, user) {
   if (String(user._id) === String(actor.id)) return false;
   return actor.role !== 'STAFF' || !resolvePermissions(user.role, user.permissions, user.revokedPermissions, staffTypeOf(user)).has('shift.manage');
 }
-async function loadForWalkout(id, actor) {
+function assertMayFix(actor, user, selfText) {
+  if (mayEnd(actor, user)) return;
+  const self = String(user._id) === String(actor.id);
+  throw new AppError('FORBIDDEN', self ? selfText : 'Lượt của quản lý do chủ quán xử lý', [{ reason: self ? 'OWN_ATTENDANCE' : 'MANAGER_ATTENDANCE' }]);
+}
+async function loadForWalkout(id, actor, selfText = 'Không tự làm với lượt của mình, hãy bấm "Tan ca"') {
   const a = await Attendance.findById(id).lean();
   if (!a) throw new AppError('NOT_FOUND', 'Không tìm thấy lượt chấm công');
   const user = await User.findOne({ _id: a.userId, ...storeFilter() }, { fullName: 1, role: 1, permissions: 1, revokedPermissions: 1, staffType: 1 }).lean();
   if (!user) throw new AppError('NOT_FOUND', 'Không tìm thấy nhân viên');
-  if (!mayEnd(actor, user)) {
-    const self = String(user._id) === String(actor.id);
-    throw new AppError('FORBIDDEN', self ? 'Không tự làm với lượt của mình, hãy bấm "Tan ca"' : 'Lượt của quản lý do chủ quán xử lý', [{ reason: self ? 'OWN_ATTENDANCE' : 'MANAGER_ATTENDANCE' }]);
-  }
+  assertMayFix(actor, user, selfText);
   return { a, user };
 }
 const vnd = (n) => `${n.toLocaleString('vi-VN')}đ`;
@@ -748,6 +750,121 @@ export async function endForWalkout(id, { leftAt, reason, penalty = null }, ctx,
   }
   emitToStoreStaff(currentStoreId(), 'attendance:changed', { workDate: a.workDate });
   return toAttendanceDTO(await Attendance.findById(a._id).lean());
+}
+
+// ---------------- Sửa công trực tiếp từ bảng lương (01/01/2027) ----------------
+
+/** Giờ vào / ra quản lý nhập: giờ chọn trên màn hình chỉ tới phút nên cùng phút thì coi như ra ngay. */
+function fixTimes({ checkInAt, checkOutAt }, now) {
+  const start = new Date(checkInAt);
+  let end = new Date(checkOutAt);
+  if (end < start && start - end < MINUTE) end = start;
+  if (end < start || end > now || end - start > MAX_OPEN_HOURS * HOUR) {
+    throw new AppError('VALIDATION_ERROR', `Giờ ra phải sau giờ vào, không ở tương lai và không quá ${MAX_OPEN_HOURS} giờ sau giờ vào`, [{ field: 'body.checkOutAt', reason: 'TIME_INVALID' }]);
+  }
+  return { start, end };
+}
+
+/** Tính lại 1 lượt theo giờ mới, đúng quy tắc của lượt tự chấm. overtime: phần ở lại sau khung ca tính luôn là tăng ca đã duyệt. */
+async function recount(a, start, end, overtime, session) {
+  const next = { ...a, checkInAt: start, checkOutAt: end };
+  next.coverUntil = await coverUntilOf(next);
+  const { worked, extra } = payOf(next, end);
+  const ot = overtime ? extra : 0;
+  // Nhiều lượt trong cùng 1 ca: chỉ lượt đầu tính trễ, chỉ lượt cuối tính về sớm
+  const same = a.shiftId ? await Attendance.find({ userId: a.userId, shiftId: a.shiftId, _id: { $ne: a._id } }, { checkInAt: 1 }).session(session).lean() : [];
+  const late = !a.plannedStartAt || same.some((r) => r.checkInAt < start) ? 0 : overGrace(diffMinutes(start, a.plannedStartAt));
+  const allowed = late ? await LateRequest.findOne({ userId: a.userId, shiftId: a.shiftId, status: 'APPROVED' }, { arriveAt: 1 }).lean() : null;
+  const unexcused = allowed ? overGrace(diffMinutes(start, allowed.arriveAt)) : late;
+  const flags = (a.flags ?? []).filter((f) => !f.startsWith('OVERTIME_') && f !== 'COVER' && f !== 'CORRECTED');
+  if (next.coverUntil && end > a.plannedEndAt) flags.push('COVER');
+  if (ot) flags.push('OVERTIME_APPROVED');
+  return {
+    status: 'CLOSED', checkInAt: start, checkOutAt: end, coverUntil: next.coverUntil,
+    workedMinutes: worked + ot, overtimeMinutes: ot,
+    lateMinutes: unexcused, excusedLateMinutes: late - unexcused,
+    earlyMinutes: a.plannedEndAt && !same.some((r) => r.checkInAt > start) ? overGrace(diffMinutes(a.plannedEndAt, end)) : 0,
+    flags: [...flags, 'CORRECTED'],
+  };
+}
+
+/** Không để 2 lượt của 1 người đè giờ lên nhau (tính tiền 2 lần). */
+async function assertNoOverlap(userId, start, end, exceptId, session) {
+  const near = await Attendance.find({ userId, _id: { $ne: exceptId }, checkInAt: { $lt: end, $gt: new Date(start - 2 * MAX_OPEN_HOURS * HOUR) } }).session(session).lean();
+  const hit = near.find((r) => (r.status === 'CLOSED' ? r.checkOutAt > start : r.status === 'OPEN' || r.checkInAt >= start));
+  if (hit) {
+    const to = hit.checkOutAt ? fmtVnTime(hit.checkOutAt) : 'chưa có giờ ra';
+    throw new AppError('INVALID_STATE', `Giờ này trùng với lượt khác của nhân viên (${fmtVnTime(hit.checkInAt)} – ${to})`, [{ reason: 'OVERLAP' }]);
+  }
+}
+
+const dayText = (a) => `${a.shiftName ?? 'công'} ngày ${a.workDate.slice(8)}/${a.workDate.slice(5, 7)}`;
+async function tellFix(a, user, change, reason, actor) {
+  await notifySafe(a.userId, { type: 'SYSTEM', title: 'Công của bạn đã được sửa', message: `${dayText(a)}: ${change}. Lý do: ${reason}. Thấy chưa đúng thì báo quản lý.`, referenceType: 'ATTENDANCE_REQUEST', referenceId: a._id });
+  if (actor.role === 'STAFF') {
+    for (const r of (await reviewersOf(actor.id)).filter((u) => u.role === 'BOSS')) {
+      await notifySafe(r._id, { type: 'SYSTEM', title: 'Quản lý sửa công nhân viên', message: `${user.fullName ?? 'Nhân viên'}, ${dayText(a)}: ${change}. Lý do: ${reason}`, referenceType: 'ATTENDANCE_REQUEST', referenceId: a._id });
+    }
+  }
+  emitToStoreStaff(currentStoreId(), 'attendance:changed', { workDate: a.workDate });
+}
+
+/**
+ * PUT /attendance/:id/times (shift.manage): sửa giờ vào – giờ ra của 1 lượt đã tan ca hoặc quên tan ca, kèm lý do. Tính lại giờ công, trễ, về sớm.
+ * Không sửa của mình; lượt của quản lý do chủ quán sửa; khoá khi tháng đã chốt hoặc quá hạn quản lý nhập lương.
+ */
+export async function fixAttendance(id, { reason, overtime = false, ...input }, ctx, now = new Date()) {
+  const { a, user } = await loadForWalkout(id, ctx.actor, 'Không tự sửa công của mình, cần chủ quán hoặc quản lý khác sửa');
+  if (a.status === 'OPEN' && !isStale(a, now)) throw new AppError('INVALID_STATE', 'Người này đang trong ca, tan ca rồi mới sửa được', [{ reason: 'STILL_WORKING' }]);
+  const { start, end } = fixTimes(input, now);
+  const day = vnDate(start);
+  if (day !== a.workDate && day !== vnDate(new Date(`${a.workDate}T24:00:00+07:00`))) {
+    throw new AppError('VALIDATION_ERROR', `Giờ vào phải thuộc ngày công ${a.workDate.slice(8)}/${a.workDate.slice(5, 7)}`, [{ field: 'body.checkInAt', reason: 'WRONG_DAY' }]);
+  }
+  if (await AttendanceRequest.exists({ attendanceId: a._id, status: 'PENDING' })) {
+    throw new AppError('INVALID_STATE', 'Lượt này đang có đơn chờ duyệt, hãy duyệt hoặc từ chối đơn đó trước', [{ reason: 'REQUEST_PENDING' }]);
+  }
+  const view = (x) => ({ checkInAt: iso(x.checkInAt), checkOutAt: iso(x.checkOutAt), status: x.status, workedMinutes: x.workedMinutes, overtimeMinutes: x.overtimeMinutes ?? 0 });
+  await withOpenPayroll(a.workDate.slice(0, 7), ctx.actor, now, async (session) => {
+    await assertNoOverlap(a.userId, start, end, a._id, session);
+    const set = { ...(await recount(a, start, end, overtime, session)), fix: { reason, by: ctx.actor.id, at: now, added: !!a.fix?.added } };
+    // Lượt vừa bị người khác sửa / duyệt → không ghi đè
+    const res = await Attendance.updateOne({ _id: a._id, status: a.status, checkInAt: a.checkInAt, checkOutAt: a.checkOutAt ?? null, workedMinutes: a.workedMinutes }, { $set: set }, { session });
+    if (!res.matchedCount) throw new AppError('INVALID_STATE', 'Lượt này vừa có thay đổi, hãy tải lại', [{ reason: 'ATTENDANCE_CHANGED' }]);
+    await AuditLog.create([{ actorId: ctx.actor.id, action: 'ATTENDANCE_FIX', entityType: 'Attendance', entityId: a._id, before: view(a), after: { ...view(set), reason }, requestId: ctx.requestId ?? null }], { session });
+  });
+  const old = `${fmtVnTime(a.checkInAt)} – ${a.checkOutAt ? fmtVnTime(a.checkOutAt) : 'quên tan ca'}`;
+  await tellFix(a, user, `từ ${old} thành ${fmtVnTime(start)} – ${fmtVnTime(end)}`, reason, ctx.actor);
+  return toAttendanceDTO(await Attendance.findById(a._id).lean());
+}
+
+/**
+ * POST /attendance/manual (shift.manage): thêm lượt chấm công bị thiếu (có đi làm mà không chấm được), kèm lý do.
+ * Có ca trong lịch trùng giờ thì gắn vào ca đó, tính theo khung ca; không có thì tính đủ giờ vào – giờ ra.
+ */
+export async function addAttendance({ userId, reason, overtime = false, ...input }, ctx, now = new Date()) {
+  const user = await User.findOne({ _id: userId, ...storeFilter(), role: 'STAFF' }, { fullName: 1, role: 1, permissions: 1, revokedPermissions: 1, staffType: 1 }).lean();
+  if (!user) throw new AppError('NOT_FOUND', 'Không tìm thấy nhân viên');
+  assertMayFix(ctx.actor, user, 'Không tự thêm công cho mình, cần chủ quán hoặc quản lý khác thêm');
+  if (staffTypeOf(user) === 'COUNTER') throw new AppError('INVALID_STATE', 'Tài khoản quầy không chấm công', [{ reason: 'COUNTER_ACCOUNT' }]);
+  const { start, end } = fixTimes(input, now);
+  const manager = isShiftManager(user);
+  const shifts = manager ? [] : await Shift.find({ staffIds: user._id, scheduledBy: { $ne: null }, startAt: { $gt: new Date(start - 24 * HOUR), $lt: end } }).lean();
+  const shift = shifts
+    .filter((s) => plannedStart(s) < end && (s.plannedEndAt ?? new Date(plannedStart(s).getTime() + MAX_OPEN_HOURS * HOUR)) > start)
+    .sort((x, y) => Math.abs(plannedStart(x) - start) - Math.abs(plannedStart(y) - start))[0];
+  const base = {
+    _id: new mongoose.Types.ObjectId(), userId: user._id, workDate: shift?.shiftDate ?? vnDate(start), shiftId: shift?._id ?? null,
+    shiftName: shift?.name ?? (manager ? MANAGER_SHIFT : null), plannedStartAt: shift ? plannedStart(shift) : null, plannedEndAt: shift?.plannedEndAt ?? null,
+  };
+  await withOpenPayroll(base.workDate.slice(0, 7), ctx.actor, now, async (session) => {
+    await assertNoOverlap(user._id, start, end, base._id, session);
+    const doc = { ...base, ...(await recount(base, start, end, overtime, session)), fix: { reason, by: ctx.actor.id, at: now, added: true } };
+    await Attendance.create([doc], { session });
+    await AuditLog.create([{ actorId: ctx.actor.id, action: 'ATTENDANCE_ADD', entityType: 'Attendance', entityId: base._id, before: null, after: { workDate: doc.workDate, checkInAt: iso(start), checkOutAt: iso(end), workedMinutes: doc.workedMinutes, reason }, requestId: ctx.requestId ?? null }], { session });
+  });
+  await tellFix(base, user, `thêm công ${fmtVnTime(start)} – ${fmtVnTime(end)}`, reason, ctx.actor);
+  return toAttendanceDTO(await Attendance.findById(base._id).lean());
 }
 
 /** GET /attendance/walkouts?month= (shift.manage): các lần bỏ ca trong tháng, lần chưa đánh giá lên trước. */

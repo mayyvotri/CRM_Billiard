@@ -799,8 +799,6 @@ function Row({
             className="absolute top-12 right-4 z-30 w-56 rounded-xl bg-surface-container-lowest py-1 text-left shadow-xl"
           >
             <MenuItem icon="account_circle" label="Xem hồ sơ chi tiết" onClick={() => onOpen()} />
-            {/* Tạo hóa đơn: màn M16 chưa có */}
-            <MenuItem icon="receipt_long" label="Tạo hóa đơn POS" className="font-medium text-primary-container" />
             <MenuItem icon="history" label="Lịch sử tích điểm" onClick={() => onOpen({ tab: 'points' })} />
             {/* Gộp hồ sơ (UC-61): chỉ Boss, hồ sơ còn hoạt động */}
             {isBoss && !muted && (
@@ -816,9 +814,9 @@ function Row({
   )
 }
 
-function MenuItem({ icon, label, className = 'text-on-surface', onClick }: { icon: string; label: string; className?: string; onClick?: () => void }) {
+function MenuItem({ icon, label, className = 'text-on-surface', onClick }: { icon: string; label: string; className?: string; onClick: () => void }) {
   return (
-    <button type="button" role="menuitem" {...(onClick ? { onClick } : COMING_SOON)} className={`flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-body-sm hover:bg-surface-container ${className}`}>
+    <button type="button" role="menuitem" onClick={onClick} className={`flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-body-sm hover:bg-surface-container ${className}`}>
       <Icon name={icon} size={18} />
       {label}
     </button>

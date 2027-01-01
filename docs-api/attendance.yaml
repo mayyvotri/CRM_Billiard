@@ -201,6 +201,73 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+  /attendance/{id}/times:
+    put:
+      tags: [Attendance]
+      operationId: fixAttendance
+      summary: Sửa giờ vào – giờ ra của 1 lượt ngay từ bảng lương (quyền shift.manage)
+      description: "Lượt đã tan ca hoặc quên tan ca. Tính lại giờ công, trễ, về sớm; ghi nhật ký giờ cũ; báo nhân viên (và chủ quán nếu quản lý sửa). 409: STILL_WORKING, REQUEST_PENDING, OVERLAP, ATTENDANCE_CHANGED, PAYROLL_CLOSED / PAYROLL_DEADLINE. 403: OWN_ATTENDANCE, MANAGER_ATTENDANCE. 400: TIME_INVALID (ra trước vào, tương lai, quá 16 giờ), WRONG_DAY."
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: Mã lượt chấm công }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [checkInAt, checkOutAt, reason]
+              properties:
+                checkInAt: { type: string, format: date-time }
+                checkOutAt: { type: string, format: date-time }
+                overtime: { type: boolean, default: false, description: Phần ở lại sau khung ca tính luôn là tăng ca đã duyệt }
+                reason: { type: string, minLength: 3, maxLength: 300 }
+      responses:
+        '200':
+          description: Lượt chấm công sau khi tính lại
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/Attendance' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /attendance/manual:
+    post:
+      tags: [Attendance]
+      operationId: addAttendance
+      summary: Thêm lượt chấm công bị thiếu (quyền shift.manage)
+      description: "Có ca trong lịch trùng giờ thì gắn vào ca đó (ngày công = ngày của ca, tính theo khung ca); không có thì tính đủ giờ vào – ra. Lỗi như sửa giờ, thêm 409 COUNTER_ACCOUNT."
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, checkInAt, checkOutAt, reason]
+              properties:
+                userId: { type: string }
+                checkInAt: { type: string, format: date-time }
+                checkOutAt: { type: string, format: date-time }
+                overtime: { type: boolean, default: false, description: Phần ở lại sau khung ca tính luôn là tăng ca đã duyệt }
+                reason: { type: string, minLength: 3, maxLength: 300 }
+      responses:
+        '201':
+          description: Lượt chấm công sau khi tính lại
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/Attendance' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /attendance/{id}/end:
     post:
       tags: [Attendance]

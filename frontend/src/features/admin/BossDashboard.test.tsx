@@ -299,7 +299,7 @@ describe('BossDashboard (M30, UC-54)', () => {
     const user = userEvent.setup()
     const menu = screen.getByRole('complementary', { name: 'Menu quản trị' })
     const head = (name: string) => within(menu).getByRole('button', { name })
-    for (const name of ['Tổng quan', 'Khách hàng', 'Bán hàng', 'Loyalty & Ưu đãi', 'Hệ thống']) expect(head(name)).toHaveAttribute('aria-controls')
+    for (const name of ['Tổng quan', 'Khách hàng', 'Loyalty & Ưu đãi', 'Hệ thống']) expect(head(name)).toHaveAttribute('aria-controls')
     // Menu đang thu gọn → không nhóm nào xổ ra
     expect(head('Loyalty & Ưu đãi')).toHaveAttribute('aria-expanded', 'false')
     const loyaltyList = document.getElementById(head('Loyalty & Ưu đãi').getAttribute('aria-controls')!)!
@@ -385,7 +385,6 @@ describe('Tìm nhanh toàn cục trên header quản trị', () => {
     server.use(
       http.get('/api/v1/customers', ({ request }) => (calls.push('customers ' + new URL(request.url).searchParams.get('q')), ok([cus, { ...cus, id: 'm', fullName: 'Hồ sơ đã gộp', status: 'MERGED' }]))),
       http.get('/api/v1/invoices', () => ok([{ id: 'i1', invoiceCode: 'HD-0001', status: 'PAID', customer: null, area: null, tableCode: null, totalAmount: 250000, paymentMethod: 'CASH', paidAt: null, attach: null, createdAt: '2026-12-01T00:00:00.000Z' }])),
-      http.get('/api/v1/catalog/tables', () => ok([{ id: 't1', tableCode: 'P01', area: 'POCKET', name: 'Bàn Minh Long', description: '', hourlyRate: 60000, status: 'ACTIVE', liveStatus: 'AVAILABLE', maintenanceNote: null, maintenanceUntil: null }], { summary: {} })),
       http.get('/api/v1/vouchers/templates', () => ok([])),
       http.get('/api/v1/stores', () => ok([{ id: 's1', code: 'CH001', name: 'Điểm Hẹn Minh Khai', address: null, phone: null, status: 'ACTIVE' }])),
       http.get('/api/v1/rewards/redemptions/by-code/:code', ({ params }) => ok({ id: 'r1', redemptionCode: params.code, status: 'PENDING', pointsUsed: 450, customer: { id: 'c1', customerCode: 'KH000001', fullName: 'Nguyễn Văn Minh', phone: null, customerTier: 'MEMBER' }, reward: { id: 'w', name: 'Nước suối', category: 'DRINK', imageUrl: null } })),
@@ -405,15 +404,13 @@ describe('Tìm nhanh toàn cục trên header quản trị', () => {
     return { user, onNavigate, openCustomer, openStore, calls, input: screen.getByRole('combobox', { name: 'Tìm nhanh toàn cục' }) }
   }
 
-  it('gõ tên → nhóm Hội viên / Hóa đơn / Bàn chơi; bỏ hồ sơ đã gộp; bấm hội viên → mở hồ sơ', async () => {
+  it('gõ tên → nhóm Hội viên / Hóa đơn; bỏ hồ sơ đã gộp; bấm hội viên → mở hồ sơ', async () => {
     const { user, input, openCustomer, calls } = setupSearch()
     await user.type(input, 'minh')
     const list = await screen.findByRole('listbox', { name: 'Kết quả tìm nhanh' })
     await within(list).findByText('Nguyễn Văn Minh')
     expect(within(list).queryByText('Hồ sơ đã gộp')).not.toBeInTheDocument()
     expect(list).toHaveTextContent('KH000001 · 0912 345 678 · 1.250 điểm')
-    expect(list).toHaveTextContent('Bàn chơi')
-    expect(list).toHaveTextContent('P01 · Bàn Minh Long')
     expect(list).toHaveTextContent('HD-0001')
     expect(calls).toEqual(['customers minh']) // chờ gõ xong mới tìm (debounce)
     await user.click(within(list).getByText('Nguyễn Văn Minh'))

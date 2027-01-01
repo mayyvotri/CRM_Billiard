@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
+import { addAttendance, fixAttendance } from '../../api/attendance'
+import type { FixInput } from '../../api/attendance'
 import { downloadPayroll, getPayroll, getStaffPay, setDefaultOvertime, setOvertimeRate, setPayEntry, setPayrollCloseDay, setPayrollClosed, setStaffWage, setStoreRates } from '../../api/payroll'
-import type { DefaultOvertime, PayPart, Payroll as PayrollData, PayrollRow, StaffPay } from '../../api/payroll'
+import type { DefaultOvertime, PayItem, PayPart, Payroll as PayrollData, PayrollRow, StaffPay } from '../../api/payroll'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { Ring } from '../staff/employeeCharts'
@@ -11,7 +13,7 @@ import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
 import { Banner, CancelBtn, FieldError, Modal, Tabs } from './adminUi'
 import { genericError, inputCls, vnToday } from './adminUiUtils'
-import { DetailTable, EntryDialog, TotalTable, WageDialog } from './PayrollTable'
+import { DetailTable, EntryDialog, TotalTable, WageDialog, WorkFixBox } from './PayrollTable'
 
 // Màn "Lương nhân viên" (Đợt 5, 23/12/2026): chủ quán + quản lý (30/12/2026).
 // - 31/12/2026 chia 2 tab: Bảng lương (theo tháng) / Mức chung (ca tối thường, tăng ca). Lương từng người đặt ở Tài khoản nhân viên.
@@ -572,8 +574,21 @@ function DetailDialog({ row, month, canEdit, fail, onWage, onChanged, onClose, o
   const [fresh, setFresh] = useState<StaffPay | null>(null)
   const data = fresh ?? loaded
   const [edit, setEdit] = useState<{ part: PayPart; date: string; rate: string } | null>(null)
+  const [work, setWork] = useState<{ item: PayItem | null; date: string } | null>(null) // sửa / thêm công
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  async function saveWork(body: FixInput) {
+    try {
+      if (work?.item) await fixAttendance(work.item.id, body)
+      else await addAttendance({ userId: row.id, ...body })
+      setFresh(await getStaffPay(row.id, month))
+      setWork(null)
+      onChanged()
+      return null
+    } catch (e) {
+      return fail(e)
+    }
+  }
   async function save(rate: number | null) {
     if (!edit) return
     if (rate !== null && (!Number.isInteger(rate) || rate < 1000)) return setErr('Giá tăng ca là số nguyên, tối thiểu 1.000đ/giờ')
@@ -641,6 +656,8 @@ function DetailDialog({ row, month, canEdit, fail, onWage, onChanged, onClose, o
               </div>
             </div>
           )}
+          {work && <WorkFixBox key={`${work.item?.id}-${work.date}`} item={work.item} date={work.date} onSave={saveWork} onClose={() => setWork(null)} />}
+          {canEdit && data.table && !work && !edit && <p className="text-caption text-on-surface-variant">Bấm giờ vào hoặc giờ ra để sửa công, bấm dấu + ở ngày trống để thêm công bị thiếu.</p>}
           {data.table && (
             <DetailTable
               name={label(row)}
@@ -651,7 +668,16 @@ function DetailDialog({ row, month, canEdit, fail, onWage, onChanged, onClose, o
                 canEdit
                   ? (part, date) => {
                       setErr(null)
+                      setWork(null)
                       setEdit({ part, date, rate: String(part.rate ?? '') })
+                    }
+                  : undefined
+              }
+              onWork={
+                canEdit
+                  ? (part, date) => {
+                      setEdit(null)
+                      setWork({ item: data.items.find((i) => i.id === part?.attendanceId) ?? null, date })
                     }
                   : undefined
               }

@@ -30,11 +30,16 @@ export type PayItem = {
   amount: number | null
   overtime?: { minutes: number; rate: number; amount: number } | null // tăng ca tính theo mức riêng
   note: string | null
+  overtimeApproved?: boolean
+  fix?: PayFix | null // quản lý đã sửa / thêm lượt này
 }
+/** Sửa công trực tiếp: added = lượt do quản lý thêm */
+export type PayFix = { reason: string; added: boolean }
 /** 1 bên của 1 dòng bảng chi tiết */
-export type PayPart = { inAt: string; outAt: string | null; minutes: number; rate: number | null; amount: number; attendanceId?: string }
+export type PayPart = { inAt: string; outAt: string | null; minutes: number; rate: number | null; amount: number; attendanceId?: string; fix?: PayFix }
 export type PayTable = {
-  rows: { day: number; date: string; work: PayPart | null; overtime: PayPart | null }[]
+  // rate / overtimeRate: giá tiền/h áp dụng ngày đó, có cả ngày nghỉ (thiếu ở tháng chốt trước 01/01/2027)
+  rows: { day: number; date: string; rate?: number | null; overtimeRate?: number | null; work: PayPart | null; overtime: PayPart | null }[]
   total: { workMinutes: number; workAmount: number; overtimeMinutes: number; overtimeAmount: number }
 }
 /** Các cột tiền của bảng lương tổng; net = thực nhận */

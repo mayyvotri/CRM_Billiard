@@ -76,19 +76,19 @@ function addStaffSheet(wb, name, row, detail) {
     HEAD.forEach((t, i) => Object.assign(ws.getCell(2, from + i), { value: t, fill: fill('FFFFFF00'), font: { name: 'Calibri', bold: true, color: RED }, alignment: { horizontal: 'center' } }));
   }
   const { rows, total } = detail.table;
-  const put = (n, from, day, p) => {
+  const put = (n, from, day, p, dayRate) => {
     const col = (i) => ws.getCell(n, from + i);
     const [D, E] = [ws.getColumn(from + 3).letter, ws.getColumn(from + 4).letter];
     Object.assign(col(0), { value: `Ngày ${day}`, font: { name: 'Calibri', color: { argb: 'FFC55A11' } } });
     Object.assign(col(1), { value: p?.inAt ? vnTimeOfDay(p.inAt) : null, numFmt: 'h:mm' });
     Object.assign(col(2), { value: p?.outAt ? vnTimeOfDay(p.outAt) : null, numFmt: 'h:mm' });
     Object.assign(col(3), { value: (p?.minutes ?? 0) / 1440, numFmt: '[h]:mm' });
-    Object.assign(col(4), { value: p?.rate ?? null, numFmt: '#,##0' });
+    Object.assign(col(4), { value: p?.rate ?? dayRate ?? null, numFmt: '#,##0' });
     Object.assign(col(5), { value: { formula: `ROUND(ROUND(${D}${n}*1440,0)*${E}${n}/60,0)`, result: p?.amount ?? 0 }, numFmt: VND_DETAIL, font: { name: 'Calibri', color: RED } });
   };
   rows.forEach((r, i) => {
-    put(i + 3, 1, r.day, r.work);
-    put(i + 3, 8, r.day, r.overtime);
+    put(i + 3, 1, r.day, r.work, r.rate);
+    put(i + 3, 8, r.day, r.overtime, r.overtimeRate);
   });
   const last = rows.length + 2;
   const t = last + 3;

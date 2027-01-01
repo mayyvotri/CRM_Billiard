@@ -217,7 +217,7 @@ components:
       properties: { salary: { type: integer }, bonus: { type: integer }, penalty: { type: integer }, shortage: { type: integer }, shirtHold: { type: integer }, shirtReturn: { type: integer }, advance: { type: integer }, net: { type: integer } }
     PayPart:
       type: [object, 'null']
-      properties: { inAt: { type: string, format: date-time }, outAt: { type: [string, 'null'], format: date-time }, minutes: { type: integer }, rate: { type: [integer, 'null'] }, amount: { type: integer }, attendanceId: { type: string, description: Chỉ có ở tăng ca } }
+      properties: { inAt: { type: string, format: date-time }, outAt: { type: [string, 'null'], format: date-time }, minutes: { type: integer }, rate: { type: [integer, 'null'] }, amount: { type: integer }, attendanceId: { type: string }, fix: { type: object, description: 'Có khi quản lý đã sửa / thêm lượt này', properties: { reason: { type: string }, added: { type: boolean } } } }
     StoreRates:
       type: [object, 'null']
       properties: { effectiveFrom: { type: string }, eveningRate: { type: [integer, 'null'] }, nightStart: { type: string }, nightEnd: { type: string } }
@@ -295,7 +295,7 @@ components:
           type: object
           description: Bảng chi tiết theo mẫu của quán (đủ ngày trong tháng; ngày nhiều ca / nhiều mức có thêm dòng)
           properties:
-            rows: { type: array, items: { type: object, properties: { day: { type: integer }, date: { type: string }, work: { $ref: '#/components/schemas/PayPart' }, overtime: { $ref: '#/components/schemas/PayPart' } } } }
+            rows: { type: array, items: { type: object, properties: { day: { type: integer }, date: { type: string }, rate: { type: [integer, 'null'], description: 'Giá tiền/h áp dụng ngày đó, có cả ngày nghỉ' }, overtimeRate: { type: [integer, 'null'] }, work: { $ref: '#/components/schemas/PayPart' }, overtime: { $ref: '#/components/schemas/PayPart' } } } }
             total: { type: object, properties: { workMinutes: { type: integer }, workAmount: { type: integer }, overtimeMinutes: { type: integer }, overtimeAmount: { type: integer } } }
         slip:
           description: Chỉ ở /payroll/me, khi tháng đã chốt (PayColumns + closedAt); chưa chốt = null

@@ -182,6 +182,15 @@ export type WalkoutMonth = { month: string; lock: 'CLOSED' | 'DEADLINE' | null; 
 export async function endForWalkout(id: string, body: { leftAt?: string; reason: string; penalty: number | null }) {
   return (await apiRequest<Attendance>(`/attendance/${id}/end`, { method: 'POST', body })).body.data
 }
+/** Sửa công trực tiếp. 409 STILL_WORKING / REQUEST_PENDING / OVERLAP / ATTENDANCE_CHANGED / PAYROLL_CLOSED / PAYROLL_DEADLINE, 403 OWN_ATTENDANCE / MANAGER_ATTENDANCE */
+export type FixInput = { checkInAt: string; checkOutAt: string; reason: string; overtime: boolean }
+export async function fixAttendance(id: string, body: FixInput) {
+  return (await apiRequest<Attendance>(`/attendance/${id}/times`, { method: 'PUT', body })).body.data
+}
+/** Thêm lượt chấm công bị thiếu; có ca trong lịch trùng giờ thì tự gắn vào ca đó */
+export async function addAttendance(body: FixInput & { userId: string }) {
+  return (await apiRequest<Attendance>('/attendance/manual', { method: 'POST', body })).body.data
+}
 export async function getWalkouts(month?: string, signal?: AbortSignal) {
   return (await apiRequest<WalkoutMonth>(`/attendance/walkouts${toQuery({ month })}`, { signal })).body.data
 }

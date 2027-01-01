@@ -1,7 +1,6 @@
 import http from 'node:http';
 import app, { allowedOrigins } from './app.js';
 import { connectDB } from './config/database.js';
-import { startReconciliationScheduler } from './jobs/reconciliation.job.js';
 import { startRedemptionExpiryJob } from './jobs/redemption-expiry.job.js';
 import { startReportScheduleJob } from './jobs/report-schedule.job.js';
 import { startTierDowngradeJob } from './jobs/tier-downgrade.job.js';
@@ -23,8 +22,6 @@ connectDB()
     server.listen(PORT, () => {
       console.log(`Server chạy tại http://localhost:${PORT}`);
     });
-    // Job đối soát sổ cái điểm theo lịch (M22)
-    startReconciliationScheduler();
     // Job hết hạn lượt đổi quà chưa nhận (UC-66)
     startRedemptionExpiryJob();
     // Gửi báo cáo tự động theo lịch (UC-59)

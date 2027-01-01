@@ -34,6 +34,13 @@ export async function walkouts(req, res) {
 export async function reviewWalkout(req, res) {
   return sendSuccess(res, await attendanceService.reviewWalkout(req.validated.params.id, req.validated.body, ctx(req)));
 }
+// Sửa công trực tiếp từ bảng lương
+export async function fixTimes(req, res) {
+  return sendSuccess(res, await attendanceService.fixAttendance(req.validated.params.id, req.validated.body, ctx(req)));
+}
+export async function addManual(req, res) {
+  return sendSuccess(res, await attendanceService.addAttendance(req.validated.body, ctx(req)), { status: 201 });
+}
 // Phạt nhân viên
 export async function penalties(req, res) {
   return sendSuccess(res, await penaltyService.listPenalties(req.validated.query, req.user));

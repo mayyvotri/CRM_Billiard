@@ -25,7 +25,6 @@ const Payroll = lazy(() => import('./features/admin/Payroll'))
 const MyTasks = lazy(() => import('./features/staff/MyTasks'))
 const TaskBoard = lazy(() => import('./features/admin/TaskBoard'))
 const MyPay = lazy(() => import('./features/staff/MyPay'))
-const CatalogManager = lazy(() => import('./features/admin/CatalogManager'))
 const CustomerDetail = lazy(() => import('./features/admin/CustomerDetail'))
 const CampaignDetail = lazy(() => import('./features/admin/CampaignDetail'))
 const CampaignList = lazy(() => import('./features/admin/CampaignList'))
@@ -35,7 +34,6 @@ const PointLedger = lazy(() => import('./features/admin/PointLedger'))
 const PointApprovals = lazy(() => import('./features/admin/PointApprovals'))
 const PointConfigs = lazy(() => import('./features/admin/PointConfigs'))
 const PointDesk = lazy(() => import('./features/admin/PointDesk'))
-const PointReconciliation = lazy(() => import('./features/admin/PointReconciliation'))
 const ReportCenter = lazy(() => import('./features/admin/ReportCenter'))
 const RewardManager = lazy(() => import('./features/admin/RewardManager'))
 const StaffAccounts = lazy(() => import('./features/admin/StaffAccounts'))
@@ -295,8 +293,7 @@ export default function App() {
       if (view.page === 'rosterWeek' && (user.role === 'BOSS' || user.canManageShifts)) return <RosterWeek user={user} onLogout={goLogin} onNavigate={navigate} />
       // M32 Tài khoản nhân viên: chủ quán (đủ quyền) + quản lý (staff.manage, chỉ nhân viên thường; guardStaffView đã kiểm tra)
       if (view.page === 'staff' && (user.role === 'BOSS' || user.canManageStaff)) return <StaffAccounts user={user} onLogout={goLogin} onNavigate={navigate} />
-      // Bảng giá & Bàn chơi chỉ dành cho chủ quán: Staff còn nhớ màn này (F5) → về Dashboard ca
-      if (view.page === 'staffDashboard' || (view.page === 'catalog' && user.role === 'STAFF'))
+      if (view.page === 'staffDashboard')
         return (
           <StaffDashboard
             user={user}
@@ -314,7 +311,6 @@ export default function App() {
         // Hạng thành viên: chủ quán đặt ngưỡng điểm, quyền lợi, số ngày tụt hạng
         if (view.page === 'tiers') return <TierSettings user={user} onLogout={goLogin} onNavigate={navigate} />
         if (view.page === 'pointApprovals') return <PointApprovals user={user} onLogout={goLogin} onNavigate={navigate} onOpenCustomer={openCustomer} />
-        if (view.page === 'reconciliation') return <PointReconciliation user={user} onLogout={goLogin} onNavigate={navigate} onOpenCustomer={openCustomer} />
         if (view.page === 'reports')
           return <ReportCenter user={user} onLogout={goLogin} onNavigate={navigate} onOpenWizard={(campaignId) => setView({ name: 'campaignWizard', user, campaignId })} />
         if (view.page === 'voucherTemplates') return <VoucherTemplates user={user} onLogout={goLogin} onNavigate={navigate} />
@@ -327,8 +323,6 @@ export default function App() {
       // M14: Trung tâm thông báo bản quản trị (Boss đầy đủ, Staff rút gọn)
       if (view.page === 'notifications')
         return <AdminNotificationCenter user={user} onLogout={goLogin} onNavigate={navigate} onOpenCustomer={(customerId) => setView({ name: 'customerDetail', user, customerId })} />
-      // M18: danh mục dịch vụ & bàn (chỉ Boss)
-      if (view.page === 'catalog') return <CatalogManager user={user} onLogout={goLogin} onNavigate={navigate} />
       // M29: Boss quản lý danh mục; Staff trao quà (reward.verify)
       if (view.page === 'rewards') return <RewardManager user={user} onLogout={goLogin} onNavigate={navigate} />
       // Quét QR / nhập OTP tại quầy: voucher (xác nhận đã dùng) + mã nhận quà RED-… (trao quà) – Boss & Staff

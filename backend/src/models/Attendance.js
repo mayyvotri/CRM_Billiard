@@ -40,6 +40,17 @@ const reliefSchema = new mongoose.Schema(
   { _id: false },
 );
 
+// Sửa công trực tiếp (01/01/2027): quản lý / chủ quán sửa giờ vào – giờ ra hoặc thêm lượt bị thiếu từ bảng lương. Giờ cũ nằm trong nhật ký.
+const fixSchema = new mongoose.Schema(
+  {
+    reason: { type: String, required: true, trim: true, maxlength: 300 },
+    by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    at: { type: Date, required: true },
+    added: { type: Boolean, default: false }, // true = lượt do quản lý thêm, nhân viên không chấm
+  },
+  { _id: false },
+);
+
 const attendanceSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -63,6 +74,7 @@ const attendanceSchema = new mongoose.Schema(
     status: { type: String, enum: ATTENDANCE_STATUS, default: 'OPEN' },
     walkout: { type: walkoutSchema, default: undefined },
     relief: { type: reliefSchema, default: undefined },
+    fix: { type: fixSchema, default: undefined },
   },
   { timestamps: true, collection: 'attendances' },
 );

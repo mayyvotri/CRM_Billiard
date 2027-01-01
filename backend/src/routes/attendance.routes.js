@@ -10,7 +10,9 @@ import {
   correctionSchema,
   dayBoardQuerySchema,
   deviceUserParamsSchema,
+  fixSchema,
   listRequestsQuerySchema,
+  manualSchema,
   myMonthQuerySchema,
   penaltySchema,
   penaltyUpdateSchema,
@@ -46,6 +48,9 @@ router.post('/:id/end', authenticate, authorize('shift.manage'), validate({ para
 router.get('/walkouts', authenticate, authorize('shift.manage'), validate({ query: myMonthQuerySchema }), asyncHandler(c.walkouts));
 router.put('/walkouts/:id', authenticate, authorize('shift.manage'), validate({ params: requestIdParamsSchema, body: walkoutReviewSchema }), asyncHandler(c.reviewWalkout));
 router.delete('/walkouts/:id', authenticate, authorize('shift.manage'), validate({ params: requestIdParamsSchema }), asyncHandler(c.undoWalkout));
+// Sửa công trực tiếp (bảng lương): sửa giờ vào – ra, thêm lượt bị thiếu
+router.put('/:id/times', authenticate, authorize('shift.manage'), validate({ params: requestIdParamsSchema, body: fixSchema }), asyncHandler(c.fixTimes));
+router.post('/manual', authenticate, authorize('shift.manage'), validate({ body: manualSchema }), asyncHandler(c.addManual));
 // Phạt nhân viên: tự trừ vào lương tháng, sửa / huỷ được tới khi chốt lương
 router.get('/penalties', authenticate, authorize('shift.manage'), validate({ query: myMonthQuerySchema }), asyncHandler(c.penalties));
 router.post('/penalties', authenticate, authorize('shift.manage'), validate({ body: penaltySchema }), asyncHandler(c.createPenalty));
