@@ -585,6 +585,7 @@ components:
         - $ref: '#/components/schemas/ManagedCampaign'
         - type: object
           properties:
+            createdById: { type: [string, 'null'] }
             createdByName: { type: [string, 'null'] }
             kpis:
               type: object

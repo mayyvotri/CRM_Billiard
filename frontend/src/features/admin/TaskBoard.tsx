@@ -415,9 +415,11 @@ function AssignDialog({ task, onClose, onDone, onLogout }: { task: TaskItem; onC
   const { data, error } = useLoad(`taskCandidates-${task.id}`, (s) => getTaskCandidates(task.id, s), onLogout)
   const action = useAction(onLogout)
   const [picked, setPicked] = useState('') // "ca|người"
+  const chosen = data?.flatMap((s) => s.staff).find((x) => x.id === picked.split('|')[1])
   return (
     <Modal
       title="Giao việc"
+      people={chosen ? [chosen] : []}
       subtitle={task.name}
       icon="person_add"
       iconCls="bg-primary-container text-on-primary"

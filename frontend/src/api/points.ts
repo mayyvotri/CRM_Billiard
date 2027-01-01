@@ -17,7 +17,7 @@ export type LedgerItem = {
   description: string
   createdAt: string
   customer: { id: string; customerCode: string; fullName: string; phone: string | null; status: string } | null
-  actor: { type: LedgerActorType; name: string | null }
+  actor: { type: LedgerActorType; id?: string; name: string | null }
   reference: { kind: 'VOUCHER' | 'REDEMPTION' | 'INVOICE'; code: string | null } | null
 }
 
@@ -102,6 +102,7 @@ export type PointConfigHistoryItem = {
   configId: string
   code: string | null
   name: string | null
+  actorId?: string | null
   actorName: string | null
   createdAt: string
 }

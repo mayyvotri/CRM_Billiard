@@ -8,7 +8,7 @@ import { Icon } from '../../components/Icon'
 import { fmtDate, fmtDateTime, fmtPoints, vnDateKey } from '../customer/format'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
+import { Banner, CancelBtn, FieldError, Modal, Who } from './adminUi'
 import { genericError, inputCls } from './adminUiUtils'
 
 // Màn M24 "Cấu hình quy tắc tích điểm" (Stitch ad345bac4c1f4af0b4f71897d4278860), UC-26/27/28, quyền point.config (Boss).
@@ -838,7 +838,7 @@ function HistoryModal({ onClose }: { onClose: () => void }) {
                 <p className="text-body-sm-medium text-on-surface">
                   {HISTORY_LABEL[h.action] ?? h.action}: {h.name ?? '—'} {h.code && <span className="font-mono text-caption text-outline">({h.code})</span>}
                 </p>
-                <p className="text-caption text-on-surface-variant">Bởi {h.actorName ?? 'Hệ thống'}</p>
+                <p className="text-caption text-on-surface-variant">Bởi {h.actorName ? <Who id={h.actorId} name={h.actorName} /> : 'Hệ thống'}</p>
               </div>
               <time className="shrink-0 text-caption text-on-surface-variant" dateTime={h.createdAt}>
                 {fmtDateTime(h.createdAt)}

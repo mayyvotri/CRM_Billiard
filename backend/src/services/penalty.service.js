@@ -35,6 +35,7 @@ export async function listPenalties({ month } = {}, actor, now = new Date()) {
   const users = await User.find({ ...storeFilter(), _id: { $in: rows.flatMap((r) => [r.userId, r.createdBy, r.editedBy, r.cancelledBy]).filter(Boolean) } }, USER_FIELDS).lean();
   const userOf = new Map(users.map((u) => [String(u._id), u]));
   const name = (id) => userOf.get(String(id))?.fullName ?? null;
+  const idOf = (id) => (id ? String(id) : null); // để hiện ảnh đại diện
   return {
     month: m,
     lock,
@@ -43,6 +44,7 @@ export async function listPenalties({ month } = {}, actor, now = new Date()) {
       id: String(r._id),
       staff: { id: String(r.userId), fullName: name(r.userId) },
       date: r.date, amount: r.amount, reason: r.reason,
+      createdById: idOf(r.createdBy), editedById: idOf(r.editedBy), cancelledById: idOf(r.cancelledBy),
       createdBy: name(r.createdBy), createdAt: iso(r.createdAt),
       editedBy: name(r.editedBy), editedAt: iso(r.editedAt),
       cancelledBy: name(r.cancelledBy), cancelledAt: iso(r.cancelledAt),

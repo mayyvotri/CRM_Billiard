@@ -74,7 +74,7 @@ describe('Chấm công bằng Wi-Fi quán', () => {
     const night = await plan(at('2026-12-22T22:00:00+07:00'), null, [staff._id, other._id, third._id], { name: 'Ca khuya', untilClose: true });
     const ctx = { actor: actor(boss) };
     const now = at('2026-12-23T09:00:00+07:00');
-    await clockAt(staff, 'IN', at('2026-12-22T21:50:00+07:00'));
+    await clockAt(staff, 'IN', at('2026-12-22T21:55:00+07:00'));
     await clockAt(other, 'IN', at('2026-12-22T22:00:00+07:00'));
     await clockAt(third, 'IN', at('2026-12-22T22:00:00+07:00'));
     const out = await clockAt(staff, 'OUT', at('2026-12-23T03:00:00+07:00')); // ra muộn hơn giờ chốt

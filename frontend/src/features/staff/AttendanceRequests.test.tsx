@@ -101,6 +101,14 @@ describe('Chủ quán: Duyệt công', () => {
     await waitFor(() => expect(screen.getByLabelText('Số đơn chờ duyệt')).toHaveTextContent('1 chờ duyệt'))
   })
 
+  it('đơn vào ca sớm: nói rõ thay ai, người đó trả lời thế nào, duyệt / từ chối tính từ giờ nào', async () => {
+    list = [{ id: 'r3', type: 'EARLY', status: 'PENDING', requestedCheckInAt: '2026-12-20T08:00:00.000Z', requestedCheckOutAt: null, minutes: 60, relieves: { id: 's1', fullName: 'Lê Mai' }, handover: 'DECLINED', reason: null, staff: { id: 's2', fullName: 'Võ Phát' }, attendance: rec({ status: 'OPEN' }) }]
+    render(<AttendanceReview onLogout={vi.fn()} />)
+    const dlg = await openCard(userEvent.setup(), 'Đơn của Võ Phát')
+    expect(dlg).toHaveTextContent('Vào ca sớm 1h00')
+    expect(dlg).toHaveTextContent('Xin thay Lê Mai, người này không đồng ý giao ca. Duyệt thì tính công từ 15:00, từ chối thì tính từ 16:00')
+  })
+
   it('từ chối: bắt buộc lý do, gửi lý do cho nhân viên', async () => {
     let note: unknown
     server.use(http.post('/api/v1/attendance/requests/:id/reject', async ({ request }) => ((note = await request.json()), (list = [pending[0]]), ok({ ...pending[1], status: 'REJECTED' }))))

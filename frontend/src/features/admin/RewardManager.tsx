@@ -21,7 +21,7 @@ import { Icon } from '../../components/Icon'
 import { fmtDate, fmtDateTime, fmtPhone, fmtPoints, fmtTime, tierLabel, vnDateKey } from '../customer/format'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
+import { Banner, CancelBtn, FieldError, Modal, Who } from './adminUi'
 import { genericError, inputCls } from './adminUiUtils'
 
 // Màn M29 "Quản lý danh mục quà tặng & đổi thưởng" (Stitch e3062a408b24459eb49dcebc2a5e2f74), UC-33..UC-38, UC-57, UC-59, UC-66.
@@ -608,7 +608,7 @@ function RedemptionRow({ r, canCancel, onVerify, onCancel, onSlip }: { r: AdminR
               <Icon name="replay" size={18} />
             </button>
           )}
-          {r.status === 'COMPLETED' && <span className="text-caption text-on-surface-variant italic">Nhân viên: {r.verifiedByName ?? '—'}</span>}
+          {r.status === 'COMPLETED' && <span className="text-caption text-on-surface-variant italic">Nhân viên: {r.verifiedByName ? <Who id={r.verifiedById} name={r.verifiedByName} /> : '—'}</span>}
           {r.status === 'EXPIRED' && r.autoProcessed && <span className="text-caption text-on-surface-variant">Hệ thống xử lý tự động</span>}
           <button type="button" onClick={onSlip} aria-label={`${r.status === 'PENDING' ? 'In phiếu nhận' : 'Xem phiếu chi tiết'} ${r.redemptionCode}`} title={r.status === 'PENDING' ? 'In phiếu nhận' : 'Xem phiếu chi tiết'} className={`${iconBtn} text-on-surface-variant hover:bg-surface-container`}>
             <Icon name={r.status === 'PENDING' ? 'print' : 'visibility'} size={18} />
@@ -1026,7 +1026,7 @@ function CancelRedemptionModal({ r, onClose, onDone }: { r: AdminRedemption; onC
 // TC-M29-16: "In phiếu nhận" / "Xem phiếu chi tiết" (và kết quả "Quét QR nhận quà")
 function SlipModal({ r, onClose, onVerify }: { r: AdminRedemption; onClose: () => void; onVerify: () => void }) {
   const badge = statusBadge(r)
-  const rows: [string, string][] = [
+  const rows: [string, ReactNode][] = [
     ['Mã nhận quà', r.redemptionCode],
     ['Khách hàng', `${r.customer?.fullName ?? '—'}${r.customer ? ` (${r.customer.customerCode})` : ''}`],
     ['SĐT', r.customer?.phone ? fmtPhone(r.customer.phone) : '—'],
@@ -1036,7 +1036,7 @@ function SlipModal({ r, onClose, onVerify }: { r: AdminRedemption; onClose: () =
     ['Hạn nhận', fmtDateTime(r.pickupDeadline)],
     ['Trạng thái', badge.label],
   ]
-  if (r.verifiedAt) rows.push(['Đã trao lúc', `${fmtDateTime(r.verifiedAt)} – ${r.verifiedByName ?? ''}`])
+  if (r.verifiedAt) rows.push(['Đã trao lúc', <>{fmtDateTime(r.verifiedAt)}{r.verifiedByName && <> – <Who id={r.verifiedById} name={r.verifiedByName} /></>}</>])
   if (r.refundedPoints) rows.push(['Điểm đã hoàn', `${fmtPoints(r.refundedPoints)} điểm`])
   if (r.cancelReason) rows.push(['Lý do hủy', r.cancelReason])
   return (

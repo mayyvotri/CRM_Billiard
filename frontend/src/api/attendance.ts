@@ -26,7 +26,7 @@ export type Attendance = {
   relievedAt?: string | null // có người vào thay từ lúc này
 }
 
-export type AttendanceFlag = 'OFF_SCHEDULE' | 'OVERTIME_PENDING' | 'OVERTIME_APPROVED' | 'OVERTIME_REJECTED' | 'CORRECTED' | 'SELF_QR' | 'UNSCHEDULED' | 'COVER' | 'WALKOUT' | 'CLOSE_PENDING'
+export type AttendanceFlag = 'OFF_SCHEDULE' | 'OVERTIME_PENDING' | 'OVERTIME_APPROVED' | 'OVERTIME_REJECTED' | 'CORRECTED' | 'SELF_QR' | 'UNSCHEDULED' | 'COVER' | 'WALKOUT' | 'CLOSE_PENDING' | 'EARLY_PENDING' | 'EARLY_APPROVED' | 'EARLY_REJECTED'
 export const FLAG_LABEL: Record<AttendanceFlag, string> = {
   OFF_SCHEDULE: 'Làm ngoài lịch',
   OVERTIME_PENDING: 'Tăng ca chờ duyệt',
@@ -37,10 +37,13 @@ export const FLAG_LABEL: Record<AttendanceFlag, string> = {
   COVER: 'Ở lại hỗ trợ', // ở lại thay người ca sau xin đến trễ
   WALKOUT: 'Bỏ ca', // quản lý cho ra ca
   CLOSE_PENDING: 'Chờ quản lý chốt giờ', // ca tới hết khách, chưa tính công
+  EARLY_PENDING: 'Vào sớm chờ duyệt', // phần vào sớm chưa tính công
+  EARLY_APPROVED: 'Vào ca sớm',
+  EARLY_REJECTED: 'Vào sớm không duyệt', // tính công từ giờ bắt đầu ca
   SELF_QR: 'Tự chấm (cách cũ)', // chỉ còn ở lượt chấm thời dùng mã QR
 }
 
-export type AttendanceRequestType = 'CORRECTION' | 'OVERTIME' | 'UNSCHEDULED'
+export type AttendanceRequestType = 'CORRECTION' | 'OVERTIME' | 'UNSCHEDULED' | 'EARLY'
 export type AttendanceRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 export type AttendanceRequest = {
   id: string
@@ -49,6 +52,8 @@ export type AttendanceRequest = {
   requestedCheckInAt?: string | null // UNSCHEDULED: giờ vào ca = lúc gửi
   requestedCheckOutAt: string | null
   minutes: number
+  relieves?: { id: string; fullName: string | null } | null // EARLY: xin vào thay ai
+  handover?: 'ACCEPTED' | 'DECLINED' | 'NO_REPLY' | null // EARLY: người đó trả lời thế nào
   reason: string | null
   reviewNote: string | null
   reviewedAt: string | null
@@ -58,16 +63,22 @@ export type AttendanceRequest = {
 }
 
 // Người đang làm mà mình có thể vào thay
-export type ReliefOption = { attendanceId: string; fullName: string | null; shiftName: string | null; area: string | null; plannedEndAt: string | null }
+export type ReliefOption = { attendanceId: string; userId?: string; fullName: string | null; shiftName: string | null; area: string | null; plannedEndAt: string | null }
+
+export type Handover = { id: string; staff: { id: string; fullName: string | null }; checkInAt: string }
 
 export type MyToday = {
   reliefOptions?: ReliefOption[]
+  relievedById?: string | null
   relievedBy?: string | null // tên người đã vào thay mình
   serverTime: string
   current: Attendance | null
   records: Attendance[]
   freeClock?: boolean // quản lý: vào ca không cần có ca
-  canCheckIn: boolean // có ca trong giờ này (từ 30 phút trước giờ bắt đầu), hoặc là quản lý
+  canCheckIn: boolean // có ca trong giờ này (từ 5 phút trước giờ bắt đầu), hoặc là quản lý
+  earlyShift?: { id: string; name: string; startAt: string } | null // ca sau trong hôm nay: bấm vào ca bây giờ là vào ca sớm
+  early?: { waiting: 'STAFF' | 'MANAGER'; minutes: number; relieves: { id: string; fullName: string | null } | null } | null // đơn vào sớm chưa có kết quả
+  handovers?: Handover[] // người ca sau vào sớm, chờ mình xác nhận giao ca
   unscheduled: { id: string; requestedAt: string } | null // đơn vào ca đột xuất đang chờ duyệt
   nextShift: { id: string; name: string; startAt: string; endAt: string | null; checkInFrom: string } | null
 }
@@ -84,7 +95,8 @@ export type DayRow = {
   area?: string | null // khu vực đứng trong ca
   canEnd?: boolean // người đang xem được cho ra ca vì bỏ ca
   walkout?: { reason: string; penalty: number | null } | null
-  relievedBy?: { fullName: string | null; at: string } | null // người vào thay người này
+  relievedBy?: { id?: string; fullName: string | null; at: string } | null // người vào thay người này
+  relievesId?: string | null
   relieves?: string | null // người này vào thay ai
   staff: { id: string; fullName: string | null; employeeCode: string | null; position: string | null }
   shiftName: string | null
@@ -125,10 +137,14 @@ export function attendanceDeviceId() {
 const clockHeaders = () => ({ 'X-Device-Id': attendanceDeviceId() })
 
 // 409 STORE_WIFI_NOT_SET / NOT_STORE_NETWORK / DEVICE_OF_OTHER / DEVICE_NOT_REGISTERED (2 lỗi máy: đã báo quản lý)
-// / TOO_EARLY / NOT_SCHEDULED (không có ca trong lịch) / ALREADY_CHECKED_IN / NOT_CHECKED_IN / MISSING_OUT; 400 DEVICE_REQUIRED
+// / EARLY_CHECKIN (sớm hơn 5 phút mà không gửi early) / TOO_EARLY / NOT_SCHEDULED (không có ca trong lịch) / ALREADY_CHECKED_IN / NOT_CHECKED_IN / MISSING_OUT; 400 DEVICE_REQUIRED
 // relieves (IN): vào thay ai · reason (OUT): lý do ở lại thêm. 409 RELIEF_GONE: người đó vừa tan ca / đã có người thay
-export async function clockAttendance(action: 'IN' | 'OUT', extra: { relieves?: string; reason?: string } = {}) {
+export async function clockAttendance(action: 'IN' | 'OUT', extra: { relieves?: string; reason?: string; early?: boolean } = {}) {
   return (await apiRequest<Attendance>('/attendance/clock', { method: 'POST', body: { action, ...extra }, base: CLOCK_BASE, headers: clockHeaders() })).body.data
+}
+// Người ca sau vào sớm để thay mình: đồng ý → công của mình tính tới bây giờ + 15 phút. 409 HANDOVER_GONE: không còn chờ trả lời
+export async function answerHandover(id: string, accept: boolean) {
+  return (await apiRequest<{ accepted: boolean; payUntil: string | null }>(`/attendance/handover/${id}`, { method: 'POST', body: { accept } })).body.data
 }
 // Xin vào ca đột xuất (không có ca trong lịch), quản lý duyệt mới tính công. 409 như trên + HAS_SHIFT / REQUEST_PENDING
 export async function requestUnscheduled(reason: string) {
@@ -173,8 +189,10 @@ export type Walkout = {
   reason: string
   penalty: number | null // null = chưa đánh giá, 0 = không phạt
   note: string
+  markedById?: string | null
   markedBy: string | null
   markedAt: string
+  reviewedById?: string | null
   reviewedBy: string | null
   reviewedAt: string | null
   canEdit: boolean
@@ -223,6 +241,7 @@ export type ShiftClosing = {
   startAt: string
   status: 'PENDING' | 'DONE'
   closeAt: string | null
+  closedById?: string | null
   closedBy: string | null
   suggestAt: string | null // người bấm tan ca muộn nhất
   working: number
@@ -245,6 +264,9 @@ export type Penalty = {
   date: string
   amount: number
   reason: string
+  createdById?: string | null
+  editedById?: string | null
+  cancelledById?: string | null
   createdBy: string | null
   createdAt: string
   editedBy: string | null

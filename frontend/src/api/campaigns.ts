@@ -207,6 +207,7 @@ export async function exportManagedCampaigns(query: Omit<ManageQuery, 'page' | '
 
 // ---------------- M28: chi tiết chiến dịch & quản lý voucher ----------------
 export type CampaignOverview = ManagedCampaign & {
+  createdById?: string | null
   createdByName: string | null
   kpis: {
     claimedQuantity: number

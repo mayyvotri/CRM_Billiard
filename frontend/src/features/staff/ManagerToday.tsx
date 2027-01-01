@@ -7,13 +7,13 @@ import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { Avatar, Banner, FilterChips, Tabs } from '../admin/adminUi'
 import { fmtTime, vnDateKey } from '../customer/format'
-import { AttendanceReview, ShiftClosings, WalkoutDialog } from './AttendanceRequests'
+import { AttendanceReview, ReliefNote, ShiftClosings, WalkoutDialog } from './AttendanceRequests'
 import { Ring } from './employeeCharts'
 import { LateReview } from './LateArrival'
 import { PenaltyButton, PenaltyDialog } from './Penalties'
 import { DoubleReview, SwapReview } from './ShiftSwap'
 import TaskReview from './TaskReview'
-import { DAY_STATUS, fmtDuration, fmtOvertime, fmtRange, penaltyLabel, reliefText } from './workFormat'
+import { DAY_STATUS, fmtDuration, fmtOvertime, fmtRange, penaltyLabel } from './workFormat'
 
 // Dashboard quản lý (23/12/2026): phần chỉ quản lý (nhân viên có quyền shift.manage) thấy trên Dashboard của mình.
 // 30/12/2026 chia 3 tab cho dễ nhìn (khung vào ca / tan ca luôn hiện):
@@ -341,9 +341,7 @@ function StaffRow({ r, axis, onEnd }: { r: DayRow; axis: Axis; onEnd: () => void
           {r.checkOutAt && ` · Ra ${fmtTime(r.checkOutAt)}`}
           {r.status === 'WORKING' && ` · Đã làm ${fmtDuration(r.workedMinutes)}`}
         </p>
-        {(r.relieves || r.relievedBy) && (
-          <p className="text-caption text-on-surface">{reliefText(r)}</p>
-        )}
+        <ReliefNote r={r} />
       </div>
       <div className="flex flex-wrap justify-end gap-1">
         <span className={`rounded-full px-2 py-0.5 text-caption font-semibold whitespace-nowrap ${st.cls}`}>{st.label}</span>

@@ -10,8 +10,9 @@ export const ATTENDANCE_STATUS = ['OPEN', 'CLOSED', 'MISSING_OUT'];
 // COVER: ở lại hỗ trợ người ca sau xin đến trễ (28/12/2026)
 // WALKOUT: bỏ ca, quản lý cho ra ca (31/12/2026)
 // CLOSE_PENDING: ca tới hết khách đã tan, chờ quản lý chốt giờ kết thúc mới tính công (01/01/2027)
+// EARLY_PENDING / EARLY_APPROVED / EARLY_REJECTED: vào ca sớm hơn 5 phút (01/01/2027). Chỉ EARLY_APPROVED mới tính công từ lúc bấm vào ca
 // SELF_QR: chỉ còn ở lượt chấm cũ thời dùng mã QR (bỏ 26/12/2026), giữ lại để đọc / duyệt được dữ liệu cũ
-export const ATTENDANCE_FLAGS = ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'OVERTIME_APPROVED', 'OVERTIME_REJECTED', 'CORRECTED', 'SELF_QR', 'UNSCHEDULED', 'COVER', 'WALKOUT', 'CLOSE_PENDING'];
+export const ATTENDANCE_FLAGS = ['OFF_SCHEDULE', 'OVERTIME_PENDING', 'OVERTIME_APPROVED', 'OVERTIME_REJECTED', 'CORRECTED', 'SELF_QR', 'UNSCHEDULED', 'COVER', 'WALKOUT', 'CLOSE_PENDING', 'EARLY_PENDING', 'EARLY_APPROVED', 'EARLY_REJECTED'];
 
 const minutes = { type: Number, default: 0, min: 0, validate: Number.isInteger };
 
@@ -37,6 +38,8 @@ const reliefSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }, // người vào thay
     attendanceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Attendance', required: true }, // lượt vào ca của người đó
     at: { type: Date, required: true },
+    // Người ca sau vào sớm và mình đã xác nhận giao ca (at = lúc xác nhận): giờ công dừng ở at + 15 phút, kể cả khi chưa hết ca
+    early: { type: Boolean, default: false },
   },
   { _id: false },
 );

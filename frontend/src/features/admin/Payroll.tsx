@@ -607,6 +607,7 @@ function DetailDialog({ row, month, canEdit, fail, onWage, onChanged, onClose, o
   return (
     <Modal
       title={`Lương ${label(row)}`}
+      people={[row]}
       subtitle={`Tháng ${fmtMonth(month)}`}
       icon="receipt_long"
       iconCls="bg-primary-container text-on-primary"

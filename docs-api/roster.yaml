@@ -715,7 +715,7 @@ components:
             signupStatus: { type: string, enum: [NOT_OPEN, OPEN, CLOSED, PAST, UPCOMING] }
             planned: { type: boolean, description: Tuần này + tuần sau – ca tự tạo từ ca mẫu }
             canSetSignup: { type: boolean, description: Tuần này – mở / khoá đăng ký được }
-            published: { type: [object, 'null'], properties: { at: { type: string }, by: { type: [string, 'null'] }, count: { type: integer } } }
+            published: { type: [object, 'null'], properties: { at: { type: string }, byId: { type: [string, 'null'] }, by: { type: [string, 'null'] }, count: { type: integer } } }
             summary: { type: object, properties: { slots: { type: integer }, filled: { type: integer }, missing: { type: integer } } }
             notified: { type: integer, description: Chỉ có khi chốt lịch }
             days:

@@ -66,7 +66,7 @@ describe('M21 – Nhật ký giao dịch điểm', () => {
       assert.equal(res.status, 200);
       const [adj, claim, earn] = res.body.data;
       assert.deepEqual(Object.keys(adj).sort(), ['actor', 'balanceAfter', 'balanceBefore', 'createdAt', 'customer', 'description', 'id', 'points', 'reference', 'transactionCode', 'type']);
-      assert.deepEqual(adj.actor, { type: 'BOSS', name: 'Trần Hoàng Long' });
+      assert.deepEqual(adj.actor, { type: 'BOSS', id: boss._id.toString(), name: 'Trần Hoàng Long' });
       assert.equal(adj.balanceAfter, 1200);
       assert.deepEqual(adj.customer, { id: c._id.toString(), customerCode: c.customerCode, fullName: 'Nguyễn Văn An', phone: '0912883992', status: 'ACTIVE' });
       assert.deepEqual(claim.reference, { kind: 'VOUCHER', code: 'VCABCDEFGHJK' });

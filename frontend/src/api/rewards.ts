@@ -58,6 +58,7 @@ export type Redemption = {
   createdAt: string // thời điểm đổi
   pickupDeadline: string // hạn nhận quà tại quầy
   verifiedAt: string | null // thời điểm nhận quà
+  verifiedById?: string | null // chỉ có ở màn của quán, để hiện ảnh
   verifiedByName: string | null // nhân viên trao quà
   cancelReason: string
   cancelledAt: string | null
@@ -190,6 +191,7 @@ export type AdminRedemption = {
   createdAt: string
   pickupDeadline: string
   verifiedAt: string | null
+  verifiedById?: string | null
   verifiedByName: string | null
   cancelledAt: string | null
   cancelledByName: string | null

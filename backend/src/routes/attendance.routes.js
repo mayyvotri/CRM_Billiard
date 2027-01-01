@@ -12,6 +12,7 @@ import {
   dayBoardQuerySchema,
   deviceUserParamsSchema,
   fixSchema,
+  handoverSchema,
   listRequestsQuerySchema,
   manualSchema,
   myMonthQuerySchema,
@@ -37,6 +38,7 @@ const router = Router();
 
 router.post('/clock', authenticate, validate({ body: clockSchema }), asyncHandler(c.clock));
 router.post('/unscheduled', authenticate, validate({ body: unscheduledSchema }), asyncHandler(c.unscheduled));
+router.post('/handover/:id', authenticate, validate({ params: requestIdParamsSchema, body: handoverSchema }), asyncHandler(c.answerHandover));
 router.get('/me/today', authenticate, asyncHandler(c.myToday));
 router.get('/me', authenticate, validate({ query: myMonthQuerySchema }), asyncHandler(c.myMonth));
 router.get('/requests/me', authenticate, asyncHandler(c.myRequests));

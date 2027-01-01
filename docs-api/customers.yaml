@@ -634,6 +634,7 @@ components:
         balanceBefore: { type: integer }
         balanceAfter: { type: integer }
         description: { type: string }
+        performedById: { type: [string, 'null'] }
         performedByName: { type: [string, 'null'], description: Nhân viên thực hiện (nếu có) }
         createdAt: { type: string, format: date-time }
 

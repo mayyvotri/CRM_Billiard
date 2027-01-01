@@ -6,7 +6,7 @@ import { Icon } from '../../components/Icon'
 import { useAction } from '../../hooks/useAction'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { Avatar, Banner, CancelBtn, Modal, ReviewCard } from '../admin/adminUi'
+import { Avatar, Banner, CancelBtn, Modal, ReviewCard, Who } from '../admin/adminUi'
 import { fmtTime, vnDateKey } from '../customer/format'
 import { dayMonth, fmtRange, weekdayOf } from './workFormat'
 
@@ -149,7 +149,9 @@ function MySwapRow({ s, onDone, onLogout }: { s: Swap; onDone: (text: string) =>
   return (
     <li aria-label={giving ? `Nhường ca: ${other}` : `Đổi ca với ${other}`} className="space-y-space-sm py-space-md">
       <div className="flex flex-wrap items-center justify-between gap-space-sm">
-        <p className="text-body-sm font-semibold text-on-surface">{title}</p>
+        <p className="flex min-w-0 items-center gap-space-sm text-body-sm font-semibold text-on-surface">
+          <Avatar id={(sent ? s.target : s.requester).id} name={other} /> <span className="min-w-0">{title}</span>
+        </p>
         <span className={`rounded-full px-2 py-0.5 text-caption font-semibold ${STATUS[s.status].cls}`}>{giving && s.status === 'APPROVED' ? 'Đã nhường ca' : STATUS[s.status].label}</span>
       </div>
       <div className="grid gap-space-sm sm:grid-cols-2">
@@ -286,7 +288,7 @@ export function SwapReview({ onLogout, onPending, onChanged }: { onLogout: () =>
           {data?.map((s) => (
             <ReviewCard
               key={s.id}
-              personId={s.requester.id}
+              people={[s.requester, s.target]}
               name={s.targetShift ? `${nameOf(s.requester)} ⇄ ${nameOf(s.target)}` : `${nameOf(s.requester)} → ${nameOf(s.target)}`}
               label={`Xem chi tiết: ${swapTitle(s)}`}
               lines={[`${s.requesterShift.name} · ${dayOf(s.requesterShift.startAt)}`, s.targetShift && `Đổi với ${s.targetShift.name} · ${dayOf(s.targetShift.startAt)}`, `Duyệt trước ${deadline(s.deadlineAt)}`]}
@@ -338,6 +340,7 @@ export function SwapDetail({ s, onClose, onDone, onLogout }: { s: Swap; onClose:
   return (
     <Modal
       title={swapTitle(s)}
+      people={[s.requester, s.target]}
       subtitle={`Duyệt trước ${deadline(s.deadlineAt)}`}
       icon="swap_horiz"
       iconCls="bg-primary-container text-on-primary"
@@ -354,9 +357,9 @@ export function SwapDetail({ s, onClose, onDone, onLogout }: { s: Swap; onClose:
         </p>
       )}
       <div className="grid gap-space-sm sm:grid-cols-2">
-        {([[a, s.requesterShift], [b, s.targetShift]] as const).map(([name, shift]) => shift && (
+        {([[s.requester, s.requesterShift], [s.target, s.targetShift]] as const).map(([p, shift]) => shift && (
           <div key={shift.id} className="rounded-xl bg-surface-container-low p-space-sm">
-            <p className="text-body-sm font-bold text-on-surface">{name}</p>
+            <p className="text-body-sm font-bold text-on-surface"><Who id={p.id} name={p.fullName} /></p>
             <ShiftText s={shift} />
           </div>
         ))}
@@ -422,7 +425,7 @@ export function DoubleReview({ onLogout, onPending, onChanged }: { onLogout: () 
           {data?.map((r) => (
             <ReviewCard
               key={keyOf(r)}
-              personId={r.user.id}
+              people={[r.user]}
               name={nameOf(r.user)}
               label={`Xem chi tiết: ${nameOf(r.user)} xin làm 2 ca`}
               lines={[`Xin thêm ${r.shift.name} · ${dayOf(r.shift.startAt)}`, r.sameDay.length > 0 && `Đã có ${r.sameDay.map((s) => s.name).join(', ')}`]}
@@ -472,6 +475,7 @@ export function DoubleDetail({ r, onClose, onDone, onLogout }: { r: DoubleReques
   return (
     <Modal
       title={`${name} xin làm 2 ca`}
+      people={[r.user]}
       subtitle={dayOf(r.shift.startAt)}
       icon="event_repeat"
       iconCls="bg-primary-container text-on-primary"

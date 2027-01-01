@@ -7,7 +7,7 @@ import { Icon } from '../../components/Icon'
 import { useAction } from '../../hooks/useAction'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { Banner, CancelBtn, FieldError, Modal, ReviewCard } from '../admin/adminUi'
+import { Banner, CancelBtn, FieldError, Modal, ReviewCard, Who } from '../admin/adminUi'
 import { inputCls } from '../admin/adminUiUtils'
 import { fmtTime, vnDateKey } from '../customer/format'
 import { WalkoutReview } from './AttendanceRequests'
@@ -92,6 +92,7 @@ export function PenaltyDialog({ onClose, onDone, onLogout }: { onClose: () => vo
   return (
     <Modal
       title="Phạt nhân viên"
+      people={staff.filter((s) => s.id === userId)}
       subtitle="Có hiệu lực ngay, tự trừ vào lương tháng"
       icon="gavel"
       iconCls="bg-error-container text-on-error-container"
@@ -202,7 +203,7 @@ export function PenaltyTab({ onLogout, onPending, focus }: { onLogout: () => voi
           {items.map((p) => (
             <ReviewCard
               key={p.id}
-              personId={p.staff.id}
+              people={[p.staff]}
               name={nameOf(p)}
               label={`Xem chi tiết: Phạt ${nameOf(p)} ngày ${dayMonth(p.date)}`}
               lines={[`${weekdayOf(p.date)}, ${dayMonth(p.date)}`, p.reason]}
@@ -248,7 +249,7 @@ function PenaltyDetail({ p, onClose, onDone, onLogout }: { p: Penalty; onClose: 
       <span className="text-on-surface-variant">{label}:</span> {value}
     </p>
   )
-  const when = (name: string | null, iso: string) => `${name ?? '–'}, ${fmtTime(iso)} ${dayMonth(vnDateKey(iso))}`
+  const when = (id: string | null | undefined, name: string | null, iso: string) => <><Who id={id} name={name ?? '–'} />, {fmtTime(iso)} {dayMonth(vnDateKey(iso))}</>
   function submit(e: FormEvent) {
     e.preventDefault()
     if (!p.canEdit || busy) return
@@ -260,6 +261,7 @@ function PenaltyDetail({ p, onClose, onDone, onLogout }: { p: Penalty; onClose: 
   return (
     <Modal
       title={`Phạt ${nameOf(p)}`}
+      people={[p.staff]}
       subtitle={`${weekdayOf(p.date)}, ${dayMonth(p.date)} · lương tháng ${fmtMonth(p.date)}`}
       icon="gavel"
       iconCls="bg-error-container text-on-error-container"
@@ -280,9 +282,9 @@ function PenaltyDetail({ p, onClose, onDone, onLogout }: { p: Penalty; onClose: 
       <div className="space-y-space-xs">
         {!p.canEdit && line('Số tiền', fmtVnd(p.amount))}
         {!p.canEdit && line('Lý do', p.reason)}
-        {line('Người phạt', when(p.createdBy, p.createdAt))}
-        {p.editedAt && line('Sửa lần cuối', when(p.editedBy, p.editedAt))}
-        {p.cancelledAt && line('Đã huỷ', when(p.cancelledBy, p.cancelledAt))}
+        {line('Người phạt', when(p.createdById, p.createdBy, p.createdAt))}
+        {p.editedAt && line('Sửa lần cuối', when(p.editedById, p.editedBy, p.editedAt))}
+        {p.cancelledAt && line('Đã huỷ', when(p.cancelledById, p.cancelledBy, p.cancelledAt))}
       </div>
       {p.canEdit ? (
         <>

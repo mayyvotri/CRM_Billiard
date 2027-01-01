@@ -88,6 +88,7 @@ export type PointTransactionAdmin = {
   balanceBefore: number
   balanceAfter: number
   description: string
+  performedById?: string | null
   performedByName: string | null
   createdAt: string
 }

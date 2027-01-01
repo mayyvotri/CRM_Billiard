@@ -86,7 +86,7 @@ export type WeekBoard = {
   signupStatus: SignupStatus | 'PAST' | 'UPCOMING' // PAST: tuần đã qua · UPCOMING: sau tuần sau
   planned?: boolean // tuần này + tuần sau: ca tự tạo từ ca mẫu, xếp người được
   canSetSignup?: boolean // tuần này + tuần sau: mở / khoá đăng ký được
-  published: { at: string; by: string | null; count: number } | null
+  published: { at: string; byId?: string | null; by: string | null; count: number } | null
   summary: { slots: number; filled: number; missing: number }
   days: { date: string; weekday: number; shifts: WeekShift[] }[]
   notified?: number

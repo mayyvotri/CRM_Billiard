@@ -11,7 +11,7 @@ import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, fmtDate, fmtDateTime, fmtPo
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
 import { AdjustPointsModal, AssignVoucherModal, EditCustomerModal, MergeCustomerModal, CustomerLoginDialog, PointsLockModal } from './CustomerDetailModals'
-import { Photo } from './adminUi'
+import { Photo, Who } from './adminUi'
 
 // Màn M20 "Chi Tiết Khách Hàng" (Stitch c2c335b69a9349c3be118e697c11ee90), Boss / Staff.
 // UC-14 hồ sơ + KPI, UC-13 sửa, UC-16 tab lịch sử, UC-30 điều chỉnh điểm, UC-61 gộp, UC-76 tặng voucher, khoá tích điểm.
@@ -664,7 +664,7 @@ export default function CustomerDetail({
                             </div>
                             <div className="text-right text-caption text-on-surface-variant">
                               {r.status === 'COMPLETED' && r.verifiedAt
-                                ? `Nhận ${fmtDateTime(r.verifiedAt)}${r.verifiedByName ? ` • ${r.verifiedByName}` : ''}`
+                                ? <>Nhận {fmtDateTime(r.verifiedAt)}{r.verifiedByName && <> • <Who id={r.verifiedById} name={r.verifiedByName} /></>}</>
                                 : r.status === 'CANCELLED'
                                   ? r.cancelReason || 'Đã hủy'
                                   : `Hạn nhận ${fmtDate(r.pickupDeadline)}`}
@@ -977,7 +977,7 @@ function TxTable({ result, loadingKey }: { result: ListResult<PointTransactionAd
                 {t.description || txMeta(t.type).label}
                 <div className="text-caption text-on-surface-variant">
                   {t.transactionCode}
-                  {t.performedByName && ` • Thao tác bởi: ${t.performedByName}`}
+                  {t.performedByName && <> • Thao tác bởi: <Who id={t.performedById} name={t.performedByName} /></>}
                 </div>
               </td>
               <td className="px-4 py-3 text-right text-caption whitespace-nowrap text-on-surface-variant">{fmtDateTime(t.createdAt)}</td>

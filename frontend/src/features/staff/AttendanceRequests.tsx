@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { approveAttendanceRequest, createCorrection, endForWalkout, getAttendanceRequests, getClosings, getWalkouts, rejectAttendanceRequest, reviewWalkout, setClosing, undoWalkout } from '../../api/attendance'
-import type { Attendance, AttendanceRequest, ClosingPerson, DayRow, ShiftClosing, Walkout } from '../../api/attendance'
+import { answerHandover, approveAttendanceRequest, createCorrection, endForWalkout, getAttendanceRequests, getClosings, getWalkouts, rejectAttendanceRequest, reviewWalkout, setClosing, undoWalkout } from '../../api/attendance'
+import type { Attendance, AttendanceRequest, ClosingPerson, DayRow, Handover, ShiftClosing, Walkout } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { Avatar, Banner, CancelBtn, FieldError, Modal, ReviewCard } from '../admin/adminUi'
+import { Avatar, Banner, CancelBtn, FieldError, Modal, ReviewCard, Who } from '../admin/adminUi'
 import { genericError } from '../admin/adminUiUtils'
 import { fmtTime, vnDateKey } from '../customer/format'
 import { addDays, dayMonth, fmtDuration, fmtOvertime, fmtRange, penaltyLabel, vnToIso, weekdayOf } from './workFormat'
@@ -103,6 +103,10 @@ function describe(r: AttendanceRequest) {
   }
   const a = r.attendance
   const when = a ? `${weekdayOf(a.workDate)}, ${dayMonth(a.workDate)} · ${a.shiftName ?? 'Ngoài lịch'}${a.plannedStartAt ? ` ${fmtRange(a.plannedStartAt, a.plannedEndAt)}` : ''}` : ''
+  if (r.type === 'EARLY') {
+    const asked = r.relieves ? `Xin thay ${r.relieves.fullName ?? 'người ca trước'}, người này ${r.handover === 'DECLINED' ? 'không đồng ý' : 'chưa xác nhận'} giao ca` : 'Không thay ai'
+    return { title: `Vào ca sớm ${fmtOvertime(r.minutes)}`, when, detail: `${asked}. Duyệt thì tính công từ ${fmtTime(r.requestedCheckInAt ?? r.createdAt)}, từ chối thì tính từ ${a?.plannedStartAt ? fmtTime(a.plannedStartAt) : 'giờ bắt đầu ca'}` }
+  }
   if (r.type === 'CORRECTION') {
     return { title: 'Sửa công (quên tan ca)', when, detail: `Vào ${a ? fmtTime(a.checkInAt) : '–'} · Xin ghi giờ về ${r.requestedCheckOutAt ? fmtTime(r.requestedCheckOutAt) : '–'}` }
   }
@@ -134,7 +138,7 @@ export function AttendanceReview({ meId, onLogout, onPending, onChanged }: Revie
             </span>
           )}
         </div>
-        <p className="text-caption text-on-surface-variant">Giờ công chỉ tính trong khung ca (tới giờ kết thúc, hoặc lúc có người vào thay, cộng 15 phút). Ở lại thêm có lý do, sửa công và vào ca đột xuất chỉ được tính khi chủ quán hoặc quản lý duyệt.</p>
+        <p className="text-caption text-on-surface-variant">Giờ công chỉ tính trong khung ca (tới giờ kết thúc, hoặc lúc có người vào thay, cộng 15 phút). Ở lại thêm có lý do, vào ca sớm, sửa công và vào ca đột xuất chỉ được tính khi chủ quán hoặc quản lý duyệt.</p>
         <Banner msg={error} />
         {notice && (
           <p role="status" className="rounded-xl bg-emerald-500/15 px-space-md py-2 text-body-sm text-on-surface">
@@ -147,7 +151,7 @@ export function AttendanceReview({ meId, onLogout, onPending, onChanged }: Revie
           {items.map((r) => (
             <ReviewCard
               key={r.id}
-              personId={r.staff?.id}
+              people={r.staff ? [r.staff] : []}
               name={r.staff?.fullName ?? 'Nhân viên'}
               label={`Xem chi tiết: Đơn của ${r.staff?.fullName ?? 'Nhân viên'}`}
               lines={[describe(r).title, describe(r).when]}
@@ -219,6 +223,7 @@ function RequestDetail({ r, mine, onClose, onDone, onLogout }: { r: AttendanceRe
   return (
     <Modal
       title={`Đơn của ${name}`}
+      people={r.staff ? [r.staff] : []}
       subtitle={d.when}
       icon="fact_check"
       iconCls="bg-primary-container text-on-primary"
@@ -265,7 +270,49 @@ function RequestDetail({ r, mine, onClose, onDone, onLogout }: { r: AttendanceRe
   )
 }
 
+/** Người ca sau vào sớm để thay mình: xác nhận thì giờ công của mình dừng ở lúc bấm + 15 phút. */
+export function HandoverAsk({ h, onDone, onStale, onLogout }: { h: Handover; onDone: (text: string) => void; onStale: () => void; onLogout: () => void }) {
+  const { busy, error, send } = useSend(onLogout)
+  const name = h.staff.fullName ?? 'Người ca sau'
+  const answer = (accept: boolean) =>
+    send(async () => {
+      try {
+        const r = await answerHandover(h.id, accept)
+        onDone(r.accepted && r.payUntil ? `Đã giao ca cho ${name}. Dọn dẹp xong hãy bấm "Tan ca", giờ công tính tới ${fmtTime(r.payUntil)}.` : `Bạn chưa giao ca cho ${name}. Ca của bạn giữ nguyên.`)
+      } catch (err) {
+        if (err instanceof ApiError && err.details[0]?.reason === 'HANDOVER_GONE') onStale()
+        throw err
+      }
+    }, () => {})
+  const btn = 'cursor-pointer rounded-lg px-4 py-2 text-body-sm font-semibold disabled:cursor-wait disabled:opacity-60'
+  return (
+    <section aria-label={`${name} xin vào thay bạn`} className="space-y-space-sm rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm">
+      <div className="flex items-center gap-space-sm">
+        <Avatar id={h.staff.id} name={h.staff.fullName} />
+        <h2 className="text-body-lg font-semibold text-on-surface">{name} vào sớm lúc {fmtTime(h.checkInAt)} để thay bạn</h2>
+      </div>
+      <p className="text-body-sm text-on-surface">Xác nhận thì giờ công của bạn tính tới lúc bấm cộng 15 phút dọn dẹp. Chưa giao thì ca của bạn giữ nguyên.</p>
+      <Banner msg={error} />
+      <div className="flex flex-wrap gap-space-xs">
+        <button type="button" disabled={busy} onClick={() => void answer(true)} className={`${btn} bg-primary text-on-primary`}>Xác nhận giao ca</button>
+        <button type="button" disabled={busy} onClick={() => void answer(false)} className={`${btn} bg-surface-container text-on-surface hover:bg-surface-container-high`}>Chưa giao</button>
+      </div>
+    </section>
+  )
+}
+
 // ---------------- Bỏ ca (31/12/2026) ----------------
+
+/** Giao ca: ai vào thay ai, kèm ảnh (Lịch & Chấm công, Dashboard quản lý) */
+export function ReliefNote({ r }: { r: Pick<DayRow, 'relieves' | 'relievesId' | 'relievedBy'> }) {
+  if (!r.relieves && !r.relievedBy) return null
+  return (
+    <p className="flex flex-wrap items-center gap-x-space-sm text-caption text-on-surface">
+      {r.relieves && <span>Vào thay <Who id={r.relievesId} name={r.relieves} /></span>}
+      {r.relievedBy && <span><Who id={r.relievedBy.id} name={r.relievedBy.fullName} /> vào thay lúc {fmtTime(r.relievedBy.at)}</span>}
+    </p>
+  )
+}
 
 /** Gửi 1 thao tác trong hộp thoại: khoá nút, hiện lỗi, hết phiên thì đăng xuất */
 function useSend(onLogout: () => void) {
@@ -338,6 +385,7 @@ export function WalkoutDialog({ row, onClose, onDone, onLogout }: { row: DayRow;
   return (
     <Modal
       title={`Cho ${name} ra ca`}
+      people={[row.staff]}
       subtitle={[row.shiftName, row.area, `vào ${fmtTime(row.checkInAt!)}`].filter(Boolean).join(' · ')}
       icon="person_off"
       iconCls="bg-error-container text-on-error-container"
@@ -380,7 +428,7 @@ export function WalkoutDialog({ row, onClose, onDone, onLogout }: { row: DayRow;
   )
 }
 
-const pill = (text: string, warn = false) => <span className={`rounded-full px-2 py-0.5 text-caption font-semibold ${warn ? 'bg-tertiary-fixed text-on-tertiary-fixed-variant' : 'bg-surface-container-high text-on-surface'}`}>{text}</span>
+const pill = (text: ReactNode, warn = false) => <span className={`rounded-full px-2 py-0.5 text-caption font-semibold ${warn ? 'bg-tertiary-fixed text-on-tertiary-fixed-variant' : 'bg-surface-container-high text-on-surface'}`}>{text}</span>
 
 /** Danh sách bỏ ca trong tháng (nằm trong tab "Phạt", Penalties.tsx giữ tháng đang xem): chưa đánh giá lên trước, kèm số lần của từng người. onPending: số lần chưa đánh giá của tháng này. */
 export function WalkoutReview({ month, onLogout, onPending }: { month?: string; onLogout: () => void; onPending?: (n: number) => void }) {
@@ -416,7 +464,7 @@ export function WalkoutReview({ month, onLogout, onPending }: { month?: string; 
           {items.map((x) => (
             <ReviewCard
               key={x.id}
-              personId={x.staff.id}
+              people={[x.staff]}
               name={x.staff.fullName ?? 'Nhân viên'}
               label={`Xem chi tiết: Bỏ ca của ${x.staff.fullName ?? 'Nhân viên'} ngày ${dayMonth(x.workDate)}`}
               lines={[`${weekdayOf(x.workDate)}, ${dayMonth(x.workDate)} · ${x.shiftName ?? 'Ngoài lịch'}`, `Rời đi ${x.leftAt ? fmtTime(x.leftAt) : '–'} · ${x.reason}`]}
@@ -475,6 +523,7 @@ function WalkoutDetail({ x, times, onClose, onDone, onLogout }: { x: Walkout; ti
   return (
     <Modal
       title={`Bỏ ca của ${name}`}
+      people={[x.staff]}
       subtitle={`${weekdayOf(x.workDate)}, ${dayMonth(x.workDate)} · ${x.shiftName ?? 'Ngoài lịch'} ${x.plannedStartAt ? fmtRange(x.plannedStartAt, x.plannedEndAt) : ''}`}
       icon="person_off"
       iconCls="bg-error-container text-on-error-container"
@@ -497,8 +546,8 @@ function WalkoutDetail({ x, times, onClose, onDone, onLogout }: { x: Walkout; ti
         {line('Rời đi', `${x.leftAt ? fmtTime(x.leftAt) : '–'}${x.earlyMinutes ? ` (sớm ${fmtOvertime(x.earlyMinutes)})` : ''}`)}
         {line('Giờ công tính', fmtDuration(x.workedMinutes))}
         {line('Lý do', x.reason)}
-        {line('Người ghi', `${x.markedBy ?? '–'}, ${fmtTime(x.markedAt)} ${dayMonth(vnDateKey(x.markedAt))}`)}
-        {x.reviewedAt && line('Đánh giá', `${penaltyLabel(x.penalty)}, bởi ${x.reviewedBy ?? '–'}`)}
+        {line('Người ghi', <><Who id={x.markedById} name={x.markedBy ?? '–'} />, {fmtTime(x.markedAt)} {dayMonth(vnDateKey(x.markedAt))}</>)}
+        {x.reviewedAt && line('Đánh giá', <>{penaltyLabel(x.penalty)}, bởi <Who id={x.reviewedById} name={x.reviewedBy ?? '–'} /></>)}
         {line('Số lần bỏ ca trong tháng', times)}
       </div>
       {x.canEdit ? (
@@ -548,13 +597,14 @@ export function ShiftClosings({ onLogout, onChanged }: { onLogout: () => void; o
     return (
       <ReviewCard
         key={x.shiftId}
+        people={[...new Map(x.people.map((p) => [p.staff.id, p.staff])).values()]}
         name={title}
         label={x.status === 'PENDING' ? `Chốt giờ ${title}` : `Xem giờ đã chốt ${title}`}
         lines={[
           x.status === 'DONE' ? `Kết thúc ${fmtTime(x.closeAt!)}` : `${new Set(x.people.map((p) => p.staff.id)).size} người, bắt đầu ${fmtTime(x.startAt)}`,
           x.people.map((p) => p.staff.fullName ?? 'Nhân viên').filter((n, i, all) => all.indexOf(n) === i).join(', '),
         ]}
-        tags={x.status === 'DONE' ? pill(x.closedBy ? `${x.closedBy} chốt` : 'Đã chốt') : x.working ? pill(`${x.working} người đang làm`) : noPress ? pill(`${noPress} người quên bấm tan ca`, true) : pill('Đã về hết', true)}
+        tags={x.status === 'DONE' ? pill(x.closedBy ? <><Who id={x.closedById} name={x.closedBy} size={16} /> chốt</> : 'Đã chốt') : x.working ? pill(`${x.working} người đang làm`) : noPress ? pill(`${noPress} người quên bấm tan ca`, true) : pill('Đã về hết', true)}
         onOpen={() => {
           setNotice(null)
           setOpened(x)

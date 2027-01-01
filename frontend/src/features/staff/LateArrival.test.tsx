@@ -66,7 +66,7 @@ describe('Nhân viên xin đến trễ', () => {
     const cancelled = vi.fn()
     server.use(http.post('/api/v1/roster/late/l1/cancel', () => (cancelled(), (mine = { ...mine, items: [late({ mine: true, status: 'CANCELLED' })] }), ok(mine))))
     const view = render(<LatePanel onLogout={vi.fn()} />)
-    expect(await screen.findByText('Bình ở lại hỗ trợ tới khi bạn đến')).toBeInTheDocument()
+    expect(await screen.findByText(/ở lại hỗ trợ tới khi bạn đến/)).toHaveTextContent('Bình ở lại hỗ trợ tới khi bạn đến')
     await userEvent.setup().click(screen.getByRole('button', { name: 'Rút đơn, đến đúng giờ' }))
     expect(await screen.findByText(/Đã rút đơn/)).toBeInTheDocument()
     expect(cancelled).toHaveBeenCalled()

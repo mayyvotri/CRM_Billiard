@@ -5,7 +5,7 @@ import { Icon } from '../../components/Icon'
 import { useAction } from '../../hooks/useAction'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { Banner, CancelBtn, Modal, ReviewCard } from '../admin/adminUi'
+import { Avatar, Banner, CancelBtn, Modal, ReviewCard, Who } from '../admin/adminUi'
 import { inputCls } from '../admin/adminUiUtils'
 import { fmtTime, vnDateKey } from '../customer/format'
 import { addDays, dayMonth, fmtRange, vnToIso, weekdayOf } from './workFormat'
@@ -85,7 +85,7 @@ export function LatePanel({ onLogout, limit }: { onLogout: () => void; limit?: n
             Ở lại hỗ trợ {dayOf(r.shift.startAt).toLowerCase()} tới {fmtTime(r.arriveAt)}
           </p>
           <p className="text-caption">
-            {nameOf(r.user)} đến trễ ({r.shift.name}
+            <Who id={r.user.id} name={r.user.fullName} /> đến trễ ({r.shift.name}
             {r.shift.positionName && `, ${r.shift.positionName}`}). Khi {nameOf(r.user)} vào ca, bạn dọn dẹp rồi bấm "Tan ca". Giờ ở lại được tính công, thêm tối đa 15 phút dọn dẹp.
           </p>
         </div>
@@ -122,7 +122,7 @@ function MyLateRow({ r, live, onDone, onLogout }: { r: LateRequest; live: boolea
         </span>
       </div>
       <p className="text-caption text-on-surface-variant">{shiftText(r.shift)}</p>
-      {live && r.cover && <p className="text-caption text-on-surface">{nameOf(r.cover)} ở lại hỗ trợ tới khi bạn đến</p>}
+      {live && r.cover && <p className="text-caption text-on-surface"><Who id={r.cover.id} name={r.cover.fullName} /> ở lại hỗ trợ tới khi bạn đến</p>}
       {r.status === 'PENDING' && <p className="text-caption text-on-surface">Chưa được duyệt thì bạn vẫn phải đến đúng giờ.</p>}
       {r.reviewNote && <p className="text-caption text-on-surface">Ghi chú: {r.reviewNote}</p>}
       <Banner msg={error} />
@@ -277,7 +277,7 @@ function LateState({ r }: { r: LateReviewItem }) {
 function LateCard({ r, onOpen }: { r: LateReviewItem; onOpen: () => void }) {
   return (
     <ReviewCard
-      personId={r.user.id}
+      people={[r.user]}
       name={nameOf(r.user)}
       label={`Xem đơn của ${nameOf(r.user)}`}
       lines={[`Đến lúc ${fmtTime(r.arriveAt)} · trễ ${fmtLate(r.lateMinutes)}`, `${r.shift.name} · ${dayOf(r.shift.startAt)}`]}
@@ -335,6 +335,7 @@ export function LateDetail({ r, onClose, onDone, onLogout }: { r: LateReviewItem
   return (
     <Modal
       title={`${who} xin đến trễ`}
+      people={[r.user]}
       subtitle={shiftText(r.shift)}
       icon="schedule"
       iconCls="bg-primary-container text-on-primary"
@@ -353,7 +354,7 @@ export function LateDetail({ r, onClose, onDone, onLogout }: { r: LateReviewItem
       </div>
       <p className="text-body-sm text-on-surface">Lý do: {r.reason}</p>
       {r.escalated && <p className="text-caption text-on-surface">Ca trước không có người ở lại{r.escalateNote && `: ${r.escalateNote}`}. Cần quản lý khác hoặc chủ quán sắp xếp.</p>}
-      {r.cover && <p className="text-body-sm text-on-surface">{nameOf(r.cover)} ở lại tới {time}</p>}
+      {r.cover && <p className="text-body-sm text-on-surface"><Who id={r.cover.id} name={r.cover.fullName} /> ở lại tới {time}</p>}
       {r.settled && <p className="text-body-sm text-on-surface">Tự sắp xếp trong ca{r.settleNote && `: ${r.settleNote}`}</p>}
       <Banner msg={error} />
       {r.mine && <p className="text-caption text-on-surface-variant">Đây là đơn của bạn: cần chủ quán hoặc quản lý khác xử lý</p>}
@@ -383,6 +384,7 @@ export function LateDetail({ r, onClose, onDone, onLogout }: { r: LateReviewItem
           {candidates.length ? (
             <>
               <p className="w-full text-caption text-on-surface-variant">Người ở lại nhận thông báo ngay, giờ ở lại tự tính công.</p>
+              {picked && <Avatar id={picked} name={candidates.find((c) => c.user.id === picked)?.user.fullName} />}
               <select aria-label="Người ở lại hỗ trợ" value={picked} onChange={(e) => setPicked(e.target.value)} className={`${inputCls()} min-w-48 flex-1`}>
                 <option value="">Chọn người ca trước ở lại</option>
                 {candidates.map((c) => (

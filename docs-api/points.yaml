@@ -231,6 +231,7 @@ paths:
                         configId: { type: string }
                         code: { type: [string, 'null'] }
                         name: { type: [string, 'null'] }
+                        actorId: { type: [string, 'null'] }
                         actorName: { type: [string, 'null'], description: Họ tên người thực hiện }
                         before: { type: [object, 'null'] }
                         after: { type: [object, 'null'] }
@@ -572,6 +573,7 @@ components:
           type: object
           properties:
             type: { type: string, enum: [STAFF, BOSS, CUSTOMER, SYSTEM] }
+            id: { type: string }
             name: { type: [string, 'null'] }
         reference:
           type: [object, 'null']

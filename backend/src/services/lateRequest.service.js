@@ -9,7 +9,7 @@ import { emitToStoreStaff } from '../sockets/emitter.js';
 import { AppError } from '../utils/AppError.js';
 import { isShiftManager } from '../utils/permissions.js';
 import { currentStoreId, storeFilter } from '../utils/tenant.js';
-import { LATE_GRACE_MINUTES, PAY_GRACE_MINUTES, reviewersOf } from './attendance.service.js';
+import { LATE_GRACE_MINUTES, PAY_GRACE_MINUTES, refreshEarly, reviewersOf } from './attendance.service.js';
 import { notifySafe } from './notification.service.js';
 import { endOf, releaseManagers, slotLabel } from './roster.service.js';
 
@@ -327,6 +327,7 @@ export function startLateRequestJob() {
   const tick = () => forEachStore(async () => {
     await releaseManagers(); // người vừa thành quản lý: rút khỏi các ca chưa bắt đầu
     await refreshLate();
+    await refreshEarly(); // vào ca sớm: hết giờ trả lời thì chuyển quản lý, chốt lượt đã giao ca
   }).catch((err) => console.error('[xin đến trễ] Lỗi:', err?.message ?? err));
   const timer = setInterval(tick, JOB_MS);
   timer.unref();

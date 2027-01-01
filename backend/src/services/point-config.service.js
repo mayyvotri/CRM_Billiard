@@ -305,6 +305,7 @@ export async function configHistory({ limit = 50 } = {}) {
     name: l.after?.name ?? l.before?.name ?? null,
     before: l.before,
     after: l.after,
+    actorId: l.actorId?._id ? l.actorId._id.toString() : null,
     actorName: l.actorId?.fullName ?? null,
     createdAt: l.createdAt.toISOString(),
   }));

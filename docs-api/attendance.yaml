@@ -28,15 +28,19 @@ info:
       `referenceId` = nhân viên) cho chủ quán + quản lý, trừ chính người đó; cùng nội dung trong 10 phút chỉ gửi 1 lần.
     - Frontend: trên điện thoại chỉ cho chấm công trong app đã cài (PWA), vì trình duyệt và app là 2 "máy" khác nhau.
     - **Giờ công trong khung ca**: chỉ tính từ giờ bắt đầu ca tới giờ kết thúc + 15 phút. Ở lại lâu hơn: nhân viên ghi `reason`
-      khi tan ca → `overtimeMinutes` + yêu cầu `OVERTIME` chờ duyệt, duyệt mới cộng vào `workedMinutes`; không ghi thì không gửi (31/12/2026). Đến sớm không tính.
+      khi tan ca → `overtimeMinutes` + yêu cầu `OVERTIME` chờ duyệt, duyệt mới cộng vào `workedMinutes`; không ghi thì không gửi (31/12/2026). Đến sớm chỉ tính khi đơn vào ca sớm được đồng ý.
     - **Giao ca** (31/12/2026): vào ca gửi `relieves` = lượt của người mình vào thay (chọn từ `reliefOptions` của `/attendance/me/today`; mỗi người chỉ 1 người thay,
       sai / đã tan ca → 409 `RELIEF_GONE`, chưa vào ca). Người được thay nhận thông báo (`ATTENDANCE_RELIEF`), giờ công tính tới lúc có người thay + 15 phút,
       không sớm hơn giờ hết ca (`payUntil`). Người đó vẫn tự tan ca; quên thì `MISSING_OUT` và sửa công như thường.
       Vào ca đột xuất đã duyệt: tính hết, cờ `UNSCHEDULED` (`OFF_SCHEDULE` chỉ còn ở lượt chấm cũ).
     - **Xin đến trễ / ở lại hỗ trợ** (28/12/2026, `/roster/late` trong `roster.yaml`): người ở lại được tính công tới lúc người xin trễ vào ca + 15 phút
       (cờ `COVER`), không cần duyệt tăng ca; người xin trễ có `excusedLateMinutes`.
-    - **Chỉ người có ca mới vào ca** (26/12/2026): có ca trong lịch, từ 30 phút trước giờ bắt đầu tới hết ca. Chưa tới giờ → 409 `TOO_EARLY`
+    - **Chỉ người có ca mới vào ca** (26/12/2026): có ca trong lịch, từ 5 phút trước giờ bắt đầu tới hết ca. Ca hôm sau chưa tới giờ → 409 `TOO_EARLY`
       (`details[0].from`); không có ca → 409 `NOT_SCHEDULED`. Đã vào ca thì luôn tan ca được.
+    - **Vào ca sớm** (01/01/2027): sớm hơn 5 phút so với ca trong hôm nay (`earlyShift`) → gửi `early: true`, không gửi → 409 `EARLY_CHECKIN`. Lượt chấm mở ngay,
+      cờ `EARLY_PENDING`, kèm yêu cầu `EARLY`. Có `relieves`: người đó trả lời ở `/attendance/handover/{id}`; đồng ý → `EARLY_APPROVED`, tính công từ lúc vào,
+      người được thay tính tới lúc xác nhận + 15 phút, quản lý chỉ được báo. Không đồng ý / tới giờ ca chưa trả lời / không thay ai → quản lý duyệt ở `/attendance/requests`.
+      Chưa duyệt hoặc từ chối (`EARLY_REJECTED`) → tính từ giờ bắt đầu ca. Đã xác nhận giao ca mà quên tan ca → qua giờ hết ca + 15 phút tự chốt ở `payUntil`.
     - **Quản lý không cần có ca** (30/12/2026): vào ca / tan ca lúc nào cũng được (vẫn phải Wi-Fi quán + đúng máy), lượt chấm có `shiftId = null`,
       `shiftName = "Quản lý"`; giờ công = giờ thật từ lúc vào tới lúc ra, không tính trễ / về sớm / tăng ca. Quên tan ca vẫn sửa công như nhân viên.
       `POST /attendance/unscheduled` → 409 `FREE_CLOCK`.
@@ -84,7 +88,8 @@ paths:
               properties:
                 action: { type: string, enum: [IN, OUT] }
                 relieves: { type: [string, 'null'], description: 'IN: attendanceId của người mình vào thay, bỏ trống = không thay ai' }
-                reason: { type: string, minLength: 3, maxLength: 300, description: 'OUT: lý do ở lại sau payUntil, có ghi mới gửi duyệt' }
+                reason: { type: string, minLength: 3, maxLength: 300, description: 'OUT: lý do ở lại sau payUntil, có ghi mới gửi duyệt. IN + early: ghi chú cho quản lý' }
+                early: { type: boolean, description: 'IN: xác nhận vào ca sớm hơn 5 phút' }
       responses:
         '200':
           description: Lượt chấm công sau khi cập nhật
@@ -95,7 +100,7 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '409':
-          description: '`INVALID_STATE`; `details[0].reason` = STORE_WIFI_NOT_SET | NOT_STORE_NETWORK | DEVICE_OF_OTHER | DEVICE_NOT_REGISTERED | TOO_EARLY | NOT_SCHEDULED | ALREADY_CHECKED_IN | NOT_CHECKED_IN | MISSING_OUT | RELIEF_GONE'
+          description: '`INVALID_STATE`; `details[0].reason` = STORE_WIFI_NOT_SET | NOT_STORE_NETWORK | DEVICE_OF_OTHER | DEVICE_NOT_REGISTERED | EARLY_CHECKIN | TOO_EARLY | NOT_SCHEDULED | ALREADY_CHECKED_IN | NOT_CHECKED_IN | MISSING_OUT | RELIEF_GONE'
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
   /attendance/unscheduled:
     post:
@@ -118,6 +123,28 @@ paths:
         '409':
           description: '`INVALID_STATE`; `details[0].reason` = STORE_WIFI_NOT_SET | NOT_STORE_NETWORK | DEVICE_OF_OTHER | DEVICE_NOT_REGISTERED | ALREADY_CHECKED_IN | HAS_SHIFT | REQUEST_PENDING'
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
+  /attendance/handover/{id}:
+    post:
+      tags: [Attendance]
+      operationId: answerAttendanceHandover
+      summary: Trả lời người ca sau vào sớm để thay mình (chỉ chính người được thay)
+      description: 'id lấy từ `handovers` của /attendance/me/today. accept = true: công của mình tính tới bây giờ + 15 phút. false: ca giữ nguyên, đơn chuyển quản lý.'
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [accept], additionalProperties: false, properties: { accept: { type: boolean } } } } }
+      responses:
+        '200':
+          description: Đã trả lời
+          content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { type: object, properties: { accepted: { type: boolean }, payUntil: { type: [string, 'null'], format: date-time } } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: '`INVALID_STATE`; `details[0].reason` = HANDOVER_GONE (đã trả lời, quá giờ hoặc mình đã tan ca)'
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } }
   /attendance/me/today:
     get:
       tags: [Attendance]
@@ -139,9 +166,13 @@ paths:
                       serverTime: { type: string, format: date-time }
                       current: { oneOf: [{ $ref: '#/components/schemas/Attendance' }, { type: 'null' }] }
                       records: { type: array, items: { $ref: '#/components/schemas/Attendance' } }
-                      canCheckIn: { type: boolean, description: 'Có ca trong giờ này (từ 30 phút trước giờ bắt đầu), hoặc là quản lý' }
+                      canCheckIn: { type: boolean, description: 'Có ca trong giờ này (từ 5 phút trước giờ bắt đầu), hoặc là quản lý' }
+                      earlyShift: { type: [object, 'null'], description: Ca sau trong hôm nay – vào ca bây giờ là vào ca sớm, properties: { id: { type: string }, name: { type: string }, startAt: { type: string, format: date-time } } }
+                      early: { type: [object, 'null'], description: Đơn vào ca sớm của lượt đang làm, properties: { waiting: { type: string, enum: [STAFF, MANAGER] }, minutes: { type: integer }, relieves: { type: [object, 'null'], properties: { id: { type: string }, fullName: { type: [string, 'null'] } } } } }
+                      handovers: { type: array, description: Người ca sau vào sớm chờ mình xác nhận, items: { type: object, properties: { id: { type: string }, staff: { type: object, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } }, checkInAt: { type: string, format: date-time } } } }
                       freeClock: { type: boolean, description: 'true = quản lý, vào ca không cần có ca' }
-                      reliefOptions: { type: array, description: Người đang làm mà mình có thể vào thay, items: { type: object, properties: { attendanceId: { type: string }, fullName: { type: [string, 'null'] }, shiftName: { type: [string, 'null'] }, area: { type: [string, 'null'] }, plannedEndAt: { type: [string, 'null'], format: date-time } } } }
+                      reliefOptions: { type: array, description: Người đang làm mà mình có thể vào thay, items: { type: object, properties: { attendanceId: { type: string }, userId: { type: string }, fullName: { type: [string, 'null'] }, shiftName: { type: [string, 'null'] }, area: { type: [string, 'null'] }, plannedEndAt: { type: [string, 'null'], format: date-time } } } }
+                      relievedById: { type: [string, 'null'] }
                       relievedBy: { type: [string, 'null'], description: Tên người đã vào thay mình }
                       unscheduled: { type: [object, 'null'], description: Đơn vào ca đột xuất đang chờ duyệt, properties: { id: { type: string }, requestedAt: { type: string, format: date-time } } }
                       nextShift:
@@ -587,7 +618,7 @@ paths:
       tags: [Attendance]
       operationId: approveAttendanceRequest
       summary: Duyệt (quyền shift.manage)
-      description: 'Sửa công: lượt → CLOSED với giờ về đã khai, giờ công theo khung ca, cờ CORRECTED. Tăng ca: cộng `minutes` vào giờ công, cờ OVERTIME_APPROVED. Vào ca đột xuất: tạo lượt chấm công, giờ vào = lúc gửi, cờ UNSCHEDULED.'
+      description: 'Sửa công: lượt → CLOSED với giờ về đã khai, giờ công theo khung ca, cờ CORRECTED. Tăng ca: cộng `minutes` vào giờ công, cờ OVERTIME_APPROVED. Vào ca đột xuất: tạo lượt chấm công, giờ vào = lúc gửi, cờ UNSCHEDULED. Vào ca sớm: tính công từ lúc vào ca, cờ EARLY_APPROVED; đang chờ người được thay → 409 WAITING_STAFF.'
       security: [{ BearerAuth: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       requestBody:
@@ -777,7 +808,7 @@ components:
         closePending: { type: boolean, description: Ca tới hết khách đang chờ quản lý chốt giờ }
         payUntil: { type: [string, 'null'], format: date-time, description: Giờ công tính tới lúc này }
         relievedAt: { type: [string, 'null'], format: date-time, description: Có người vào thay từ lúc này }
-        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED, SELF_QR, UNSCHEDULED, COVER, WALKOUT, CLOSE_PENDING], description: "SELF_QR chỉ còn ở lượt chấm cũ thời dùng mã QR" } }
+        flags: { type: array, items: { type: string, enum: [OFF_SCHEDULE, OVERTIME_PENDING, OVERTIME_APPROVED, OVERTIME_REJECTED, CORRECTED, SELF_QR, UNSCHEDULED, COVER, WALKOUT, EARLY_PENDING, EARLY_APPROVED, EARLY_REJECTED, CLOSE_PENDING], description: "SELF_QR chỉ còn ở lượt chấm cũ thời dùng mã QR" } }
         status: { type: string, enum: [OPEN, CLOSED, MISSING_OUT] }
     ShiftClosings:
       type: object
@@ -794,6 +825,7 @@ components:
               startAt: { type: string, format: date-time }
               status: { type: string, enum: [PENDING, DONE] }
               closeAt: { type: [string, 'null'], format: date-time }
+              closedById: { type: [string, 'null'] }
               closedBy: { type: [string, 'null'] }
               suggestAt: { type: [string, 'null'], format: date-time, description: Giờ bấm tan ca muộn nhất }
               working: { type: integer, description: Số người chưa bấm tan ca }
@@ -816,11 +848,13 @@ components:
       type: object
       properties:
         id: { type: string }
-        type: { type: string, enum: [CORRECTION, OVERTIME, UNSCHEDULED] }
+        type: { type: string, enum: [CORRECTION, OVERTIME, UNSCHEDULED, EARLY] }
         status: { type: string, enum: [PENDING, APPROVED, REJECTED] }
         requestedCheckInAt: { type: [string, 'null'], format: date-time, description: UNSCHEDULED – giờ vào ca (lúc gửi) }
         requestedCheckOutAt: { type: [string, 'null'], format: date-time, description: CORRECTION }
-        minutes: { type: integer, description: OVERTIME }
+        minutes: { type: integer, description: 'OVERTIME: phút ở lại · EARLY: phút vào sớm' }
+        relieves: { type: [object, 'null'], description: EARLY – xin thay ai, properties: { id: { type: string }, fullName: { type: [string, 'null'] } } }
+        handover: { type: [string, 'null'], enum: [ACCEPTED, DECLINED, NO_REPLY, null], description: EARLY – người đó trả lời }
         reason: { type: [string, 'null'] }
         reviewNote: { type: [string, 'null'] }
         reviewedAt: { type: [string, 'null'], format: date-time }
@@ -843,6 +877,9 @@ components:
               date: { type: string }
               amount: { type: integer }
               reason: { type: string }
+              createdById: { type: [string, 'null'] }
+              editedById: { type: [string, 'null'] }
+              cancelledById: { type: [string, 'null'] }
               createdBy: { type: [string, 'null'] }
               createdAt: { type: string, format: date-time }
               editedBy: { type: [string, 'null'] }
@@ -874,6 +911,8 @@ components:
               reason: { type: string }
               penalty: { type: [integer, 'null'], description: null = chưa đánh giá }
               note: { type: string }
+              markedById: { type: [string, 'null'] }
+              reviewedById: { type: [string, 'null'] }
               markedBy: { type: [string, 'null'] }
               markedAt: { type: string, format: date-time }
               reviewedBy: { type: [string, 'null'] }
@@ -884,7 +923,8 @@ components:
       properties:
         attendanceId: { type: [string, 'null'] }
         area: { type: [string, 'null'], description: Khu vực đứng trong ca }
-        relievedBy: { type: [object, 'null'], description: Người vào thay, properties: { fullName: { type: [string, 'null'] }, at: { type: string, format: date-time } } }
+        relievedBy: { type: [object, 'null'], description: Người vào thay, properties: { id: { type: string }, fullName: { type: [string, 'null'] }, at: { type: string, format: date-time } } }
+        relievesId: { type: [string, 'null'] }
         relieves: { type: [string, 'null'], description: Vào thay ai }
         canEnd: { type: boolean, description: Người đang xem được cho ra ca vì bỏ ca }
         walkout: { type: [object, 'null'], properties: { reason: { type: string }, penalty: { type: [integer, 'null'] } } }
