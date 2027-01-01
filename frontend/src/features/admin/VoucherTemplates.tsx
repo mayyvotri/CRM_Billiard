@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
 import { createTemplate, listTemplates, setTemplateStatus, TABLE_TYPES, tableNote, tablesOf, updateTemplate } from '../../api/vouchers'
 import type { ManagedTemplate, ServiceCategory, TableType, TemplateInput, TemplateListMeta, TemplateSort, TemplateStatus, TemplateTab, VoucherArea } from '../../api/vouchers'
+import { DEFAULT_GROUPS, groupNames } from '../../api/points'
 import { Icon } from '../../components/Icon'
 import { fmtPoints } from '../customer/format'
 import AdminLayout from './AdminLayout'
@@ -33,14 +34,6 @@ const STATUS_BADGE: Record<TemplateStatus, { label: string; cls: string }> = {
   DRAFT: { label: 'Nháp', cls: 'bg-surface-container-high text-on-surface-variant' },
   INACTIVE: { label: 'Tạm dừng', cls: 'bg-secondary-fixed text-on-secondary-fixed' },
 }
-const CATEGORY_LABEL: Record<ServiceCategory, string> = {
-  TABLE_POCKET: 'Bàn Pocket',
-  TABLE_CARAM: 'Bàn Carom',
-  DRINK: 'Đồ uống Lounge Bar',
-  FOOD: 'Đồ ăn',
-  OTHER: 'Dịch vụ khác',
-}
-const CATEGORIES = Object.keys(CATEGORY_LABEL) as ServiceCategory[]
 const AREA_LABEL: Record<VoucherArea, string> = { POCKET: 'Khu Pocket', CARAM: 'Khu Carom', LOUNGE: 'Lounge & Bar' }
 const AREAS = Object.keys(AREA_LABEL) as VoucherArea[]
 // Màu khối giá trị theo khu (như Stitch: Pocket xanh lá, Carom xanh dương, Lounge vàng)
@@ -277,7 +270,7 @@ export default function VoucherTemplates({ user, onLogout, onNavigate = () => {}
 function TemplateCard({ t, onEdit, onClone, onToggle }: { t: ManagedTemplate; onEdit: () => void; onClone: () => void; onToggle: () => void }) {
   const st = styleOf(t.applicableAreas)
   const badge = STATUS_BADGE[t.status]
-  const subtitle = t.applicableCategories.length ? t.applicableCategories.map((c) => CATEGORY_LABEL[c]).join(' · ') : 'Mọi dịch vụ'
+  const subtitle = t.applicableCategories.length ? groupNames(t.applicableCategories).join(' · ') : 'Mọi dịch vụ'
   return (
     <article aria-label={`Mẫu ${t.name}`} className="flex flex-col overflow-hidden rounded-2xl bg-surface-container-lowest shadow-sm sm:flex-row">
       <div className={`relative flex w-full shrink-0 flex-col justify-between gap-4 p-4 sm:w-48 ${st.box}`}>
@@ -613,17 +606,17 @@ function TemplateForm({ mode, onClose, onSaved }: { mode: FormMode; onClose: () 
       <fieldset disabled={locked}>
         <legend className="text-body-sm-medium text-on-surface">Nhóm dịch vụ áp dụng</legend>
         <div className="mt-1 flex flex-wrap gap-2">
-          {CATEGORIES.map((c) => {
-            const on = f.categories.includes(c)
+          {DEFAULT_GROUPS.map((g) => {
+            const on = g.codes.some((c) => f.categories.includes(c as ServiceCategory))
             return (
               <button
-                key={c}
+                key={g.name}
                 type="button"
                 aria-pressed={on}
-                onClick={() => set('categories', on ? f.categories.filter((x) => x !== c) : CATEGORIES.filter((x) => x === c || f.categories.includes(x)))}
+                onClick={() => set('categories', on ? f.categories.filter((c) => !g.codes.includes(c)) : [...f.categories, ...(g.codes as ServiceCategory[])])}
                 className={`flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-caption ${on ? 'bg-primary-container text-on-primary' : 'bg-surface-container-low text-on-surface-variant'}`}
               >
-                <Icon name={on ? 'check' : 'add'} size={14} /> {CATEGORY_LABEL[c]}
+                <Icon name={on ? 'check' : 'add'} size={14} /> {g.name}
               </button>
             )
           })}

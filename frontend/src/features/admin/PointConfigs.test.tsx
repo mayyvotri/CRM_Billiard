@@ -64,7 +64,7 @@ describe('PointConfigs (M24)', () => {
     expect(hero).toHaveTextContent('10.000 đ = 1 Điểm Thưởng')
     expect(hero).toHaveTextContent('Hoàn tiền quy ước: 1,0% tổng bill')
     expect(hero).toHaveTextContent('Hóa đơn tối thiểu: 50.000 đ')
-    expect(hero).toHaveTextContent('Giờ chơi Pocket')
+    expect(hero).toHaveTextContent('Giờ chơi')
     expect(hero).toHaveTextContent('14.850')
     expect(hero).toHaveTextContent('485.200')
     expect(hero).toHaveTextContent('≈ 48.520.000 đ')
@@ -128,7 +128,7 @@ describe('PointConfigs (M24)', () => {
     const dlg = screen.getByRole('dialog', { name: 'Tạo quy tắc tích điểm mới' })
     await user.clear(within(dlg).getByLabelText('Cứ mỗi số tiền chi tiêu (VNĐ)'))
     await user.type(within(dlg).getByLabelText('Cứ mỗi số tiền chi tiêu (VNĐ)'), '0')
-    for (const label of ['Giờ chơi Pocket', 'Giờ chơi Carom', 'Đồ uống', 'Đồ ăn', 'Dịch vụ khác']) await user.click(within(dlg).getByLabelText(label))
+    for (const label of ['Giờ chơi', 'Nước uống', 'Đồ ăn', 'Khác']) await user.click(within(dlg).getByLabelText(label))
     await user.type(within(dlg).getByLabelText('Ngày kết thúc (để trống = vô thời hạn)'), '2020-01-01')
     await user.click(within(dlg).getByRole('button', { name: 'Lưu cấu hình' }))
     expect(within(dlg).getByText('Nhập tên cấu hình')).toBeInTheDocument()
@@ -144,8 +144,8 @@ describe('PointConfigs (M24)', () => {
     await user.type(within(dlg).getByLabelText(/Tên cấu hình quy tắc/), 'Tri Ân Mùa Thu')
     await user.clear(within(dlg).getByLabelText('Cứ mỗi số tiền chi tiêu (VNĐ)'))
     await user.type(within(dlg).getByLabelText('Cứ mỗi số tiền chi tiêu (VNĐ)'), '20000')
-    await user.click(within(dlg).getByLabelText('Đồ uống'))
-    await user.click(within(dlg).getByLabelText('Giờ chơi Pocket'))
+    await user.click(within(dlg).getByLabelText('Nước uống'))
+    await user.click(within(dlg).getByLabelText('Giờ chơi'))
     const start = within(dlg).getByLabelText('Ngày bắt đầu *')
     await user.clear(start)
     await user.type(start, '2027-09-01')
@@ -159,12 +159,53 @@ describe('PointConfigs (M24)', () => {
       conversionAmount: 20000,
       pointsPerUnit: 1,
       minimumEligibleAmount: 0,
-      eligibleCategories: ['TABLE_POCKET', 'DRINK'],
+      eligibleCategories: ['TABLE_POCKET', 'TABLE_CARAM', 'DRINK'],
       startAt: '2027-09-01T00:00:00+07:00',
       endAt: '2027-11-30T23:59:59+07:00',
     })
     expect(await screen.findByRole('status')).toHaveTextContent('Đã lên lịch CR-2026-09')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('thêm nhóm dịch vụ mới trong form (tự chọn luôn), nhóm trùng báo lỗi, xoá nhóm tự thêm', async () => {
+    useApi()
+    const removed: string[] = []
+    let body: Record<string, unknown> | null = null
+    server.use(
+      http.post('/api/v1/points/service-groups', async ({ request }) => {
+        const { name } = (await request.json()) as { name: string }
+        if (name === 'Đồ ăn') return HttpResponse.json({ success: false, error: { code: 'DUPLICATE', message: 'Nhóm này đã có', details: [] } }, { status: 409 })
+        return HttpResponse.json({ success: true, data: { codes: [name === 'Phụ kiện' ? 'NHOM_0000000A' : 'NHOM_0000000B'], name, custom: true, active: true } }, { status: 201 })
+      }),
+      http.delete('/api/v1/points/service-groups/:code', ({ params }) => {
+        removed.push(String(params.code))
+        return HttpResponse.json({ success: true, data: {} })
+      }),
+      http.post(LIST, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ success: true, data: cfg('9') }, { status: 201 })
+      }),
+    )
+    const { user } = renderPage()
+    await screen.findByRole('table')
+    await user.click(screen.getByRole('button', { name: 'Tạo cấu hình mới' }))
+    const dlg = screen.getByRole('dialog')
+    const input = within(dlg).getByLabelText('Tên nhóm mới')
+    await user.type(input, 'Đồ ăn{Enter}')
+    expect(await within(dlg).findByText('Nhóm này đã có')).toBeInTheDocument()
+    await user.clear(input)
+    await user.type(input, 'Phụ kiện{Enter}')
+    expect(await within(dlg).findByLabelText('Phụ kiện')).toBeChecked()
+    expect(within(dlg).queryByText('Nhóm này đã có')).not.toBeInTheDocument()
+    await user.type(input, 'Thuê cơ')
+    await user.click(within(dlg).getByRole('button', { name: 'Thêm nhóm' }))
+    await user.click(await within(dlg).findByRole('button', { name: 'Xoá nhóm Thuê cơ' }))
+    await waitFor(() => expect(within(dlg).queryByLabelText('Thuê cơ')).not.toBeInTheDocument())
+    expect(removed).toEqual(['NHOM_0000000B'])
+    expect(body).toBeNull()
+    await user.type(within(dlg).getByLabelText(/Tên cấu hình quy tắc/), 'Mới')
+    await user.click(within(dlg).getByRole('button', { name: 'Lưu cấu hình' }))
+    await waitFor(() => expect(body).toMatchObject({ eligibleCategories: ['TABLE_POCKET', 'TABLE_CARAM', 'DRINK', 'FOOD', 'OTHER', 'NHOM_0000000A'] }))
   })
 
   it('TC-M24-05: 409 TIME_CONFLICT → cảnh báo xung đột, giữ hộp thoại; VALIDATION_ERROR → lỗi theo ô', async () => {

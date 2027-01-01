@@ -6,8 +6,11 @@ import { tenantPlugin } from './plugins/tenant.plugin.js';
 // Không sửa công thức của cấu hình đã có giao dịch: tạo cấu hình mới theo thời gian hiệu lực.
 // SCHEDULED: chờ tới startAt; ACTIVE: đang áp dụng; INACTIVE: đã kết thúc / ngừng.
 export const POINT_CONFIG_STATUS = ['SCHEDULED', 'ACTIVE', 'INACTIVE'];
-// Nhóm dịch vụ (người dùng chốt 5 nhóm cố định, M24); danh mục serviceItems sau này dùng các mã này
+// Nhóm dịch vụ có sẵn. 01/01/2027: trên màn hình TABLE_POCKET + TABLE_CARAM gộp thành "Giờ chơi"; chủ quán tự thêm nhóm (mã NHOM_XXXXXXXX,
+// lưu ở settings 'serviceGroups' của quán, xem point-config.service.js)
 export const POINT_CATEGORIES = ['TABLE_POCKET', 'TABLE_CARAM', 'DRINK', 'FOOD', 'OTHER'];
+export const CUSTOM_GROUP_RE = /^NHOM_[0-9A-F]{8}$/;
+export const isServiceCode = (c) => POINT_CATEGORIES.includes(c) || CUSTOM_GROUP_RE.test(c);
 
 const positiveInt = (v) => Number.isInteger(v) && v > 0;
 const nonNegativeInt = (v) => Number.isInteger(v) && v >= 0;
@@ -24,7 +27,7 @@ const pointConfigSchema = new mongoose.Schema(
     // Hóa đơn dưới mức này không tích điểm
     minimumEligibleAmount: { type: Number, default: 0, validate: nonNegativeInt },
     // Nhóm dịch vụ được tính điểm; rỗng = mọi nhóm
-    eligibleCategories: { type: [{ type: String, enum: POINT_CATEGORIES }], default: [] },
+    eligibleCategories: { type: [{ type: String, validate: isServiceCode }], default: [] },
     // Giá trị quy đổi 1 điểm (VND) để hiển thị "≈ X VNĐ" (quyết định F-03: Boss cấu hình, mặc định 100)
     pointValue: { type: Number, default: 100, validate: nonNegativeInt },
     startAt: { type: Date, required: true },

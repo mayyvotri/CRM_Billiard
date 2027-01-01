@@ -37,7 +37,7 @@ export async function listInvoices(query: { q?: string; status?: InvoiceStatus; 
 }
 
 // ---- Tích điểm tại quầy (màn "Tích & Đổi điểm"): tạo hóa đơn 1 dòng tổng tiền rồi thanh toán ----
-export type CounterCategory = 'TABLE_POCKET' | 'TABLE_CARAM' | 'DRINK' | 'FOOD' | 'OTHER'
+export type CounterCategory = string // mã nhóm dịch vụ (api/points.ts ServiceGroup)
 export type PaymentMethod = 'CASH' | 'TRANSFER' | 'CARD'
 export type CreateInvoiceInput = {
   customerId: string | null

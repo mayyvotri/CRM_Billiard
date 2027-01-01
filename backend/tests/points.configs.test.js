@@ -35,6 +35,27 @@ describe('M24 – Cấu hình tích điểm', () => {
   after(stopTestDB);
   beforeEach(clearDB);
 
+  it('nhóm dịch vụ: 4 nhóm có sẵn, chủ quán thêm / xoá / thêm lại; cấu hình dùng được nhóm mới, mã lạ bị chặn', async () => {
+    const G = '/api/v1/points/service-groups';
+    const call = (m, path = '', b, token = BOSS) => request(app)[m](G + path).set('Authorization', token).send(b);
+    const list = async () => (await call('get')).body.data;
+    assert.deepEqual((await list()).map((g) => g.name), ['Giờ chơi', 'Nước uống', 'Đồ ăn', 'Khác']);
+    const made = await call('post', '', { name: ' Phụ kiện ' });
+    assert.equal(made.status, 201);
+    const code = made.body.data.codes[0];
+    assert.equal((await call('post', '', { name: 'phụ kiện' })).status, 409);
+    assert.equal((await call('post', '', { name: 'giờ chơi' })).status, 409);
+    assert.equal((await call('post', '', { name: 'X' }, STAFF)).status, 403);
+    assert.deepEqual((await post(body({ eligibleCategories: ['DRINK', code] }))).body.data.eligibleCategories, ['DRINK', code]);
+    assert.equal((await post(body({ eligibleCategories: ['NHOM_00000000'] }))).status, 400);
+    assert.equal((await call('delete', `/${code}`)).status, 200);
+    assert.equal((await call('delete', `/${code}`)).status, 404);
+    assert.equal((await call('delete', '/DRINK')).status, 400);
+    assert.deepEqual((await list()).at(-1), { codes: [code], name: 'Phụ kiện', custom: true, active: false });
+    assert.equal((await call('post', '', { name: 'Phụ kiện' })).body.data.codes[0], code);
+    assert.equal((await list()).length, 5);
+  });
+
   it('TC-M24-07 calculatePoints: 95.000 → 9; 100.000 → 10; dưới bill tối thiểu → 0; ×2 điểm', () => {
     const c = { conversionAmount: 10000, pointsPerUnit: 1, minimumEligibleAmount: 50000 };
     assert.equal(calculatePoints(c, 95000), 9);

@@ -62,7 +62,7 @@ export async function getPointLedgerSummary(range: LedgerRange, signal?: AbortSi
 }
 
 // ---------------- M24: cấu hình tích điểm ----------------
-export type PointCategory = 'TABLE_POCKET' | 'TABLE_CARAM' | 'DRINK' | 'FOOD' | 'OTHER'
+export type PointCategory = string // mã nhóm: TABLE_POCKET, TABLE_CARAM, DRINK, FOOD, OTHER hoặc NHOM_… (chủ quán tự thêm)
 export type PointConfigStatus = 'SCHEDULED' | 'ACTIVE' | 'INACTIVE'
 // components.schemas.PointConfig
 export type PointConfig = {
@@ -105,6 +105,28 @@ export type PointConfigHistoryItem = {
   actorId?: string | null
   actorName: string | null
   createdAt: string
+}
+
+// Nhóm dịch vụ (01/01/2027): "Giờ chơi" gồm 2 mã (Pocket + Carom). active: false = đã xoá, chỉ để đọc tên ở cấu hình cũ
+export type ServiceGroup = { codes: string[]; name: string; custom: boolean; active: boolean }
+export const DEFAULT_GROUPS: ServiceGroup[] = [
+  { codes: ['TABLE_POCKET', 'TABLE_CARAM'], name: 'Giờ chơi', custom: false, active: true },
+  { codes: ['DRINK'], name: 'Nước uống', custom: false, active: true },
+  { codes: ['FOOD'], name: 'Đồ ăn', custom: false, active: true },
+  { codes: ['OTHER'], name: 'Khác', custom: false, active: true },
+]
+/** Tên nhóm ghi trên voucher: voucher chỉ dùng 4 nhóm có sẵn (không trùng "Giờ chơi" khi có cả 2 mã) */
+export const groupNames = (codes: string[]) => DEFAULT_GROUPS.filter((g) => g.codes.some((c) => codes.includes(c))).map((g) => g.name)
+export async function listServiceGroups(signal?: AbortSignal) {
+  const { body } = await apiRequest<ServiceGroup[]>('/points/service-groups', { signal })
+  return body.data
+}
+export async function addServiceGroup(name: string) {
+  const { body } = await apiRequest<ServiceGroup>('/points/service-groups', { method: 'POST', body: { name } })
+  return body.data
+}
+export async function removeServiceGroup(code: string) {
+  await apiRequest(`/points/service-groups/${code}`, { method: 'DELETE' })
 }
 
 // GET /points/configs (listPointConfigs)

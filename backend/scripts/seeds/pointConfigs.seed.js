@@ -1,5 +1,7 @@
 import { PointConfig } from '../../src/models/PointConfig.js';
 import { PointTransaction } from '../../src/models/PointTransaction.js';
+import { Setting } from '../../src/models/Setting.js';
+import { storeSettingKey } from '../../src/utils/tenant.js';
 import { DAY, UPSERT } from './_helpers.js';
 
 // Dữ liệu mẫu cho cấu hình tích điểm (UC-26/27): nút "Tỷ lệ quy đổi" + dòng "≈ X VNĐ" trên Ví điểm (M10).
@@ -7,6 +9,9 @@ import { DAY, UPSERT } from './_helpers.js';
 // API GET /me/points/summary chỉ trả cấu hình đang hiệu lực: "[Mẫu] Quy tắc tích điểm hiện hành".
 // Màn M24 (Boss): mã DEMO-CFG-0x, nhóm dịch vụ áp dụng, timeline Đã dừng / Đang chạy / Lên lịch.
 // Không có dữ liệu theo khách.
+
+// Nhóm dịch vụ tự thêm (settings 'serviceGroups')
+const DEMO_GROUP = { code: 'NHOM_DE300001', name: '[Mẫu] Phụ kiện', removed: false };
 
 export function demoPointConfigs(now) {
   return [
@@ -61,7 +66,10 @@ export default {
       const c = await PointConfig.findOneAndUpdate({ name: data.name }, { $set: data }, UPSERT);
       refs.pointConfigs[data.name] = c._id;
     }
-    return { 'cấu hình tích điểm': items.length };
+    const key = storeSettingKey('serviceGroups');
+    await Setting.updateOne({ _id: key }, { $pull: { value: { code: DEMO_GROUP.code } } });
+    await Setting.updateOne({ _id: key }, { $push: { value: DEMO_GROUP } }, { upsert: true });
+    return { 'cấu hình tích điểm': items.length, 'nhóm dịch vụ': 1 };
   },
 
   async reset({ now }) {
@@ -76,6 +84,9 @@ export default {
         removed += 1;
       }
     }
-    return { 'cấu hình tích điểm': removed, ...(kept.length ? { 'giữ lại (đang dùng)': kept.join(', ') } : {}) };
+    const key = storeSettingKey('serviceGroups');
+    const g = await Setting.updateOne({ _id: key }, { $pull: { value: { code: DEMO_GROUP.code } } });
+    await Setting.deleteOne({ _id: key, value: { $size: 0 } });
+    return { 'nhóm dịch vụ': g.modifiedCount, 'cấu hình tích điểm': removed, ...(kept.length ? { 'giữ lại (đang dùng)': kept.join(', ') } : {}) };
   },
 };

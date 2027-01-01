@@ -1,8 +1,11 @@
+import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { AuditLog } from '../models/AuditLog.js';
-import { PointConfig } from '../models/PointConfig.js';
+import { CUSTOM_GROUP_RE, PointConfig } from '../models/PointConfig.js';
 import { PointTransaction } from '../models/PointTransaction.js';
+import { Setting } from '../models/Setting.js';
 import { AppError } from '../utils/AppError.js';
+import { storeSettingKey } from '../utils/tenant.js';
 
 // Màn M24 "Cấu hình quy tắc tích điểm" (UC-26 tạo, UC-27 kích hoạt / kết thúc, UC-28 mô phỏng).
 // - Tại một thời điểm chỉ có tối đa 1 cấu hình ACTIVE (áp dụng toàn chuỗi).
@@ -12,6 +15,53 @@ import { AppError } from '../utils/AppError.js';
 
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 const isoOrNull = (d) => (d ? d.toISOString() : null);
+
+// ---------------- Nhóm dịch vụ (01/01/2027) ----------------
+// 4 nhóm có sẵn + nhóm chủ quán tự thêm. Xoá = ẩn (removed): cấu hình / hoá đơn cũ vẫn đọc được tên.
+const BUILT_IN_GROUPS = [
+  { codes: ['TABLE_POCKET', 'TABLE_CARAM'], name: 'Giờ chơi' },
+  { codes: ['DRINK'], name: 'Nước uống' },
+  { codes: ['FOOD'], name: 'Đồ ăn' },
+  { codes: ['OTHER'], name: 'Khác' },
+];
+const GROUPS_KEY = 'serviceGroups';
+const MAX_CUSTOM_GROUPS = 20;
+const sameName = (a, b) => a.normalize('NFC').toLocaleLowerCase('vi') === b.normalize('NFC').toLocaleLowerCase('vi');
+const customGroups = async () => (await Setting.findById(storeSettingKey(GROUPS_KEY)).lean())?.value ?? [];
+
+/** [{ codes, name, custom, active }]: nhóm đã xoá vẫn trả về (active: false) để hiện tên ở cấu hình cũ */
+export async function listServiceGroups() {
+  return [...BUILT_IN_GROUPS.map((g) => ({ ...g, custom: false, active: true })), ...(await customGroups()).map((g) => ({ codes: [g.code], name: g.name, custom: true, active: !g.removed }))];
+}
+
+export async function addServiceGroup({ name }, { actor, requestId }) {
+  const custom = await customGroups();
+  const old = custom.find((g) => sameName(g.name, name));
+  if (BUILT_IN_GROUPS.some((g) => sameName(g.name, name)) || (old && !old.removed)) throw new AppError('DUPLICATE', 'Nhóm này đã có', [{ field: 'body.name', message: 'Nhóm này đã có' }]);
+  if (custom.filter((g) => !g.removed).length >= MAX_CUSTOM_GROUPS) throw new AppError('INVALID_STATE', `Chỉ thêm được tối đa ${MAX_CUSTOM_GROUPS} nhóm`, [{ reason: 'TOO_MANY_GROUPS' }]);
+  const key = storeSettingKey(GROUPS_KEY);
+  // Thêm lại nhóm đã xoá → dùng lại mã cũ
+  const group = { code: old?.code ?? `NHOM_${crypto.randomBytes(4).toString('hex').toUpperCase()}`, name, removed: false };
+  if (old) await Setting.updateOne({ _id: key, 'value.code': old.code }, { $set: { 'value.$': group, updatedBy: actor.id } });
+  else await Setting.updateOne({ _id: key }, { $push: { value: group }, $set: { updatedBy: actor.id } }, { upsert: true });
+  await AuditLog.create({ actorId: actor.id, action: 'SERVICE_GROUP_ADD', entityType: 'Setting', entityId: actor.storeId ?? actor.id, after: { code: group.code, name }, requestId });
+  return { codes: [group.code], name, custom: true, active: true };
+}
+
+export async function removeServiceGroup(code, { actor, requestId }) {
+  const r = await Setting.updateOne({ _id: storeSettingKey(GROUPS_KEY), value: { $elemMatch: { code, removed: { $ne: true } } } }, { $set: { 'value.$.removed': true, updatedBy: actor.id } });
+  if (!r.matchedCount) throw new AppError('NOT_FOUND', 'Không tìm thấy nhóm dịch vụ');
+  await AuditLog.create({ actorId: actor.id, action: 'SERVICE_GROUP_REMOVE', entityType: 'Setting', entityId: actor.storeId ?? actor.id, before: { code }, requestId });
+  return { code };
+}
+
+/** Mã nhóm tự thêm phải có trong quán này (mã có sẵn luôn hợp lệ) */
+export async function assertServiceGroups(codes, field) {
+  const custom = codes.filter((c) => CUSTOM_GROUP_RE.test(c));
+  if (!custom.length) return;
+  const known = new Set((await customGroups()).map((g) => g.code));
+  if (custom.some((c) => !known.has(c))) throw new AppError('VALIDATION_ERROR', 'Nhóm dịch vụ không tồn tại', [{ field, message: 'Nhóm dịch vụ không tồn tại' }]);
+}
 
 /** UC-28: điểm = floor(số tiền / conversionAmount) × pointsPerUnit; dưới bill tối thiểu → 0. */
 export function calculatePoints(config, amount) {
@@ -150,6 +200,7 @@ const snapshot = (c) => ({
  * UC-26: tạo cấu hình. startAt ≤ hiện tại → ACTIVE ngay (đóng cấu hình ACTIVE cũ); tương lai → SCHEDULED.
  */
 export async function createConfig(input, { actor, requestId }, now = new Date()) {
+  await assertServiceGroups(input.eligibleCategories, 'body.eligibleCategories');
   await syncPointConfigStatuses(now);
   const startAt = new Date(Math.max(Date.parse(input.startAt), now.getTime()));
   const endAt = input.endAt ? new Date(input.endAt) : null;
@@ -205,6 +256,7 @@ async function findOr404(id, session = null) {
  * UC-27: sửa cấu hình. Chỉ cấu hình SCHEDULED chưa có giao dịch; còn lại → 409 (dùng "Nhân bản").
  */
 export async function updateConfig(id, input, { actor, requestId }, now = new Date()) {
+  await assertServiceGroups(input.eligibleCategories, 'body.eligibleCategories');
   await syncPointConfigStatuses(now);
   const c = await findOr404(id);
   if (await PointTransaction.exists({ pointConfigId: c._id })) {

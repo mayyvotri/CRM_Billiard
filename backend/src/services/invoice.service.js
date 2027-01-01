@@ -16,7 +16,7 @@ import { customerSearchFilter } from './customer.service.js';
 import { allocateRefund, computeInvoice, isTableLine, makeTableLine } from './invoice-calc.service.js';
 import { earnForInvoice, findConfigAt, previewPoints, reverseForRefund } from './loyalty.service.js';
 import { getActiveCustomerOf } from './me.service.js';
-import { calculatePoints } from './point-config.service.js';
+import { assertServiceGroups, calculatePoints } from './point-config.service.js';
 import { emitToUser } from '../sockets/emitter.js';
 import { notifySafe } from './notification.service.js';
 import { notifyTierChange } from './tier.service.js';
@@ -71,6 +71,7 @@ async function findLiveCustomer(customerId, session = null) {
 
 /** Dòng hàng từ request: có serviceItemId → lấy tên / giá / nhóm / tích điểm từ danh mục (đang bán); không có → nhập tự do. */
 async function buildLines(items = []) {
+  await assertServiceGroups(items.map((i) => i.category).filter(Boolean), 'body.items');
   const ids = items.filter((i) => i.serviceItemId).map((i) => i.serviceItemId);
   const catalog = ids.length ? await ServiceItem.find({ _id: { $in: ids } }).lean() : [];
   const byId = new Map(catalog.map((c) => [c._id.toString(), c]));

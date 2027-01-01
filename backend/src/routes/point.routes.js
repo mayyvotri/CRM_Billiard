@@ -21,6 +21,8 @@ import {
   ledgerQuerySchema,
   ledgerSummaryQuerySchema,
   listConfigsQuerySchema,
+  serviceGroupParamsSchema,
+  serviceGroupSchema,
   updateConfigSchema,
 } from '../validators/point.validator.js';
 
@@ -32,6 +34,9 @@ router.get('/summary', authenticate, authorize('point.view'), validate({ query: 
 
 // M24: cấu hình tích điểm (UC-26, UC-27), quyền point.config (Boss)
 const cfg = [authenticate, authorize('point.config')];
+router.get('/service-groups', ...cfg, asyncHandler(pointController.listServiceGroups));
+router.post('/service-groups', ...cfg, validate({ body: serviceGroupSchema }), asyncHandler(pointController.addServiceGroup));
+router.delete('/service-groups/:code', ...cfg, validate({ params: serviceGroupParamsSchema }), asyncHandler(pointController.removeServiceGroup));
 router.get('/configs', ...cfg, validate({ query: listConfigsQuerySchema }), asyncHandler(pointController.listConfigs));
 router.get('/configs/history', ...cfg, asyncHandler(pointController.configHistory));
 router.post('/configs', ...cfg, validate({ body: createConfigSchema }), asyncHandler(pointController.createConfig));

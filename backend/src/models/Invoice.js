@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { tenantPlugin } from './plugins/tenant.plugin.js';
-import { POINT_CATEGORIES } from './PointConfig.js';
+import { isServiceCode } from './PointConfig.js';
 
 // Collection invoices: hóa đơn (tài liệu mục 7, 7.3; UC-17..22, 28, 31, 62, 63; màn M16).
 // Tiền là số nguyên VND, backend tự tính (không tin client): subtotal = Σ lineAmount; discountAmount = giảm tay + voucher
@@ -22,7 +22,7 @@ const itemSchema = new mongoose.Schema(
   {
     serviceItemId: ref('ServiceItem'),
     name: { type: String, required: true },
-    category: { type: String, enum: POINT_CATEGORIES, required: true },
+    category: { type: String, validate: isServiceCode, required: true },
     quantity: { type: Number, default: 1 }, // dòng giờ chơi: số giờ (2 chữ số thập phân)
     unitPrice: int,
     lineAmount: int,

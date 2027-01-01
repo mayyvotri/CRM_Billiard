@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { paginationQuery } from './common.validator.js';
 import { INVOICE_AREAS, INVOICE_SOURCES, INVOICE_STATUS, PAYMENT_METHODS } from '../models/Invoice.js';
+import { isServiceCode } from '../models/PointConfig.js';
 import { normalizePhone } from '../utils/phone.js';
 
 // Hóa đơn tại quầy (UC-17..22, 28, 31, 62, 63). Tiền là số nguyên VND; tổng tiền / điểm do backend tính.
@@ -16,7 +17,7 @@ const itemSchema = z
     serviceItemId: objectId('Mã dịch vụ không hợp lệ').optional(),
     name: z.string().trim().min(1, 'Nhập tên món').max(100, 'Tên tối đa 100 ký tự').optional(),
     // TABLE_POCKET / TABLE_CARAM: tiền giờ chơi nhập tổng tại quầy (màn "Tích & Đổi điểm"), không gắn phiên bàn
-    category: z.enum(['TABLE_POCKET', 'TABLE_CARAM', 'DRINK', 'FOOD', 'OTHER'], { error: 'category chỉ nhận TABLE_POCKET, TABLE_CARAM, DRINK, FOOD, OTHER' }).optional(),
+    category: z.string().refine(isServiceCode, 'Nhóm dịch vụ không hợp lệ').optional(),
     quantity: z.number({ error: 'Số lượng phải là số' }).int('Số lượng phải là số nguyên').min(1, 'Số lượng tối thiểu 1').max(999, 'Số lượng tối đa 999'),
     unitPrice: money('Đơn giá').optional(),
     isPointEligible: z.boolean().optional(),

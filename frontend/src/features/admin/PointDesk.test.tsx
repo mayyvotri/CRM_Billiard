@@ -131,8 +131,8 @@ describe('PointDesk (Tích & Đổi điểm tại quầy)', () => {
     expect(calls.create).toHaveLength(1)
     expect(calls.create[0].body).toEqual({
       customerId: customer.id,
-      area: 'POCKET',
-      items: [{ name: 'Tiền giờ chơi pocket', category: 'TABLE_POCKET', quantity: 1, unitPrice: 255000 }],
+      area: null,
+      items: [{ name: 'Tiền giờ chơi', category: 'TABLE_POCKET', quantity: 1, unitPrice: 255000 }],
       note: 'Tích điểm tại quầy',
     })
     expect(calls.create[0].key).toMatch(/^[\w-]{8,}$/)

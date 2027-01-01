@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { POINT_CATEGORIES } from '../models/PointConfig.js';
+import { CUSTOM_GROUP_RE, isServiceCode } from '../models/PointConfig.js';
 
 // M21: nhật ký giao dịch điểm toàn hệ thống (UC-29 phía quản trị, UC-57)
 
@@ -64,7 +64,7 @@ const configShape = {
   pointsPerUnit: intField('Số điểm', 1, 1000),
   minimumEligibleAmount: intField('Bill tối thiểu', 0, 1_000_000_000).default(0),
   eligibleCategories: z
-    .array(z.enum(POINT_CATEGORIES, { error: `Nhóm dịch vụ chỉ nhận: ${POINT_CATEGORIES.join(', ')}` }), { error: 'Chọn nhóm dịch vụ' })
+    .array(z.string().refine(isServiceCode, 'Nhóm dịch vụ không hợp lệ'), { error: 'Chọn nhóm dịch vụ' })
     .min(1, 'Chọn ít nhất 1 nhóm dịch vụ được tính điểm')
     .refine((a) => new Set(a).size === a.length, 'Nhóm dịch vụ bị trùng'),
   pointValue: intField('Giá trị 1 điểm', 0, 1_000_000).default(100),
@@ -75,6 +75,10 @@ const endAfterStart = (v) => !v.endAt || !v.startAt || Date.parse(v.endAt) > Dat
 const endMsg = { path: ['endAt'], message: 'Ngày kết thúc phải sau ngày bắt đầu' };
 
 export const createConfigSchema = z.object(configShape).refine(endAfterStart, endMsg);
+
+// Nhóm dịch vụ chủ quán tự thêm
+export const serviceGroupSchema = z.object({ name: z.string({ error: 'Nhập tên nhóm' }).trim().min(1, 'Nhập tên nhóm').max(30, 'Tên nhóm tối đa 30 ký tự') });
+export const serviceGroupParamsSchema = z.object({ code: z.string().regex(CUSTOM_GROUP_RE, 'Chỉ xoá được nhóm tự thêm') });
 
 // Sửa cấu hình SCHEDULED: gửi đủ các trường như khi tạo
 export const updateConfigSchema = createConfigSchema;

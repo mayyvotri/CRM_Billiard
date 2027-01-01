@@ -1,4 +1,6 @@
-import { createContext } from 'react'
+import { createContext, useEffect, useState } from 'react'
+import { DEFAULT_GROUPS, listServiceGroups } from '../../api/points'
+import type { ServiceGroup } from '../../api/points'
 import { ApiError } from '../../api/client'
 import type { CounterCategory } from '../../api/invoices'
 import type { Wage, WageInput } from '../../api/payroll'
@@ -106,3 +108,20 @@ export function parseWage(f: WageForm): WageInput | string {
   if (f.overtime.trim() && !ok(Number(f.overtime))) return 'Lương tăng ca là số nguyên, tối thiểu 1.000đ/giờ (để trống nếu theo mức chung)'
   return { hourlyRate: Number(f.rate), overtimeRate: f.overtime.trim() ? Number(f.overtime) : null, nightShift: f.night, effectiveFrom: f.from }
 }
+
+// Nhóm dịch vụ của quán (có sẵn + chủ quán tự thêm). Chưa tải xong / lỗi → 4 nhóm có sẵn
+export function useServiceGroups() {
+  const [groups, setGroups] = useState<ServiceGroup[]>(DEFAULT_GROUPS)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    listServiceGroups(ctrl.signal)
+      .then(setGroups)
+      .catch(() => {})
+    return () => ctrl.abort()
+  }, [])
+  return [groups, setGroups] as const
+}
+const GROUP_ICONS: Record<string, string> = { TABLE_POCKET: 'sports_esports', DRINK: 'local_cafe', FOOD: 'restaurant', OTHER: 'more_horiz' }
+export const groupIcon = (g: ServiceGroup) => GROUP_ICONS[g.codes[0]] ?? 'sell'
+/** Các nhóm ứng với mã đã lưu (2 mã giờ chơi → 1 nhóm) */
+export const groupsOf = (codes: string[], groups: ServiceGroup[]) => groups.filter((g) => g.codes.some((c) => codes.includes(c)))

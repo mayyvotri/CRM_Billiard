@@ -133,6 +133,58 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
 
   # ---------------- M24: cấu hình tích điểm (UC-26/27/28), quyền point.config ----------------
+  /points/service-groups:
+    get:
+      tags: [PointConfigs]
+      operationId: listServiceGroups
+      summary: Nhóm dịch vụ của quán (4 nhóm có sẵn + nhóm chủ quán tự thêm)
+      description: '"Giờ chơi" gồm 2 mã TABLE_POCKET + TABLE_CARAM. Nhóm đã xoá vẫn trả về với `active: false` để hiện tên ở cấu hình cũ.'
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { success: { type: boolean }, data: { type: array, items: { $ref: '#/components/schemas/ServiceGroup' } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [PointConfigs]
+      operationId: addServiceGroup
+      summary: Thêm nhóm dịch vụ (tối đa 20 nhóm tự thêm)
+      description: Trùng tên (không phân biệt hoa thường) → 409 `DUPLICATE`. Thêm lại nhóm đã xoá thì dùng lại mã cũ. Audit `SERVICE_GROUP_ADD`.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string, minLength: 1, maxLength: 30 } } }
+            example: { name: Phụ kiện }
+      responses:
+        '201':
+          description: Đã thêm
+          content:
+            application/json:
+              schema: { type: object, properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/ServiceGroup' } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Trùng tên hoặc đủ 20 nhóm, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /points/service-groups/{code}:
+    delete:
+      tags: [PointConfigs]
+      operationId: removeServiceGroup
+      summary: Xoá (ẩn) nhóm tự thêm
+      description: Chỉ nhóm tự thêm. Cấu hình và hoá đơn cũ giữ nguyên. Audit `SERVICE_GROUP_REMOVE`.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, pattern: '^NHOM_[0-9A-F]{8}$' } }
+      responses:
+        '200': { description: Đã xoá }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Không có nhóm này, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
   /points/configs:
     get:
       tags: [PointConfigs]
@@ -663,8 +715,15 @@ components:
         createdAt: { type: string, format: date-time }
     PointCategory:
       type: string
-      enum: [TABLE_POCKET, TABLE_CARAM, DRINK, FOOD, OTHER]
-      description: 'TABLE_POCKET Giờ chơi Pocket; TABLE_CARAM Giờ chơi Carom; DRINK Đồ uống; FOOD Đồ ăn; OTHER Dịch vụ khác'
+      pattern: '^(TABLE_POCKET|TABLE_CARAM|DRINK|FOOD|OTHER|NHOM_[0-9A-F]{8})$'
+      description: 'TABLE_POCKET + TABLE_CARAM = Giờ chơi; DRINK Nước uống; FOOD Đồ ăn; OTHER Khác; NHOM_… nhóm chủ quán tự thêm (GET /points/service-groups)'
+    ServiceGroup:
+      type: object
+      properties:
+        codes: { type: array, items: { $ref: '#/components/schemas/PointCategory' } }
+        name: { type: string }
+        custom: { type: boolean, description: Chủ quán tự thêm }
+        active: { type: boolean, description: 'false = đã xoá' }
     PointConfigInput:
       type: object
       additionalProperties: false

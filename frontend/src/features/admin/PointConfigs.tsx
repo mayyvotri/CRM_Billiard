@@ -2,14 +2,14 @@ import { CountUp } from '../../components/CountUp'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, clearTokens } from '../../api/client'
-import { createPointConfig, listPointConfigHistory, listPointConfigs, setPointConfigState, updatePointConfig } from '../../api/points'
-import type { ConfigTab, PointCategory, PointConfig, PointConfigHistoryItem, PointConfigInput, PointConfigMeta } from '../../api/points'
+import { addServiceGroup, createPointConfig, listPointConfigHistory, listPointConfigs, removeServiceGroup, setPointConfigState, updatePointConfig } from '../../api/points'
+import type { ConfigTab, PointCategory, PointConfig, PointConfigHistoryItem, PointConfigInput, PointConfigMeta, ServiceGroup } from '../../api/points'
 import { Icon } from '../../components/Icon'
 import { fmtDate, fmtDateTime, fmtPoints, vnDateKey } from '../customer/format'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
 import { Banner, CancelBtn, FieldError, Modal, Who } from './adminUi'
-import { genericError, inputCls } from './adminUiUtils'
+import { genericError, groupIcon, groupsOf, inputCls, useServiceGroups } from './adminUiUtils'
 
 // Màn M24 "Cấu hình quy tắc tích điểm" (Stitch ad345bac4c1f4af0b4f71897d4278860), UC-26/27/28, quyền point.config (Boss).
 // - Thẻ cấu hình đang chạy + lộ trình (đã kết thúc / đang chạy / lên lịch) + bảng theo tab + mô phỏng tích điểm.
@@ -18,14 +18,6 @@ import { genericError, inputCls } from './adminUiUtils'
 // - Bỏ so với Stitch (chưa có dữ liệu thật): huy hiệu "ISO-27001", khối "Hiệu suất Loyalty", "bill/ngày".
 
 const SEARCH_DEBOUNCE_MS = 300
-const CATEGORY_META: Record<PointCategory, { label: string; icon: string }> = {
-  TABLE_POCKET: { label: 'Giờ chơi Pocket', icon: 'sports_esports' },
-  TABLE_CARAM: { label: 'Giờ chơi Carom', icon: 'circle' },
-  DRINK: { label: 'Đồ uống', icon: 'local_cafe' },
-  FOOD: { label: 'Đồ ăn', icon: 'restaurant' },
-  OTHER: { label: 'Dịch vụ khác', icon: 'more_horiz' },
-}
-const CATEGORIES = Object.keys(CATEGORY_META) as PointCategory[]
 const TABS: { value: ConfigTab; label: string }[] = [
   { value: 'all', label: 'Tất cả' },
   { value: 'ACTIVE', label: 'Đang chạy' },
@@ -57,6 +49,7 @@ type Confirm = { kind: 'activate' | 'end'; config: PointConfig }
 
 export default function PointConfigs({ user, onLogout, onNavigate = () => {} }: Props) {
   const [tab, setTab] = useState<ConfigTab>('all')
+  const [groups, setGroups] = useServiceGroups()
   const [searchText, setSearchText] = useState('')
   const [q, setQ] = useState('')
   const [reload, setReload] = useState(0)
@@ -148,7 +141,7 @@ export default function PointConfigs({ user, onLogout, onNavigate = () => {} }: 
         {error && <Banner msg={error} />}
 
         {/* Thẻ cấu hình đang chạy */}
-        {meta && (active ? <ActiveHero config={active} onClone={() => setForm({ kind: 'clone', config: active })} onEnd={() => setConfirm({ kind: 'end', config: active })} /> : <NoActive onCreate={() => setForm({ kind: 'create' })} />)}
+        {meta && (active ? <ActiveHero groups={groups} config={active} onClone={() => setForm({ kind: 'clone', config: active })} onEnd={() => setConfirm({ kind: 'end', config: active })} /> : <NoActive onCreate={() => setForm({ kind: 'create' })} />)}
 
         {/* Lộ trình */}
         {meta && <Timeline meta={meta} />}
@@ -215,6 +208,7 @@ export default function PointConfigs({ user, onLogout, onNavigate = () => {} }: 
                       <ConfigRow
                         key={c.id}
                         c={c}
+                        groups={groups}
                         onEdit={() => setForm({ kind: 'edit', config: c })}
                         onClone={() => setForm({ kind: 'clone', config: c })}
                         onActivate={() => setConfirm({ kind: 'activate', config: c })}
@@ -240,6 +234,8 @@ export default function PointConfigs({ user, onLogout, onNavigate = () => {} }: 
       {form && (
         <ConfigFormModal
           mode={form}
+          groups={groups}
+          onGroups={setGroups}
           activeId={active?.id ?? null}
           onClose={() => setForm(null)}
           onSaved={(c) => {
@@ -264,7 +260,7 @@ export default function PointConfigs({ user, onLogout, onNavigate = () => {} }: 
   )
 }
 
-function ActiveHero({ config: c, onClone, onEnd }: { config: PointConfig; onClone: () => void; onEnd: () => void }) {
+function ActiveHero({ config: c, groups, onClone, onEnd }: { config: PointConfig; groups: ServiceGroup[]; onClone: () => void; onEnd: () => void }) {
   return (
     <section aria-label="Cấu hình đang chạy" className="relative w-full overflow-hidden rounded-2xl bg-gradient-to-br from-[#a84a2a] via-[#7a3018] to-[#451b10] p-6 text-on-primary shadow-xl md:p-8">
       <div aria-hidden="true" className="pointer-events-none absolute -top-16 -right-16 h-80 w-80 rounded-full bg-white/5 blur-2xl" />
@@ -298,9 +294,9 @@ function ActiveHero({ config: c, onClone, onEnd }: { config: PointConfig; onClon
           </div>
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <span className="text-caption text-white/70">Dịch vụ tích điểm:</span>
-            {c.eligibleCategories.map((k) => (
-              <span key={k} className="flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 text-caption text-white">
-                <Icon name={CATEGORY_META[k].icon} size={14} /> {CATEGORY_META[k].label}
+            {groupsOf(c.eligibleCategories, groups).map((g) => (
+              <span key={g.name} className="flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 text-caption text-white">
+                <Icon name={groupIcon(g)} size={14} /> {g.name}
               </span>
             ))}
           </div>
@@ -392,9 +388,9 @@ function Timeline({ meta }: { meta: PointConfigMeta }) {
   )
 }
 
-function ConfigRow({ c, onEdit, onClone, onActivate, onEnd }: { c: PointConfig; onEdit: () => void; onClone: () => void; onActivate: () => void; onEnd: () => void }) {
+function ConfigRow({ c, groups, onEdit, onClone, onActivate, onEnd }: { c: PointConfig; groups: ServiceGroup[]; onEdit: () => void; onClone: () => void; onActivate: () => void; onEnd: () => void }) {
   const badge = STATUS_BADGE[c.status]
-  const cats = c.eligibleCategories
+  const cats = groupsOf(c.eligibleCategories, groups)
   const btn = 'flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg'
   return (
     <tr className="align-top hover:bg-surface-container-low/60">
@@ -414,13 +410,13 @@ function ConfigRow({ c, onEdit, onClone, onActivate, onEnd }: { c: PointConfig; 
       <td className="px-space-md py-3 text-on-surface">{money(c.minimumEligibleAmount)}</td>
       <td className="px-space-md py-3">
         <div className="flex flex-wrap gap-1">
-          {cats.slice(0, 2).map((k) => (
-            <span key={k} className="rounded bg-surface-container-high px-1.5 py-0.5 text-caption text-on-surface-variant">
-              {CATEGORY_META[k].label}
+          {cats.slice(0, 2).map((g) => (
+            <span key={g.name} className="rounded bg-surface-container-high px-1.5 py-0.5 text-caption text-on-surface-variant">
+              {g.name}
             </span>
           ))}
           {cats.length > 2 && (
-            <span className="rounded bg-surface-container-high px-1.5 py-0.5 text-caption text-on-surface-variant" title={cats.slice(2).map((k) => CATEGORY_META[k].label).join(', ')}>
+            <span className="rounded bg-surface-container-high px-1.5 py-0.5 text-caption text-on-surface-variant" title={cats.slice(2).map((g) => g.name).join(', ')}>
               +{cats.length - 2}
             </span>
           )}
@@ -554,8 +550,8 @@ type FormState = { name: string; conversionAmount: string; pointsPerUnit: string
 type FieldErrors = Partial<Record<'name' | 'conversionAmount' | 'pointsPerUnit' | 'minimumEligibleAmount' | 'categories' | 'start' | 'end', string>>
 const tomorrowKey = () => vnDateKey(new Date(Date.now() + 86_400_000))
 
-function initialForm(mode: FormMode): FormState {
-  if (mode.kind === 'create') return { name: '', conversionAmount: '10000', pointsPerUnit: '1', minimumEligibleAmount: '0', categories: [...CATEGORIES], start: tomorrowKey(), end: '' }
+function initialForm(mode: FormMode, groups: ServiceGroup[]): FormState {
+  if (mode.kind === 'create') return { name: '', conversionAmount: '10000', pointsPerUnit: '1', minimumEligibleAmount: '0', categories: groups.filter((g) => g.active).flatMap((g) => g.codes), start: tomorrowKey(), end: '' }
   const c = mode.config
   return {
     name: mode.kind === 'clone' ? `${c.name} (bản sao)`.slice(0, 60) : c.name,
@@ -593,14 +589,46 @@ const FIELD_OF: Record<string, keyof FieldErrors> = {
   'body.endAt': 'end',
 }
 
-function ConfigFormModal({ mode, activeId, onClose, onSaved }: { mode: FormMode; activeId: string | null; onClose: () => void; onSaved: (c: PointConfig) => void }) {
-  const [f, setF] = useState<FormState>(() => initialForm(mode))
+function ConfigFormModal({ mode, groups, onGroups, activeId, onClose, onSaved }: { mode: FormMode; groups: ServiceGroup[]; onGroups: (g: ServiceGroup[]) => void; activeId: string | null; onClose: () => void; onSaved: (c: PointConfig) => void }) {
+  const [f, setF] = useState<FormState>(() => initialForm(mode, groups))
   const [errors, setErrors] = useState<FieldErrors>({})
   const [banner, setBanner] = useState<string | null>(null)
   const [conflict, setConflict] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [today] = useState(() => vnDateKey(new Date()))
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setF((prev) => ({ ...prev, [k]: v }))
+  // Thêm / xoá nhóm dịch vụ ngay trong form (lưu cho cả quán, không cần lưu cấu hình)
+  const [groupName, setGroupName] = useState('')
+  const [groupBusy, setGroupBusy] = useState(false)
+  const groupError = (e: unknown) => setErrors((prev) => ({ ...prev, categories: e instanceof ApiError && ['DUPLICATE', 'INVALID_STATE', 'VALIDATION_ERROR'].includes(e.code) ? e.message : genericError(e) }))
+  async function addGroup() {
+    const name = groupName.trim()
+    if (!name || groupBusy) return
+    setGroupBusy(true)
+    try {
+      const g = await addServiceGroup(name)
+      onGroups([...groups.filter((x) => x.codes[0] !== g.codes[0]), g])
+      setF((prev) => ({ ...prev, categories: [...prev.categories.filter((c) => c !== g.codes[0]), ...g.codes] }))
+      setErrors((prev) => ({ ...prev, categories: undefined }))
+      setGroupName('')
+    } catch (e) {
+      groupError(e)
+    } finally {
+      setGroupBusy(false)
+    }
+  }
+  async function dropGroup(g: ServiceGroup) {
+    setGroupBusy(true)
+    try {
+      await removeServiceGroup(g.codes[0])
+      onGroups(groups.map((x) => (x === g ? { ...g, active: false } : x)))
+      setF((prev) => ({ ...prev, categories: prev.categories.filter((c) => !g.codes.includes(c)) }))
+    } catch (e) {
+      groupError(e)
+    } finally {
+      setGroupBusy(false)
+    }
+  }
   const conv = Number(f.conversionAmount)
   const ppu = Number(f.pointsPerUnit)
   const title = mode.kind === 'edit' ? 'Sửa cấu hình tích điểm' : mode.kind === 'clone' ? 'Nhân bản cấu hình' : 'Tạo quy tắc tích điểm mới'
@@ -711,15 +739,47 @@ function ConfigFormModal({ mode, activeId, onClose, onSaved }: { mode: FormMode;
       <fieldset aria-describedby={errors.categories ? 'cfg-categories-err' : undefined}>
         <legend className="text-body-sm-medium text-on-surface">Nhóm dịch vụ áp dụng *</legend>
         <div className="mt-1 flex flex-wrap gap-2">
-          {CATEGORIES.map((k) => {
-            const on = f.categories.includes(k)
-            return (
-              <label key={k} className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-body-sm ring-1 ${on ? 'bg-primary-fixed/50 text-on-primary-fixed ring-primary-container' : 'bg-surface-container-lowest text-on-surface-variant ring-surface-container-highest'}`}>
-                <input type="checkbox" checked={on} onChange={() => set('categories', on ? f.categories.filter((x) => x !== k) : CATEGORIES.filter((x) => x === k || f.categories.includes(x)))} className="accent-primary-container" />
-                {CATEGORY_META[k].label}
-              </label>
-            )
-          })}
+          {groups
+            .filter((g) => g.active || g.codes.some((c) => f.categories.includes(c)))
+            .map((g) => {
+              const on = g.codes.some((c) => f.categories.includes(c))
+              return (
+                <span key={g.codes[0]} className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-body-sm ring-1 ${on ? 'bg-primary-fixed/50 text-on-primary-fixed ring-primary-container' : 'bg-surface-container-lowest text-on-surface-variant ring-surface-container-highest'}`}>
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={() => set('categories', on ? f.categories.filter((c) => !g.codes.includes(c)) : groups.flatMap((x) => x.codes).filter((c) => g.codes.includes(c) || f.categories.includes(c)))}
+                      className="accent-primary-container"
+                    />
+                    {g.name}
+                  </label>
+                  {g.custom && g.active && (
+                    <button type="button" disabled={groupBusy} onClick={() => void dropGroup(g)} aria-label={`Xoá nhóm ${g.name}`} title="Xoá nhóm" className="-mr-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded-md hover:bg-black/20 disabled:opacity-50">
+                      <Icon name="close" size={14} />
+                    </button>
+                  )}
+                </span>
+              )
+            })}
+        </div>
+        <div className="mt-2 flex gap-2">
+          <input
+            value={groupName}
+            maxLength={30}
+            onChange={(e) => setGroupName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              e.preventDefault() // Enter ở ô này chỉ thêm nhóm, không lưu cả cấu hình
+              void addGroup()
+            }}
+            aria-label="Tên nhóm mới"
+            placeholder="Thêm nhóm khác, vd: Phụ kiện"
+            className={`min-w-0 flex-1 ${inputCls()}`}
+          />
+          <button type="button" disabled={!groupName.trim() || groupBusy} onClick={() => void addGroup()} className="shrink-0 cursor-pointer rounded-lg bg-surface-container-high px-4 text-body-sm-medium text-on-surface hover:bg-surface-container-highest disabled:cursor-not-allowed disabled:opacity-50">
+            Thêm nhóm
+          </button>
         </div>
         <FieldError id="cfg-categories-err" msg={errors.categories} />
       </fieldset>

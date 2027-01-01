@@ -10,6 +10,7 @@ import type { EarnQr, EarnQrDay, EarnQrItem, EarnQrStatus } from '../../api/invo
 import { earnQrUrl } from '../../api/me'
 import { QRCodeSVG } from 'qrcode.react'
 import { useRealtimeConnected, useSocketEvent } from '../../realtime/useSocketEvent'
+import { groupNames } from '../../api/points'
 import { Icon } from '../../components/Icon'
 import CameraScanner from './CameraScanner'
 import AdminLayout from '../admin/AdminLayout'
@@ -41,7 +42,6 @@ const OTP_RE = /^\d{6}$/
 const REWARD_RE = /^RED-/i
 const fmtVnd = (n: number) => `${fmtPoints(n)}đ`
 
-const CATEGORY_LABEL: Record<string, string> = { TABLE_POCKET: 'Giờ chơi Pocket', TABLE_CARAM: 'Giờ chơi Carom', DRINK: 'Đồ uống', FOOD: 'Đồ ăn', OTHER: 'Khác' }
 const REWARD_STATUS_LABEL: Record<string, string> = { PENDING: 'Chờ nhận tại quầy', COMPLETED: 'Đã trao quà', CANCELLED: 'Đã hủy', EXPIRED: 'Quá hạn nhận' }
 
 type Tpl = NonNullable<CustomerVoucherLookup['voucher']>
@@ -51,7 +51,7 @@ function discountText(v: Tpl) {
 }
 function conditions(v: Tpl) {
   const out = [v.minInvoiceAmount > 0 ? `Cho hoá đơn từ ${fmtVnd(v.minInvoiceAmount)}` : 'Áp dụng mọi hoá đơn']
-  if (v.applicableCategories.length) out.push(`Áp dụng cho: ${v.applicableCategories.map((c) => CATEGORY_LABEL[c] ?? c).join(', ')}`)
+  if (v.applicableCategories.length) out.push(`Áp dụng cho: ${groupNames(v.applicableCategories).join(', ')}`)
   if (v.stackingPolicy === 'NONE') out.push('Không dùng chung với mã khác')
   return out
 }

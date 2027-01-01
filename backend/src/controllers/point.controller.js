@@ -19,6 +19,17 @@ export async function summary(req, res) {
 
 const ctx = (req) => ({ actor: req.user, requestId: req.id });
 
+// Nhóm dịch vụ: có sẵn + chủ quán tự thêm
+export async function listServiceGroups(req, res) {
+  return sendSuccess(res, await configService.listServiceGroups());
+}
+export async function addServiceGroup(req, res) {
+  return sendSuccess(res, await configService.addServiceGroup(req.validated.body, ctx(req)), { status: 201 });
+}
+export async function removeServiceGroup(req, res) {
+  return sendSuccess(res, await configService.removeServiceGroup(req.validated.params.code, ctx(req)));
+}
+
 // GET /points/configs
 export async function listConfigs(req, res) {
   const { items, meta } = await configService.listConfigs(req.validated.query);

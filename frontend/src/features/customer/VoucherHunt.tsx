@@ -7,6 +7,7 @@ import type { MyCustomer } from '../../api/me'
 import { getMyVoucher, issueVoucherOtp, listMyVouchers, tableNote, VOUCHER_STATUS_LABEL } from '../../api/vouchers'
 import type { CustomerVoucherStatus, MyVoucher, MyVoucherDetail, MyVoucherListMeta, VoucherOtp } from '../../api/vouchers'
 import { QRCodeSVG } from 'qrcode.react'
+import { groupNames } from '../../api/points'
 import { Icon } from '../../components/Icon'
 import { useRealtimeConnected, useSocketEvent } from '../../realtime/useSocketEvent'
 import CustomerLayout from './CustomerLayout'
@@ -440,7 +441,6 @@ const MY_VOUCHER_TABS: { value: CustomerVoucherStatus; label: string }[] = [
   { value: 'EXPIRED', label: 'Hết hạn' },
 ]
 const MY_VOUCHER_PAGE = 6
-const CATEGORY_LABEL: Record<string, string> = { TABLE_POCKET: 'Giờ chơi Pocket', TABLE_CARAM: 'Giờ chơi Carom', DRINK: 'Đồ uống', FOOD: 'Đồ ăn', OTHER: 'Khác' }
 const fmtVnd = (n: number) => `${fmtPoints(n)}đ`
 
 // "Giảm 20.000đ" / "Giảm 10% (tối đa 50.000đ)"
@@ -452,7 +452,7 @@ function voucherDiscountText(v: NonNullable<MyVoucher['voucher']>) {
 function voucherConditions(v: NonNullable<MyVoucher['voucher']>) {
   const out = [v.minInvoiceAmount > 0 ? `Cho hoá đơn từ ${fmtVnd(v.minInvoiceAmount)}` : 'Áp dụng mọi hoá đơn']
   out.unshift(tableNote(v))
-  if (v.applicableCategories.length) out.push(`Áp dụng cho: ${v.applicableCategories.map((c) => CATEGORY_LABEL[c] ?? c).join(', ')}`)
+  if (v.applicableCategories.length) out.push(`Áp dụng cho: ${groupNames(v.applicableCategories).join(', ')}`)
   if (v.stackingPolicy === 'NONE') out.push('Không dùng chung với mã khác')
   return out
 }

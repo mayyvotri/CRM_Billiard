@@ -14,7 +14,7 @@ import { fmtDate, fmtDateTime, fmtPhone, fmtPoints, tierLabel, txMeta } from '..
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
 import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
-import { estimatePoints, genericError, inputCls } from './adminUiUtils'
+import { estimatePoints, genericError, groupIcon, inputCls, useServiceGroups } from './adminUiUtils'
 
 // Màn "Tích & Đổi điểm" tại quầy (chủ quán). Gom UC-17/19/28 (tích điểm qua hóa đơn) và UC-36/37 (đổi quà, trao quà).
 // - Tích điểm: chỉ nhập tổng tiền → hóa đơn 1 dòng (POST /invoices) rồi thanh toán (POST /invoices/{id}/pay);
@@ -25,24 +25,15 @@ import { estimatePoints, genericError, inputCls } from './adminUiUtils'
 const SEARCH_DEBOUNCE_MS = 300
 const MAX_AMOUNT = 1_000_000_000
 
-const CATEGORY_OPTIONS: { value: CounterCategory; label: string; icon: string }[] = [
-  { value: 'TABLE_POCKET', label: 'Giờ chơi Pocket', icon: 'sports_esports' },
-  { value: 'TABLE_CARAM', label: 'Giờ chơi Carom', icon: 'circle' },
-  { value: 'DRINK', label: 'Đồ uống', icon: 'local_cafe' },
-  { value: 'FOOD', label: 'Đồ ăn', icon: 'restaurant' },
-  { value: 'OTHER', label: 'Dịch vụ khác', icon: 'more_horiz' },
-]
 const PAYMENT_OPTIONS: { value: PaymentMethod; label: string; icon: string }[] = [
   { value: 'CASH', label: 'Tiền mặt', icon: 'payments' },
   { value: 'TRANSFER', label: 'Chuyển khoản', icon: 'account_balance' },
   { value: 'CARD', label: 'Thẻ', icon: 'credit_card' },
 ]
 const QUICK_AMOUNTS = [100000, 200000, 500000, 1000000]
-const AREA_OF: Partial<Record<CounterCategory, 'POCKET' | 'CARAM'>> = { TABLE_POCKET: 'POCKET', TABLE_CARAM: 'CARAM' }
 
 const money = (n: number) => fmtPoints(n) + ' đ'
 const parseAmount = (s: string) => Number(s.replace(/\D/g, '') || '0')
-const categoryLabel = (c: CounterCategory) => CATEGORY_OPTIONS.find((o) => o.value === c)?.label ?? c
 
 function redeemError(err: unknown) {
   if (err instanceof ApiError) {
@@ -76,6 +67,8 @@ export default function PointDesk({ user, onLogout, onNavigate = () => {}, onOpe
   // Tích điểm
   const [amountText, setAmountText] = useState('')
   const [category, setCategory] = useState<CounterCategory>('TABLE_POCKET')
+  const [groups] = useServiceGroups()
+  const categoryLabel = (c: CounterCategory) => groups.find((g) => g.codes.includes(c))?.name ?? c
   const [payment, setPayment] = useState<PaymentMethod>('CASH')
   const [amountError, setAmountError] = useState<string | undefined>()
   const [earnError, setEarnError] = useState<string | null>(null)
@@ -200,7 +193,7 @@ export default function PointDesk({ user, onLogout, onNavigate = () => {}, onOpe
     try {
       if (!a.invoiceId) {
         const inv = await createInvoice(
-          { customerId: customer.id, area: AREA_OF[category] ?? null, items: [{ name: 'Tiền ' + categoryLabel(category).toLowerCase(), category, quantity: 1, unitPrice: amount }], note: 'Tích điểm tại quầy' },
+          { customerId: customer.id, area: null, items: [{ name: 'Tiền ' + categoryLabel(category).toLowerCase(), category, quantity: 1, unitPrice: amount }], note: 'Tích điểm tại quầy' },
           a.createKey,
         )
         a.invoiceId = inv.id
@@ -391,7 +384,7 @@ export default function PointDesk({ user, onLogout, onNavigate = () => {}, onOpe
                 <fieldset>
                   <legend className="mb-1.5 text-label-md font-semibold text-on-surface">Nhóm dịch vụ</legend>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {CATEGORY_OPTIONS.map((o) => (
+                    {groups.filter((g) => g.active).map((g) => ({ value: g.codes[0], label: g.name, icon: groupIcon(g) })).map((o) => (
                       <label key={o.value} className={'flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2.5 text-body-sm ring-1 ' + (category === o.value ? 'bg-red-700/30 text-on-surface ring-red-400/60' : 'text-on-surface-variant ring-white/10 hover:bg-white/5')}>
                         <input type="radio" name="pd-category" value={o.value} checked={category === o.value} onChange={() => setCategory(o.value)} className="sr-only" />
                         <Icon name={o.icon} size={18} />

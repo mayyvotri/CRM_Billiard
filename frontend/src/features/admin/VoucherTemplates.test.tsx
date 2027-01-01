@@ -186,7 +186,7 @@ describe('VoucherTemplates (M25)', () => {
       await user.type(within(dlg).getByLabelText(/Tên mẫu voucher/), 'Giảm 50k Carom')
       await user.type(within(dlg).getByLabelText(/Giá trị giảm/), '50000')
       await user.type(within(dlg).getByLabelText(/Hóa đơn tối thiểu/), '150000')
-      await user.click(within(dlg).getByRole('button', { name: /Bàn Carom/ }))
+      await user.click(within(dlg).getByRole('button', { name: /Giờ chơi/ }))
       await user.click(within(dlg).getByRole('button', { name: 'Khu Carom' }))
       // Chọn khu → chọn sẵn mọi loại bàn của khu; bỏ bàn líp → chỉ còn bàn 3C
       await user.click(within(dlg).getByRole('button', { name: /Bàn líp/ }))
@@ -203,7 +203,7 @@ describe('VoucherTemplates (M25)', () => {
       discountValue: 50000,
       maxDiscountAmount: null,
       minInvoiceAmount: 150000,
-      applicableCategories: ['TABLE_CARAM'],
+      applicableCategories: ['TABLE_POCKET', 'TABLE_CARAM'],
       applicableAreas: ['CARAM'],
       tableTypes: ['CAROM3'],
       validDurationDays: 14,
