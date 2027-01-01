@@ -29,7 +29,7 @@ import { vnToday } from '../admin/adminUiUtils'
 // - Tab "Tạo mã tích điểm" (mode="earn", 01/01/2027): nhập số tiền → mã QR, khách quét 1 lần để nhận điểm.
 
 type Props = {
-  mode?: 'scan' | 'earn' | 'day' // day: quản lý / chủ quán đối chiếu mã quầy tạo trong ngày
+  mode?: 'scan' | 'earn' | 'day' // day: chủ quán đối chiếu mã quầy tạo trong ngày
   user: { fullName: string; role: string; avatarUrl?: string | null; store?: { name: string; logoUrl?: string | null } | null }
   onLogout: () => void
   onNavigate: (page: AdminPage) => void
@@ -723,7 +723,7 @@ const EARN_STATUS: Record<EarnQrStatus, [string, string]> = {
 }
 const EARN_RELOAD_MS = 30_000
 
-/** Mã quầy tạo trong 1 ngày + tổng. Ở quầy (có onShow): hiện lại / huỷ được mã chưa quét (qua nửa đêm thì chọn ngày hôm trước). Quản lý, chủ quán: chỉ xem. */
+/** Mã quầy tạo trong 1 ngày + tổng. Ở quầy (có onShow): hiện lại / huỷ được mã chưa quét (qua nửa đêm thì chọn ngày hôm trước). Chủ quán: chỉ xem. */
 function EarnQrDayList({ refreshKey = 0, onAuthFail, onShow }: { refreshKey?: number; onAuthFail: (err: unknown) => boolean; onShow?: (qr: EarnQr) => void }) {
   const today = vnToday()
   const [picked, setPicked] = useState(today)

@@ -266,11 +266,11 @@ describe('Tạo mã tích điểm (mode="earn")', () => {
     expect(screen.queryByRole('button', { name: 'Huỷ mã' })).not.toBeInTheDocument()
   })
 
-  it('quản lý: xem tổng tiền, tổng điểm theo ngày, không có nút hiện / huỷ mã', async () => {
+  it('chủ quán: xem tổng tiền, tổng điểm theo ngày, không có nút hiện / huỷ mã', async () => {
     items = [item({ code: null })]
-    expect(staffCanOpen({ staffType: 'EMPLOYEE', canManageShifts: true }, 'earnQrDay')).toBe(true)
+    expect(staffCanOpen({ staffType: 'EMPLOYEE', canManageShifts: true }, 'earnQrDay')).toBe(false)
     expect(staffCanOpen({ staffType: 'EMPLOYEE' }, 'earnQrDay')).toBe(false)
-    render(<CounterScan mode="day" user={{ ...STAFF, staffType: 'EMPLOYEE' } as never} onLogout={vi.fn()} onNavigate={vi.fn()} />)
+    render(<CounterScan mode="day" user={{ fullName: 'Chủ quán', role: 'BOSS' }} onLogout={vi.fn()} onNavigate={vi.fn()} />)
     expect(await screen.findByText('950.000đ')).toBeInTheDocument()
     expect(screen.getByText('95 điểm, 3 mã')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Huỷ mã' })).not.toBeInTheDocument()

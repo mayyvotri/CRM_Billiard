@@ -13,6 +13,7 @@ import { Notification } from '../src/models/Notification.js';
 import { PointTransaction } from '../src/models/PointTransaction.js';
 import { Reward } from '../src/models/Reward.js';
 import { RewardRedemption } from '../src/models/RewardRedemption.js';
+import { User } from '../src/models/User.js';
 
 // Màn "Tích & Đổi điểm": POST /customers/:id/redemptions – chủ quán đổi quà hộ khách tại quầy (UC-36)
 const url = (id) => `/api/v1/customers/${id}/redemptions`;
@@ -267,7 +268,7 @@ describe('Mã QR tích điểm tại quầy (POST /invoices/earn-qr, POST /me/po
     assert.equal((await claim(c, code)).body.data.points, 5);
   });
 
-  it('danh sách trong ngày: tổng tiền / điểm không tính mã đã huỷ; quản lý xem được nhưng không thấy mã QR', async () => {
+  it('danh sách trong ngày: tổng tiền / điểm không tính mã đã huỷ; chủ quán xem được nhưng không thấy mã QR, quản lý không xem được', async () => {
     await rule();
     const c = await makeCustomer();
     const [a, b, d, e] = [(await qr(50_000)).body.data, (await qr(20_000)).body.data, (await qr(900_000)).body.data, (await qr(30_000)).body.data];
@@ -285,11 +286,14 @@ describe('Mã QR tích điểm tại quầy (POST /invoices/earn-qr, POST /me/po
     });
     assert.equal(mine.items.find((i) => i.invoiceId === b.invoiceId).code, b.code); // hiện lại được mã chưa quét
     assert.equal(mine.items.find((i) => i.status === 'CLAIMED').customer.fullName, c.fullName);
-    const manager = `Bearer ${signToken({ role: 'STAFF', permissions: ['shift.manage'] })}`;
-    const seen = await day(manager);
+    const mgr = await User.create({ fullName: 'Quản lý', email: 'ql@test.vn', phone: '0911111111', role: 'STAFF', staffType: 'EMPLOYEE', permissions: ['shift.manage'], status: 'ACTIVE' });
+    const manager = `Bearer ${signToken({ role: 'STAFF', userId: mgr._id, permissions: ['shift.manage'] })}`;
+    assert.equal((await day(manager)).status, 403);
+    const owner = `Bearer ${signToken({ role: 'BOSS', userId: bossId })}`;
+    const seen = await day(owner);
     assert.equal(seen.status, 200);
     assert.ok(seen.body.data.items.every((i) => i.code === null));
-    assert.equal((await day(manager, '?date=2026-01-01')).body.data.items.length, 0);
+    assert.equal((await day(owner, '?date=2026-01-01')).body.data.items.length, 0);
     assert.equal((await day(asCustomer(c))).status, 403);
   });
 

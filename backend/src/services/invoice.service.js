@@ -458,7 +458,7 @@ export async function createEarnQr({ amount }, ctx, now = new Date()) {
 }
 
 /**
- * GET /invoices/earn-qr?date=YYYY-MM-DD: mã quầy tạo trong 1 ngày (giờ VN) + tổng tiền / điểm để quản lý đối chiếu.
+ * GET /invoices/earn-qr?date=YYYY-MM-DD: mã quầy tạo trong 1 ngày (giờ VN) + tổng tiền / điểm để chủ quán đối chiếu.
  * created = mọi mã trừ mã quầy đã huỷ (claimed + waiting + expired). Mã QR chưa quét chỉ trả cho đúng tài khoản đã tạo.
  */
 export async function listEarnQrs({ date }, viewer, now = new Date()) {

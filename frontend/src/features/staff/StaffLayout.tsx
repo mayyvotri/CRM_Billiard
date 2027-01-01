@@ -114,9 +114,7 @@ function managerNav(staffAccounts: boolean) {
       { label: 'Quản lý chấm công', icon: 'manage_history', page: 'shiftBoard' },
       { label: 'Xếp lịch tuần', icon: 'event_note', page: 'rosterWeek' },
       { label: 'Quản lý nhiệm vụ', icon: 'assignment', page: 'taskBoard' },
-      { label: 'Lương nhân viên', icon: 'request_quote', page: 'payroll' },
-      { label: 'Mã tích điểm ở quầy', icon: 'qr_code_2', page: 'earnQrDay' },
-      ...(staffAccounts ? [{ label: 'Tài khoản nhân viên', icon: 'manage_accounts', page: 'staff' as const }] : []),
+      { label: 'Lương nhân viên', icon: 'request_quote', page: 'payroll' },      ...(staffAccounts ? [{ label: 'Tài khoản nhân viên', icon: 'manage_accounts', page: 'staff' as const }] : []),
     ],
   }
   const groups = [

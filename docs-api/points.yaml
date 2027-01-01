@@ -288,7 +288,7 @@ paths:
       operationId: listEarnQrs
       summary: Mã tích điểm quầy tạo trong 1 ngày + tổng tiền, tổng điểm
       description: |
-        Quyền `invoice.pay` (quầy, chủ quán) hoặc `shift.manage` (quản lý). Ngày tính theo giờ VN, theo lúc tạo mã.
+        Quyền `invoice.pay` (quầy, chủ quán); quản lý không xem được. Ngày tính theo giờ VN, theo lúc tạo mã.
         `totals.created` = claimed + waiting + expired (không tính mã quầy đã huỷ).
         `items[].status`: WAITING, CLAIMED, EXPIRED, CANCELLED. `items[].code` chỉ có ở mã chưa quét do chính người xem tạo.
       security:
