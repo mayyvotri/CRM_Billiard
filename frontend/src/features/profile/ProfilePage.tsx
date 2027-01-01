@@ -432,7 +432,7 @@ function PhoneSection({ profile, onChanged, onAuthError }: { profile: Profile; o
   )
 }
 
-// Chọn ảnh (JPG / PNG / WEBP ≤ 2MB) → tải lên Cloudinary qua backend; "Gỡ" xoá ảnh. Ảnh cũ backend tự xoá.
+// Chọn ảnh (JPG / PNG / WEBP ≤ 30MB, tự thu nhỏ trên máy) → tải lên Cloudinary qua backend; "Gỡ" xoá ảnh. Ảnh cũ backend tự xoá.
 function ImagePicker({
   kind,
   url,
@@ -482,7 +482,7 @@ function ImagePicker({
         )}
       </div>
       <div className="min-w-0 flex-1 space-y-2">
-        <p className="text-body-sm text-on-surface-variant">{hint} JPG, PNG hoặc WEBP, tối đa 2MB.</p>
+        <p className="text-body-sm text-on-surface-variant">{hint} JPG, PNG hoặc WEBP, tối đa 30MB.</p>
         <div className="flex flex-wrap gap-2">
           <label
             htmlFor={inputId}

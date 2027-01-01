@@ -128,7 +128,7 @@ paths:
       tags: [Profile]
       operationId: setMyAvatar
       summary: Đổi ảnh đại diện (mọi vai trò) – JPG/PNG/WEBP ≤ 2MB, lưu Cloudinary thư mục diem-hen-crm/avatars
-      description: Ảnh cũ bị xoá trên Cloudinary sau khi lưu (xoá lỗi chỉ ghi log). Audit USER_AVATAR_UPDATE (không ghi link ảnh).
+      description: Frontend tự thu nhỏ ảnh (cạnh dài 1024px) trước khi gửi nên người dùng chọn được ảnh gốc tới 30MB. Ảnh cũ bị xoá trên Cloudinary sau khi lưu (xoá lỗi chỉ ghi log). Audit USER_AVATAR_UPDATE (không ghi link ảnh).
       security: [{ BearerAuth: [] }]
       requestBody:
         required: true

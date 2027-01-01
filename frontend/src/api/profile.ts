@@ -93,17 +93,55 @@ export async function setStoreLogo(dataUrl: string | null) {
 }
 
 export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
-export const IMAGE_MAX_BYTES = 2 * 1024 * 1024
-/** Kiểm tra ảnh phía trình duyệt rồi đọc thành data URL base64. Sai → ném Error có câu báo tiếng Việt. */
-export function readImageFile(file: File): Promise<string> {
-  if (!IMAGE_TYPES.includes(file.type)) return Promise.reject(new Error('Chỉ nhận ảnh JPG, PNG hoặc WEBP'))
-  if (file.size > IMAGE_MAX_BYTES) return Promise.reject(new Error('Ảnh tối đa 2MB'))
+export const IMAGE_MAX_BYTES = 2 * 1024 * 1024 // mức backend nhận, tính sau khi đã thu nhỏ
+const SOURCE_MAX_BYTES = 30 * 1024 * 1024 // ảnh gốc người dùng chọn
+const KEEP_BYTES = 500 * 1024 // ảnh nhẹ sẵn thì gửi nguyên
+const MAX_SIDE = 1024 // px cạnh dài: dư nét cho ảnh đại diện / logo
+
+function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
     reader.onerror = () => reject(new Error('Không đọc được tệp ảnh'))
     reader.readAsDataURL(file)
   })
+}
+
+/** Thu nhỏ ảnh về cạnh dài tối đa MAX_SIDE. Ảnh PNG / WEBP giữ nền trong suốt nếu không quá nặng, còn lại xuất JPEG. */
+async function shrinkImage(file: File): Promise<string> {
+  const url = URL.createObjectURL(file)
+  try {
+    const img = new Image()
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve()
+      img.onerror = () => reject(new Error('Không đọc được tệp ảnh'))
+      img.src = url
+    })
+    const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Trình duyệt không xử lý được ảnh này')
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    if (file.type !== 'image/jpeg') {
+      const out = canvas.toDataURL('image/webp', 0.85) // máy không hỗ trợ WEBP sẽ trả về PNG
+      if (out.length * 0.75 <= IMAGE_MAX_BYTES) return out
+      ctx.globalCompositeOperation = 'destination-over' // JPEG không có nền trong suốt → lót nền trắng
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+    }
+    return canvas.toDataURL('image/jpeg', 0.85)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/** Kiểm tra ảnh, tự thu nhỏ ảnh nặng (ảnh chụp điện thoại 5–15MB) rồi trả data URL base64. Sai → ném Error có câu báo tiếng Việt. */
+export async function readImageFile(file: File): Promise<string> {
+  if (!IMAGE_TYPES.includes(file.type)) throw new Error('Chỉ nhận ảnh JPG, PNG hoặc WEBP')
+  if (file.size > SOURCE_MAX_BYTES) throw new Error('Ảnh tối đa 30MB')
+  return file.size <= KEEP_BYTES ? readAsDataUrl(file) : shrinkImage(file)
 }
 
 // Logo / tên quán vừa đổi (Hồ sơ cá nhân của chủ quán) → khung quản trị tải lại thương hiệu quán ở góc trái

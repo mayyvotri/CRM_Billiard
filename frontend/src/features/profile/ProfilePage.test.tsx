@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import type { AuthUser } from '../../api/auth'
-import type { Profile } from '../../api/profile'
+import { readImageFile, type Profile } from '../../api/profile'
 import { server } from '../../test/setup'
 import ProfilePage from './ProfilePage'
 
@@ -170,6 +170,37 @@ describe('ProfilePage (UC-07)', () => {
     expect(await screen.findByText('Đã gỡ ảnh đại diện.')).toBeInTheDocument()
     expect(calls.at(-1)).toEqual({ method: 'DELETE' })
     expect(onUserUpdated).toHaveBeenLastCalledWith(expect.objectContaining({ avatarUrl: null }))
+  })
+
+  it('ảnh nặng hơn 2MB: tự thu nhỏ còn cạnh 1024px rồi mới gửi; quá 30MB thì báo lỗi', async () => {
+    class FakeImage {
+      naturalWidth = 4000
+      naturalHeight = 3000
+      onload = () => {}
+      set src(_: string) {
+        setTimeout(() => this.onload())
+      }
+    }
+    vi.stubGlobal('Image', FakeImage)
+    const create = URL.createObjectURL
+    const revoke = URL.revokeObjectURL
+    URL.createObjectURL = () => 'blob:x'
+    URL.revokeObjectURL = () => {}
+    const drawImage = vi.fn()
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as never)
+    const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,AAAA')
+    try {
+      const big = (mb: number) => new File([new Uint8Array(mb * 1024 * 1024)], 'to.jpg', { type: 'image/jpeg' })
+      await expect(readImageFile(big(8))).resolves.toBe('data:image/jpeg;base64,AAAA')
+      expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 1024, 768)
+      await expect(readImageFile(big(31))).rejects.toThrow('Ảnh tối đa 30MB')
+    } finally {
+      getContext.mockRestore()
+      toDataURL.mockRestore()
+      URL.createObjectURL = create
+      URL.revokeObjectURL = revoke
+      vi.unstubAllGlobals()
+    }
   })
 
   it('chủ quán: đổi logo quán → PUT /me/store/logo; lỗi ảnh từ server hiện dưới khối logo', async () => {
