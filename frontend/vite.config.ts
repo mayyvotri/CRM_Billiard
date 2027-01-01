@@ -18,7 +18,7 @@ export default defineConfig({
     tailwindcss(),
     // PWA: cài lên màn hình chính + lưu sẵn giao diện. Service worker chỉ có ở bản build (npm run dev không bị cache).
     VitePWA({
-      registerType: 'prompt', // có bản mới → hiện "Tải lại" (UpdatePrompt), không tự tải lại khi đang thao tác dở
+      registerType: 'prompt', // UpdatePrompt tự tải lại khi có bản mới, trừ lúc người dùng đang nhập dở
       injectRegister: false, // tự đăng ký trong UpdatePrompt (virtual:pwa-register/react)
       includeAssets: ['favicon.svg', 'pwa/apple-touch-icon.png'],
       manifest: {
