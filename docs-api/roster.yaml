@@ -41,13 +41,16 @@ info:
       → `doubles` ở danh sách chờ duyệt; duyệt đổi ca = duyệt luôn.
     - Thông báo `referenceType = DOUBLE_SHIFT`; audit `ROSTER_ASSIGN` (after.doubleShift) / `ROSTER_DOUBLE_REJECT`.
     **Đổi ca giữa 2 nhân viên** (26/12/2026, `/roster/swaps`):
-    - A chọn ca của mình + ca của B → B đồng ý (`WAITING_TARGET` → `WAITING_MANAGER`) → chủ quán / quản lý duyệt → lịch mới đổi (`APPROVED`).
-    - **Nhường ca** (29/12/2026): gửi không có `targetShiftId` → B xác nhận làm thay → chủ quán / quản lý duyệt → B thay A trong ca đó, A không nhận lại ca. `targetShift = null`, cùng hạn và cùng luật.
+    - A chọn ca của mình + ca của B → B đồng ý → lịch đổi (`APPROVED`). Có cần duyệt không là tuỳ lịch tuần (01/01/2027):
+      - Chưa "Chốt lịch tuần": B đồng ý là đổi luôn, không giới hạn số lượt. Riêng lượt làm ai có 2 ca trong ngày vẫn qua `WAITING_MANAGER`.
+      - Đã chốt (một trong hai ca thuộc tuần đã chốt): `WAITING_TARGET` → `WAITING_MANAGER` → chủ quán / quản lý duyệt. Mỗi người gửi tối đa 2 lượt mỗi tuần
+        (đổi + nhường, tính lượt đang chờ và đã đổi; bị từ chối / huỷ / quá hạn không tính) → 409 `SWAP_LIMIT`. Người nhận không bị trừ lượt.
+    - **Nhường ca** (29/12/2026): gửi không có `targetShiftId` → B xác nhận làm thay (duyệt như trên) → B thay A trong ca đó, A không nhận lại ca. `targetShift = null`, cùng hạn và cùng luật.
     - Chỉ giữa nhân viên với nhân viên (30/12/2026): có quản lý → `MANAGER_NO_SHIFT`; đang chờ mà có người lên quản lý → tự huỷ.
     - Gửi chậm nhất là ngày hôm trước; duyệt trước giờ vào ca ít nhất 9 tiếng (`deadlineAt`), tính theo ca sớm hơn.
       Quá hạn → `EXPIRED`: lịch giữ nguyên, cả hai được báo đi làm bình thường (kiểm tra mỗi 5 phút + trước mỗi thao tác).
     - Không đổi nếu ai đó bị trùng giờ; lúc duyệt kiểm tra lại lịch (`SWAP_STALE` nếu đã đổi người). Người có tên trong lượt đổi không duyệt được.
-    - Thông báo `referenceType = SHIFT_SWAP` (APPROVAL cho người duyệt, SYSTEM cho nhân viên); audit `ROSTER_SWAP_APPROVE` / `ROSTER_SWAP_REJECT`; realtime `roster:changed`.
+    - Thông báo `referenceType = SHIFT_SWAP` (APPROVAL cho người duyệt, SYSTEM cho nhân viên); audit `ROSTER_SWAP_DIRECT` (tự đổi khi chưa chốt) / `ROSTER_SWAP_APPROVE` / `ROSTER_SWAP_REJECT`; realtime `roster:changed`.
     **Xin đến trễ** (28/12/2026, `/roster/late`):
     - Gửi trước giờ vào ca; còn dưới 6 tiếng → vẫn nhận, `urgent = true` ("Báo gấp"). Trễ tối đa 2 tiếng → `APPROVED` ngay; hơn 2 tiếng → `PENDING`,
       chủ quán / quản lý duyệt. Tới giờ xin (hoặc đã vào ca) mà chưa duyệt → `EXPIRED`, tính trễ không phép. Mỗi ca 1 đơn đang mở.
@@ -379,7 +382,7 @@ paths:
       responses:
         '201': { description: Danh sách yêu cầu mới nhất, content: { application/json: { schema: { $ref: '#/components/schemas/ShiftSwapList' } } } }
         '400': { description: 'VALIDATION_ERROR (SELF_SWAP)', $ref: '#/components/responses/Error' }
-        '409': { description: 'INVALID_STATE: SWAP_TOO_LATE | SWAP_PENDING | SHIFT_OVERLAP | SWAP_STALE | STAFF_NOT_FOUND', $ref: '#/components/responses/Error' }
+        '409': { description: 'INVALID_STATE: SWAP_TOO_LATE | SWAP_LIMIT | SWAP_PENDING | SHIFT_OVERLAP | SWAP_STALE | STAFF_NOT_FOUND', $ref: '#/components/responses/Error' }
   /roster/swaps/options:
     get:
       tags: [Roster]
@@ -389,7 +392,7 @@ paths:
       responses:
         '200':
           description: OK
-          content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { type: object, properties: { mine: { type: array, description: 'SwapShift + waiting (đang có yêu cầu chờ)', items: { $ref: '#/components/schemas/SwapShift' } }, candidates: { type: array, items: { type: object, properties: { user: { $ref: '#/components/schemas/SwapPerson' }, shift: { $ref: '#/components/schemas/SwapShift' } } } }, receivers: { type: array, description: 'Người nhường ca được; sameDay = đã có ca khác hôm đó', items: { type: object, properties: { user: { $ref: '#/components/schemas/SwapPerson' }, sameDay: { type: boolean } } } } } } } } } }
+          content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, data: { type: object, properties: { perWeek: { type: integer, example: 2 }, mine: { type: array, description: 'SwapShift + waiting (đang có yêu cầu chờ) + left (số lượt còn lại của tuần đã chốt, null = tuần chưa chốt)', items: { $ref: '#/components/schemas/SwapShift' } }, candidates: { type: array, items: { type: object, properties: { user: { $ref: '#/components/schemas/SwapPerson' }, shift: { $ref: '#/components/schemas/SwapShift' }, needsManager: { type: boolean } } } }, receivers: { type: array, description: 'Người nhường ca được; sameDay = đã có ca khác hôm đó', items: { type: object, properties: { user: { $ref: '#/components/schemas/SwapPerson' }, sameDay: { type: boolean } } } } } } } } } }
         '409': { description: 'INVALID_STATE: SWAP_TOO_LATE', $ref: '#/components/responses/Error' }
   /roster/swaps/{id}/accept:
     post:
@@ -615,6 +618,7 @@ components:
               requesterShift: { $ref: '#/components/schemas/SwapShift' }
               targetShift: { description: null = nhường ca, oneOf: [{ $ref: '#/components/schemas/SwapShift' }, { type: 'null' }] }
               myRole: { type: [string, 'null'], enum: [REQUESTER, TARGET, null] }
+              needsManager: { type: boolean, description: Đang chờ và còn phải qua quản lý duyệt }
               doubles: { type: array, description: 'Chỉ ở /roster/swaps/review: đổi xong ai làm 2 ca trong ngày nào', items: { type: object, properties: { user: { $ref: '#/components/schemas/SwapPerson' }, date: { type: string } } } }
     DoubleRequestList:
       type: object

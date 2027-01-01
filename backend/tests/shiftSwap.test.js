@@ -7,6 +7,7 @@ import { AuditLog } from '../src/models/AuditLog.js';
 import { Notification } from '../src/models/Notification.js';
 import { Shift } from '../src/models/Shift.js';
 import { ShiftSwap } from '../src/models/ShiftSwap.js';
+import { Setting } from '../src/models/Setting.js';
 import { User } from '../src/models/User.js';
 import { acceptSwap, approveSwap, cancelSwap, cancelSwapsOf, createSwap, declineSwap, expireSwaps, getSwapOptions, listMySwaps, listSwapReviews, rejectSwap, swapDeadlines } from '../src/services/shiftSwap.service.js';
 
@@ -29,6 +30,10 @@ const staffOf = async (s) => (await Shift.findById(s._id).lean()).staffIds.map(S
 const ask = (now = NOW) => createSwap(actor(mai), { shiftId: String(a._id), targetUserId: String(phat._id), targetShiftId: String(b._id), reason: 'Bận việc nhà' }, now);
 const titles = async (u) => (await Notification.find({ userId: u._id }).sort({ createdAt: 1 }).lean()).map((n) => n.title);
 
+// Quản lý bấm "Chốt lịch tuần"
+const publish = (weekStart = '2026-12-28') => Setting.create({ _id: `rosterWeek:${weekStart}`, value: { publishedAt: NOW, publishedBy: boss._id, count: 1 } });
+const unpublish = () => Setting.deleteMany({ _id: /^rosterWeek:/ });
+
 describe('Đổi ca giữa 2 nhân viên', () => {
   before(startTestDB);
   after(stopTestDB);
@@ -41,6 +46,7 @@ describe('Đổi ca giữa 2 nhân viên', () => {
     boss = await mk('Chủ quán', { role: 'BOSS' });
     a = await roster('Ca sáng', '2026-12-30T08:00', '2026-12-30T16:00', [[mai, POS.quay]]);
     b = await roster('Ca tối', '2026-12-31T16:00', '2026-12-31T23:00', [[phat, POS.khu]]);
+    await publish(); // đa số test: lịch tuần đã chốt
   });
 
   it('hạn: gửi trước 0h ngày có ca, duyệt trước 9 tiếng; ca sáng sớm thì hạn duyệt tới trước', () => {
@@ -233,6 +239,66 @@ describe('Đổi ca giữa 2 nhân viên', () => {
     await acceptSwap(s.id, actor(phat), NOW);
     await approveSwap(s.id, {}, ctx(boss), NOW);
     assert.deepEqual(await staffOf(h), [String(mai._id), String(manager._id)]);
+  });
+
+  it('lịch chưa chốt: đồng nghiệp đồng ý là đổi / nhường luôn, không qua quản lý, không giới hạn lượt', async () => {
+    await unpublish();
+    const opt = await getSwapOptions(actor(mai), { shiftId: String(a._id) }, NOW);
+    assert.deepEqual([opt.mine[0].left, opt.candidates[0].needsManager], [null, false]);
+    const [s] = await ask();
+    assert.equal(s.needsManager, false);
+    assert.equal((await acceptSwap(s.id, actor(phat), NOW))[0].status, 'APPROVED');
+    assert.deepEqual([await staffOf(a), await staffOf(b)], [[String(phat._id)], [String(mai._id)]]);
+    assert.equal((await listSwapReviews(actor(boss), NOW)).length, 0);
+    assert.deepEqual(await titles(boss), []);
+    for (const u of [mai, phat]) assert.ok((await titles(u)).includes('Đổi ca đã xong'));
+    assert.ok(await AuditLog.exists({ action: 'ROSTER_SWAP_DIRECT', actorId: phat._id }));
+    // Nhường nhiều ca liên tiếp vẫn được
+    for (const d of ['2027-01-01', '2027-01-02', '2027-01-03']) {
+      const x = await roster('Ca sáng', `${d}T08:00`, `${d}T16:00`, [[mai, POS.quay]]);
+      const g = (await createSwap(actor(mai), { shiftId: String(x._id), targetUserId: String(phat._id) }, NOW)).find((r) => r.status === 'WAITING_TARGET');
+      await acceptSwap(g.id, actor(phat), NOW);
+      assert.deepEqual(await staffOf(x), [String(phat._id)]);
+    }
+  });
+
+  it('lịch chưa chốt nhưng thành 2 ca trong ngày → vẫn chờ quản lý duyệt, không tính lượt', async () => {
+    await unpublish();
+    await roster('Ca tối', '2026-12-30T18:00', '2026-12-30T23:00', [[phat, POS.khu]]);
+    const [s] = await give();
+    assert.equal(s.needsManager, true);
+    assert.equal((await acceptSwap(s.id, actor(phat), NOW))[0].status, 'WAITING_MANAGER');
+    assert.deepEqual(await staffOf(a), [String(mai._id)]);
+    assert.equal((await ShiftSwap.findById(s.id)).quotaWeek, null);
+  });
+
+  it('lịch đã chốt: mỗi người gửi tối đa 2 lượt trong tuần; lượt bị từ chối không tính; tuần khác tính riêng', async () => {
+    const mk = (d) => roster('Ca sáng', `${d}T08:00`, `${d}T16:00`, [[mai, POS.quay]]);
+    const [c, d, next] = [await mk('2027-01-01'), await mk('2027-01-02'), await mk('2027-01-05')];
+    const giveOf = async (x) => (await createSwap(actor(mai), { shiftId: String(x._id), targetUserId: String(phat._id) }, NOW)).find((r) => r.requesterShift.id === String(x._id) && r.status === 'WAITING_TARGET');
+    const s1 = await giveOf(a);
+    await acceptSwap(s1.id, actor(phat), NOW);
+    await approveSwap(s1.id, {}, ctx(boss), NOW);
+    const s2 = await giveOf(c);
+    await assert.rejects(giveOf(d), reasonIs('SWAP_LIMIT'));
+    const left = async (x) => (await getSwapOptions(actor(mai), {}, NOW)).mine.find((m) => m.id === String(x._id)).left;
+    assert.equal(await left(d), 0);
+    assert.equal(await left(next), null); // tuần sau chưa chốt
+    await declineSwap(s2.id, actor(phat), NOW);
+    assert.equal(await left(d), 1);
+    assert.equal((await giveOf(d)).needsManager, true);
+    // Người nhận không bị trừ lượt của mình
+    assert.equal((await getSwapOptions(actor(phat), {}, NOW)).mine[0].left, 2);
+  });
+
+  it('gửi lúc chưa chốt, quản lý chốt trước khi đồng nghiệp trả lời → phải duyệt và tính lượt', async () => {
+    await unpublish();
+    const [s] = await ask();
+    await publish();
+    assert.equal((await listMySwaps(actor(phat), NOW))[0].needsManager, true);
+    assert.equal((await acceptSwap(s.id, actor(phat), NOW))[0].status, 'WAITING_MANAGER');
+    assert.equal((await ShiftSwap.findById(s.id)).quotaWeek, '2026-12-28');
+    assert.deepEqual(await staffOf(a), [String(mai._id)]);
   });
 
   it('API: quyền và dữ liệu sai', async () => {

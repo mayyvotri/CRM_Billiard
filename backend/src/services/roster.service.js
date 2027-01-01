@@ -229,7 +229,7 @@ export const UNTIL_CLOSE_ASSUMED_HOURS = 8; // ca tới hết khách: coi như 8
 
 const vnDay = (t) => new Date(t.getTime() + VN_MS).toISOString().slice(0, 10);
 const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
-const mondayOf = (day) => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
+export const mondayOf = (day) => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
 const vnAt = (day, hhmm) => new Date(`${day}T${hhmm}:00+07:00`);
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 
@@ -554,7 +554,7 @@ export async function cancelSignUp(actor, shiftId, now = new Date()) {
 //   chốt lại sau khi sửa → báo "lịch đã cập nhật". Chốt không khoá: vẫn sửa được, người bị đổi luôn nhận thông báo.
 
 const WEEK_KEY = (weekStart) => storeSettingKey(`rosterWeek:${weekStart}`);
-async function publishedOf(weekStart) {
+export async function publishedOf(weekStart) {
   const doc = await Setting.findById(WEEK_KEY(weekStart)).lean();
   return doc?.value?.publishedAt ? doc.value : null;
 }

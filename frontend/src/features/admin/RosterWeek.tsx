@@ -320,7 +320,7 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
             </p>
           )}
           <p className="text-body-sm text-on-surface">
-            Mỗi nhân viên có ca trong tuần {dayMonth(data.weekStart)} – {dayMonth(data.weekEnd)} sẽ nhận thông báo kèm lịch của mình. Lịch vẫn sửa được sau khi chốt.
+            Mỗi nhân viên có ca trong tuần {dayMonth(data.weekStart)} – {dayMonth(data.weekEnd)} sẽ nhận thông báo kèm lịch của mình. Lịch vẫn sửa được sau khi chốt. Từ lúc chốt, nhân viên chỉ được xin đổi hoặc nhường 2 ca mỗi tuần và phải được duyệt.
           </p>
         </Modal>
       )}

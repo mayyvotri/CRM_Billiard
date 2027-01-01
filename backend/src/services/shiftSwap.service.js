@@ -10,9 +10,12 @@ import { currentStoreId, storeFilter } from '../utils/tenant.js';
 import { reviewersOf } from './attendance.service.js';
 import { isShiftManager } from '../utils/permissions.js';
 import { notifySafe } from './notification.service.js';
-import { endOf, sameDayShifts, slotLabel } from './roster.service.js';
+import { endOf, mondayOf, publishedOf, sameDayShifts, slotLabel } from './roster.service.js';
 
-// Đổi ca giữa 2 nhân viên (26/12/2026): A chọn ca của mình + ca của B → B đồng ý → quản lý / chủ quán duyệt → lịch mới đổi.
+// Đổi ca giữa 2 nhân viên (26/12/2026): A chọn ca của mình + ca của B → B đồng ý → lịch đổi. Có cần quản lý duyệt không là tuỳ lịch tuần (01/01/2027):
+// - Quản lý CHƯA bấm "Chốt lịch tuần": đổi / nhường tự do, B đồng ý là lịch đổi luôn. Riêng lượt làm ai có 2 ca trong 1 ngày vẫn chờ quản lý duyệt.
+// - ĐÃ chốt: B đồng ý → quản lý / chủ quán duyệt → lịch mới đổi. Mỗi người gửi tối đa SWAPS_PER_WEEK lượt mỗi tuần (đổi + nhường);
+//   lượt bị từ chối / huỷ / quá hạn không tính. Một trong hai ca thuộc tuần đã chốt là tính như đã chốt. Chốt trong lúc đang chờ B → theo luật đã chốt.
 // - Nhường ca (29/12/2026): không có ca của B (targetShift = null) → B xác nhận làm thay → quản lý duyệt → B thay A trong ca. Cùng hạn, cùng luật.
 // - Gửi: chậm nhất là ngày hôm trước (trước 0h giờ VN của ngày có ca sớm hơn) và còn trước hạn duyệt.
 // - Duyệt: trước giờ bắt đầu của ca sớm hơn ít nhất 9 tiếng. Quá hạn → EXPIRED, lịch giữ nguyên, báo cả hai đi làm bình thường.
@@ -24,6 +27,7 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 const VN = 7 * HOUR;
 export const SWAP_APPROVE_HOURS = 9;
+export const SWAPS_PER_WEEK = 2; // lịch đã chốt: số lượt đổi / nhường mỗi nhân viên được gửi trong 1 tuần
 const LOOK_AHEAD_DAYS = 21;
 const JOB_MS = 5 * 60 * 1000;
 
@@ -62,6 +66,26 @@ const swappable = { status: 'SCHEDULED', scheduledBy: { $ne: null } };
 const isGive = (swap) => !swap.targetShift;
 const word = (swap) => (isGive(swap) ? 'nhường ca' : 'đổi ca');
 const Word = (swap) => (isGive(swap) ? 'Nhường ca' : 'Đổi ca');
+
+const vnDayOf = (t) => new Date(new Date(t).getTime() + VN).toISOString().slice(0, 10);
+const weekOf = (t) => mondayOf(vnDayOf(t));
+/** Tuần đã chốt mà lượt đổi này đụng tới (ca của người gửi xét trước); null = cả hai ca đều thuộc tuần chưa chốt. */
+async function lockedWeekOf(startA, startB) {
+  for (const week of new Set([startA, startB].filter(Boolean).map(weekOf))) if (await publishedOf(week)) return week;
+  return null;
+}
+/** Số lượt đã dùng trong tuần đã chốt: đang chờ + đã đổi. */
+const usedIn = (requesterId, quotaWeek, exceptId = null) =>
+  ShiftSwap.countDocuments({ requesterId, quotaWeek, status: { $in: ['WAITING_TARGET', 'WAITING_MANAGER', 'APPROVED'] }, ...(exceptId ? { _id: { $ne: exceptId } } : {}) });
+const limitError = (mine) =>
+  new AppError('INVALID_STATE', `Lịch tuần đã chốt, mỗi người chỉ được đổi hoặc nhường ${SWAPS_PER_WEEK} ca trong tuần. ${mine ? 'Bạn' : 'Người gửi'} đã dùng hết lượt.`, [{ reason: 'SWAP_LIMIT' }]);
+
+/** Đổi xong ai làm 2 ca trong 1 ngày: cần quản lý duyệt dù lịch chưa chốt. */
+async function doublesOf(r) {
+  const doubled = async (userId, take, give) => (await sameDayShifts(userId, vnDayOf(take.startAt), [take.shiftId, ...(give ? [give.shiftId] : [])])).length > 0;
+  const [a, b] = await Promise.all([r.targetShift && doubled(r.requesterId, r.targetShift, r.requesterShift), doubled(r.targetId, r.requesterShift, r.targetShift)]);
+  return { requester: a ? vnDayOf(r.targetShift.startAt) : null, target: b ? vnDayOf(r.requesterShift.startAt) : null };
+}
 
 /** Lý do không đổi được (null = đổi được). all = mọi ca khác của 2 người; sb = null: nhường ca. */
 function conflictOf(sa, a, sb, b, all) {
@@ -105,8 +129,14 @@ async function toDTOs(rows, meId) {
   const users = ids.length ? await User.find({ _id: { $in: ids } }, { fullName: 1 }).lean() : [];
   const nameOf = new Map(users.map((u) => [String(u._id), u.fullName]));
   const person = (id) => ({ id: String(id), fullName: nameOf.get(String(id)) ?? null });
+  const open = new Map();
+  for (const r of rows.filter((x) => x.open)) {
+    const d = await doublesOf(r);
+    open.set(String(r._id), r.status === 'WAITING_MANAGER' || !!d.requester || !!d.target || !!(await lockedWeekOf(r.requesterShift.startAt, r.targetShift?.startAt)));
+  }
   return rows.map((r) => ({
     id: String(r._id),
+    needsManager: open.get(String(r._id)) ?? false, // đang chờ: người kia đồng ý rồi còn phải chờ quản lý duyệt
     status: r.status,
     reason: r.reason ?? null,
     reviewNote: r.reviewNote ?? null,
@@ -142,7 +172,8 @@ export async function expireSwaps(now = new Date()) {
     if (!res.modifiedCount) continue;
     expired += 1;
     for (const [userId, shift] of [[s.requesterId, s.requesterShift], [s.targetId, s.targetShift]]) {
-      await tell(userId, s, `${Word(s)} không được duyệt kịp`, `Yêu cầu ${word(s)} đã quá hạn duyệt nên lịch giữ nguyên. ${await keepLine(userId, shift)}`);
+      const noReply = s.status === 'WAITING_TARGET' && !s.quotaWeek;
+      await tell(userId, s, `${Word(s)} không được ${noReply ? 'trả lời' : 'duyệt'} kịp`, `Yêu cầu ${word(s)} đã quá hạn ${noReply ? 'trả lời' : 'duyệt'} nên lịch giữ nguyên. ${await keepLine(userId, shift)}`);
     }
   }
   if (expired) changed();
@@ -174,15 +205,29 @@ export async function getSwapOptions(actor, { shiftId } = {}, now = new Date()) 
   const mine = free.filter((s) => has(s, actor.id));
   const waiting = await ShiftSwap.find({ requesterId: actor.id, open: true }, { 'requesterShift.shiftId': 1 }).lean();
   const busy = new Set(waiting.map((w) => String(w.requesterShift.shiftId)));
-  const out = { mine: mine.map((s) => ({ ...toShift(snapshot(s, actor.id)), waiting: busy.has(String(s._id)) })), candidates: [], receivers: [] };
+  // Tuần đã chốt: còn bao nhiêu lượt; tuần chưa chốt: left = null (không giới hạn)
+  const locked = new Map();
+  for (const week of new Set(free.map((s) => weekOf(startOf(s))))) locked.set(week, !!(await publishedOf(week)));
+  const isLocked = (s) => locked.get(weekOf(startOf(s)));
+  const leftOf = new Map();
+  for (const [week, yes] of locked) leftOf.set(week, yes ? Math.max(0, SWAPS_PER_WEEK - (await usedIn(actor.id, week))) : null);
+  const out = {
+    perWeek: SWAPS_PER_WEEK,
+    mine: mine.map((s) => ({ ...toShift(snapshot(s, actor.id)), waiting: busy.has(String(s._id)), left: leftOf.get(weekOf(startOf(s))) })),
+    candidates: [], receivers: [],
+  };
   if (!shiftId) return out;
   const my = mine.find((s) => String(s._id) === shiftId);
   if (!my) throw new AppError('INVALID_STATE', 'Ca này không đổi được nữa (phải gửi chậm nhất là ngày hôm trước)', [{ reason: 'SWAP_TOO_LATE' }]);
   const pairs = free.flatMap((s) => (s.staffIds ?? []).filter((u) => String(u) !== actor.id).map((u) => [s, u])).filter(([s, u]) => !conflictOf(my, actor.id, s, u, all));
+  const busyDay = (userId, day, ...skip) => all.some((s) => has(s, userId) && s.shiftDate === day && !skip.some((x) => String(x._id) === String(s._id)));
   const nameOf = new Map((await activeEmployees([...new Set(pairs.map(([, u]) => String(u)))])).map((u) => [String(u._id), u.fullName]));
   out.candidates = pairs
-    .filter(([, u]) => nameOf.has(String(u)))
-    .map(([s, u]) => ({ user: { id: String(u), fullName: nameOf.get(String(u)) ?? null }, shift: toShift(snapshot(s, u)) }));
+    .filter(([s, u]) => nameOf.has(String(u)) && (isLocked(my) || leftOf.get(weekOf(startOf(s))) !== 0)) // ca của mình chưa chốt, ca kia đã chốt: tính lượt của tuần đó
+    .map(([s, u]) => ({
+      user: { id: String(u), fullName: nameOf.get(String(u)) ?? null }, shift: toShift(snapshot(s, u)),
+      needsManager: isLocked(my) || isLocked(s) || busyDay(actor.id, s.shiftDate, my, s) || busyDay(u, my.shiftDate, my, s),
+    }));
   out.receivers = (await activeEmployees(null))
     .filter((u) => String(u._id) !== actor.id && !conflictOf(my, actor.id, null, u._id, all))
     .map((u) => ({ user: { id: String(u._id), fullName: u.fullName ?? null }, sameDay: all.some((s) => has(s, u._id) && s.shiftDate === my.shiftDate) }))
@@ -199,9 +244,12 @@ export async function createSwap(actor, { shiftId, targetUserId, targetShiftId, 
   if (now >= submitBy) {
     throw new AppError('INVALID_STATE', `Đã quá hạn xin đổi ca: phải gửi chậm nhất là ngày hôm trước và còn trước giờ vào ca hơn ${SWAP_APPROVE_HOURS} tiếng`, [{ reason: 'SWAP_TOO_LATE' }]);
   }
+  const quotaWeek = await lockedWeekOf(startOf(sa), sb && startOf(sb));
+  if (quotaWeek && (await usedIn(actor.id, quotaWeek)) >= SWAPS_PER_WEEK) throw limitError(true);
   let swap;
   try {
     swap = await ShiftSwap.create({
+      quotaWeek,
       requesterId: actor.id, targetId: targetUserId, requesterShift: snapshot(sa, actor.id), targetShift: sb ? snapshot(sb, targetUserId) : null, reason: reason || null, deadlineAt,
     });
   } catch (err) {
@@ -228,12 +276,23 @@ async function move(swap, update) {
   if (!res.modifiedCount) throw new AppError('INVALID_STATE', 'Yêu cầu đã được xử lý', [{ reason: 'ALREADY_REVIEWED' }]);
 }
 
-/** POST /roster/swaps/:id/accept: người được mời đồng ý → chờ quản lý duyệt. */
+/** POST /roster/swaps/:id/accept: người được mời đồng ý → lịch tuần chưa chốt: đổi luôn; đã chốt (hoặc thành 2 ca trong ngày): chờ quản lý duyệt. */
 export async function acceptSwap(id, actor, now = new Date()) {
   assertEmployee(actor);
   const swap = await findOpen(id, 'WAITING_TARGET', { targetId: actor.id }, now);
   await loadPair({ ...swap, requesterShiftId: swap.requesterShift.shiftId, targetShiftId: swap.targetShift?.shiftId });
-  await move(swap, { $set: { status: 'WAITING_MANAGER', acceptedAt: now } });
+  const quotaWeek = swap.quotaWeek ?? (await lockedWeekOf(swap.requesterShift.startAt, swap.targetShift?.startAt));
+  // Gửi lúc chưa chốt, giờ đã chốt: tính vào hạn mức như mọi lượt khác
+  if (quotaWeek && !swap.quotaWeek && (await usedIn(swap.requesterId, quotaWeek)) >= SWAPS_PER_WEEK) throw limitError(false);
+  const doubles = await doublesOf(swap);
+  if (!quotaWeek && !doubles.requester && !doubles.target) {
+    await applySwap(swap, { acceptedAt: now }, { actorId: actor.id, action: 'ROSTER_SWAP_DIRECT', requestId: null }, now);
+    await tellDone(swap, 'xong');
+    await dropStale(swap);
+    changed();
+    return listMySwaps(actor, now);
+  }
+  await move(swap, { $set: { status: 'WAITING_MANAGER', acceptedAt: now, quotaWeek } });
   const [a, b] = await Promise.all([nameOfUser(swap.requesterId), nameOfUser(swap.targetId)]);
   const due = new Date(swap.deadlineAt.getTime() + VN).toISOString();
   for (const r of await reviewersOf(swap.requesterId)) {
@@ -273,13 +332,10 @@ export async function listSwapReviews(actor, now = new Date()) {
   const rows = await ShiftSwap.find({ status: 'WAITING_MANAGER' }).sort({ deadlineAt: 1 }).limit(100).lean();
   const list = await toDTOs(rows, actor.id);
   // Đổi xong ai làm 2 ca trong 1 ngày → nói rõ cho người duyệt (duyệt đổi ca = duyệt luôn việc này)
-  const dayOf = (x) => new Date(new Date(x.startAt).getTime() + VN).toISOString().slice(0, 10);
-  const doubled = async (userId, take, give) => (await sameDayShifts(userId, dayOf(take), [take.shiftId, ...(give ? [give.shiftId] : [])])).length > 0;
   return Promise.all(
     list.map(async (dto, i) => {
-      const r = rows[i];
-      const [a, b] = await Promise.all([r.targetShift && doubled(r.requesterId, r.targetShift, r.requesterShift), doubled(r.targetId, r.requesterShift, r.targetShift)]);
-      return { ...dto, doubles: [...(a ? [{ user: dto.requester, date: dayOf(r.targetShift) }] : []), ...(b ? [{ user: dto.target, date: dayOf(r.requesterShift) }] : [])] };
+      const d = await doublesOf(rows[i]);
+      return { ...dto, doubles: [...(d.requester ? [{ user: dto.requester, date: d.requester }] : []), ...(d.target ? [{ user: dto.target, date: d.target }] : [])] };
     }),
   );
 }
@@ -302,14 +358,13 @@ function replaceStaff(shift, from, to, now) {
   if (shift.doubleRequests?.length) shift.doubleRequests = shift.doubleRequests.filter((x) => String(x.userId) !== String(to));
 }
 
-/** POST /roster/swaps/:id/approve: duyệt → đổi người ở 2 ca (nhường ca: thay người ở 1 ca). */
-export async function approveSwap(id, { note }, { actor, requestId }, now = new Date()) {
-  const swap = await findReview(id, actor, now);
+/** Đổi người ở 2 ca (nhường ca: thay người ở 1 ca) + đóng yêu cầu, trong 1 transaction. Kiểm tra lại lịch lúc đổi. */
+async function applySwap(swap, extra, { actorId, action, requestId }, now) {
   const pair = { ...swap, requesterShiftId: swap.requesterShift.shiftId, targetShiftId: swap.targetShift?.shiftId };
   await mongoose.connection.transaction(async (session) => {
     const claimed = await ShiftSwap.updateOne(
-      { _id: swap._id, status: 'WAITING_MANAGER', deadlineAt: { $gt: now } },
-      close('APPROVED', { reviewedBy: actor.id, reviewedAt: now, reviewNote: note || null }),
+      { _id: swap._id, status: swap.status, deadlineAt: { $gt: now } },
+      close('APPROVED', extra),
       { session },
     );
     if (!claimed.modifiedCount) throw new AppError('INVALID_STATE', 'Yêu cầu đã được xử lý', [{ reason: 'ALREADY_REVIEWED' }]);
@@ -320,21 +375,33 @@ export async function approveSwap(id, { note }, { actor, requestId }, now = new 
     if (sb) await sb.save({ session });
     await AuditLog.create(
       [{
-        actorId: actor.id, action: 'ROSTER_SWAP_APPROVE', entityType: 'ShiftSwap', entityId: swap._id,
+        actorId, action, entityType: 'ShiftSwap', entityId: swap._id,
         before: { [String(sa._id)]: String(swap.requesterId), ...(sb ? { [String(sb._id)]: String(swap.targetId) } : {}) },
         after: { [String(sa._id)]: String(swap.targetId), ...(sb ? { [String(sb._id)]: String(swap.requesterId) } : {}) }, requestId: requestId ?? null,
       }],
       { session },
     );
   });
+}
+
+/** Báo cả hai sau khi lịch đã đổi. how: "được duyệt" (quản lý) / "xong" (lịch chưa chốt, hai người tự đổi). */
+async function tellDone(swap, how, note) {
   const extra = note ? ` Ghi chú: ${note}` : '';
+  const title = `${Word(swap)} đã ${how}`;
   if (isGive(swap)) {
-    await tell(swap.requesterId, swap, 'Nhường ca đã được duyệt', `${await nameOfUser(swap.targetId)} làm thay bạn. Bạn không còn làm ${label(swap.requesterShift)}.${extra}`);
-    await tell(swap.targetId, swap, 'Nhường ca đã được duyệt', `Bạn có thêm ca: ${label(swap.requesterShift)}. Xem trong Lịch làm việc.${extra}`);
+    await tell(swap.requesterId, swap, title, `${await nameOfUser(swap.targetId)} làm thay bạn. Bạn không còn làm ${label(swap.requesterShift)}.${extra}`);
+    await tell(swap.targetId, swap, title, `Bạn có thêm ca: ${label(swap.requesterShift)}. Xem trong Lịch làm việc.${extra}`);
   } else {
-    await tell(swap.requesterId, swap, 'Đổi ca đã được duyệt', `Ca mới của bạn: ${label(swap.targetShift)}. Bạn không còn làm ${label(swap.requesterShift)}.${extra}`);
-    await tell(swap.targetId, swap, 'Đổi ca đã được duyệt', `Ca mới của bạn: ${label(swap.requesterShift)}. Bạn không còn làm ${label(swap.targetShift)}.${extra}`);
+    await tell(swap.requesterId, swap, title, `Ca mới của bạn: ${label(swap.targetShift)}. Bạn không còn làm ${label(swap.requesterShift)}.${extra}`);
+    await tell(swap.targetId, swap, title, `Ca mới của bạn: ${label(swap.requesterShift)}. Bạn không còn làm ${label(swap.targetShift)}.${extra}`);
   }
+}
+
+/** POST /roster/swaps/:id/approve: quản lý / chủ quán duyệt → lịch đổi. */
+export async function approveSwap(id, { note }, { actor, requestId }, now = new Date()) {
+  const swap = await findReview(id, actor, now);
+  await applySwap(swap, { reviewedBy: actor.id, reviewedAt: now, reviewNote: note || null }, { actorId: actor.id, action: 'ROSTER_SWAP_APPROVE', requestId: requestId ?? null }, now);
+  await tellDone(swap, 'được duyệt', note);
   await dropStale(swap);
   changed();
   return listSwapReviews(actor, now);
@@ -350,7 +417,7 @@ async function dropStale(swap) {
   for (const r of rows) {
     const res = await ShiftSwap.updateOne({ _id: r._id, open: true }, close('CANCELLED', { reviewNote: 'Lịch đã thay đổi do một lượt đổi ca khác' }));
     if (!res.modifiedCount) continue;
-    for (const u of [r.requesterId, r.targetId]) await tell(u, r, 'Yêu cầu đổi ca đã huỷ', 'Lịch đã thay đổi do một lượt đổi ca khác vừa được duyệt. Xem lại trong Lịch làm việc.');
+    for (const u of [r.requesterId, r.targetId]) await tell(u, r, 'Yêu cầu đổi ca đã huỷ', 'Lịch đã thay đổi do một lượt đổi ca khác vừa xong. Xem lại trong Lịch làm việc.');
   }
 }
 

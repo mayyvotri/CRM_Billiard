@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { Shift } from '../../src/models/Shift.js';
 import { ShiftSwap } from '../../src/models/ShiftSwap.js';
+import { mondayOf } from '../../src/services/roster.service.js';
 import { swapDeadlines } from '../../src/services/shiftSwap.service.js';
 import { DAY, DEMO_PREFIX, HOUR, UPSERT } from './_helpers.js';
 import { staffIdsOf } from './users.seed.js';
@@ -47,17 +48,18 @@ export default {
     const put = (n, requesterId, targetId, a, b, o) =>
       ShiftSwap.findOneAndUpdate(
         { _id: SWAP_IDS[n] },
-        { $set: { requesterId, targetId, requesterShift: a, targetShift: b, deadlineAt: swapDeadlines(a.startAt, (b ?? a).startAt).deadlineAt, acceptedAt: null, reviewedBy: null, reviewedAt: null, reviewNote: null, reason: null, ...o } },
+        { $set: { requesterId, targetId, requesterShift: a, targetShift: b, deadlineAt: swapDeadlines(a.startAt, (b ?? a).startAt).deadlineAt, quotaWeek: null, acceptedAt: null, reviewedBy: null, reviewedAt: null, reviewNote: null, reason: null, ...o } },
         UPSERT,
       );
+    const weekOf = (days) => mondayOf(new Date(startAt(days).getTime() + VN).toISOString().slice(0, 10)); // lượt cần quản lý duyệt = lịch tuần đó đã chốt
     await put(0, id.an, id.huy, snap(SHIFT_IDS[0], 4), snap(SHIFT_IDS[1], 5), { status: 'WAITING_TARGET', open: true, reason: 'Có lịch khám bệnh' });
-    await put(1, id.huy, id.an, snap(SHIFT_IDS[2], 6), snap(SHIFT_IDS[3], 7), { status: 'WAITING_MANAGER', open: true, acceptedAt: new Date(now), reason: 'Về quê' });
+    await put(1, id.huy, id.an, snap(SHIFT_IDS[2], 6), snap(SHIFT_IDS[3], 7), { status: 'WAITING_MANAGER', open: true, acceptedAt: new Date(now), reason: 'Về quê', quotaWeek: weekOf(6) });
     await put(7, id.an, id.huy, snap(SHIFT_IDS[4], 8), null, { status: 'WAITING_TARGET', open: true, reason: 'Bận việc gia đình' });
     for (const [i, status] of HISTORY.entries()) {
       const reviewed = status === 'APPROVED' || status === 'REJECTED';
       const at = new Date(startAt(-10 - i).getTime() - 2 * DAY);
       await put(i + 2, id.huy, id.an, snap(oid(50 + i * 2), -10 - i), snap(oid(51 + i * 2), -9 - i), {
-        status, open: false, createdAt: at, acceptedAt: reviewed || status === 'EXPIRED' ? at : null,
+        status, open: false, createdAt: at, quotaWeek: weekOf(-10 - i), acceptedAt: reviewed || status === 'EXPIRED' ? at : null,
         reviewedBy: reviewed ? id.thinh : null, reviewedAt: reviewed ? at : null, reviewNote: status === 'REJECTED' ? 'Hôm đó cần đủ người quen việc' : null,
       });
     }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { acceptSwap, approveDouble, approveSwap, cancelSwap, createSwap, declineSwap, getDoubleRequests, getMySwaps, getSwapOptions, getSwapReviews, rejectDouble, rejectSwap } from '../../api/roster'
-import type { DoubleRequest, ShiftSwap as Swap, SwapPerson, SwapShift, SwapStatus } from '../../api/roster'
+import type { DoubleRequest, ShiftSwap as Swap, SwapMine, SwapPerson, SwapShift, SwapStatus } from '../../api/roster'
 import { Icon } from '../../components/Icon'
 import { useAction } from '../../hooks/useAction'
 import { useLoad } from '../../hooks/useLoad'
@@ -12,7 +12,8 @@ import { dayMonth, fmtRange, weekdayOf } from './workFormat'
 
 // Đổi ca giữa 2 nhân viên (26/12/2026):
 // - SwapArea (nhân viên, trong màn Lịch làm việc; 29/12/2026 bỏ màn "Đổi ca" riêng): 2 nút ngay trong ô ca của mình:
-//   "Đổi ca" → chọn ca của đồng nghiệp, "Nhường ca" (chỉ chọn người làm thay, không nhận lại ca) → người đó đồng ý → quản lý duyệt → lịch mới đổi.
+//   "Đổi ca" → chọn ca của đồng nghiệp, "Nhường ca" (chỉ chọn người làm thay, không nhận lại ca) → người đó đồng ý → lịch đổi.
+//   Lịch tuần chưa chốt: đồng ý là đổi luôn. Đã chốt (01/01/2027): còn phải chờ quản lý duyệt, mỗi người 2 lượt mỗi tuần.
 // - SwapReview: khối "Duyệt đổi ca" cho quản lý / chủ quán (Dashboard quản lý, Quản lý chấm công, Xếp lịch tuần).
 // - DoubleReview: khối "Duyệt làm 2 ca trong ngày" (27/12/2026), hiện cùng chỗ với SwapReview.
 // Hai khối duyệt: mỗi yêu cầu 1 card nhỏ, bấm vào mở chi tiết + nút duyệt (30/12/2026).
@@ -72,7 +73,7 @@ const myShiftOf = (s: Swap) => (s.myRole === 'REQUESTER' ? s.requesterShift : s.
 export function SwapArea({ onLogout, onChanged, children }: { onLogout: () => void; onChanged: () => void; children: (action: (shiftId: string) => ReactNode) => ReactNode }) {
   const options = useLoad('swapOptions', (s) => getSwapOptions(undefined, s), onLogout)
   const swaps = useLoad('mySwaps', getMySwaps, onLogout)
-  const [picking, setPicking] = useState<{ shift: SwapShift; giving: boolean } | null>(null) // giving: bấm "Nhường ca"
+  const [picking, setPicking] = useState<{ shift: SwapMine; giving: boolean } | null>(null) // giving: bấm "Nhường ca"
   const [notice, setNotice] = useState<string | null>(null)
   const reload = () => {
     options.reload()
@@ -91,6 +92,7 @@ export function SwapArea({ onLogout, onChanged, children }: { onLogout: () => vo
     if (open.some((s) => myShiftOf(s)?.id === shiftId)) return <span className="mt-1 text-caption font-semibold text-on-surface">Đang chờ {open.some((s) => myShiftOf(s)?.id === shiftId && !s.targetShift) ? 'nhường ca' : 'đổi ca'}</span>
     const s = options.data?.mine.find((x) => x.id === shiftId)
     if (!s) return null
+    if (s.left === 0) return <span className="mt-1 text-caption text-on-surface-variant">Hết lượt đổi ca tuần này</span>
     return (
       <span className="mt-1.5 flex flex-col gap-1">
         <button type="button" onClick={() => setPicking({ shift: s, giving: false })} aria-label={`Đổi ${s.name} ${dayOf(s.startAt)}`} className={`${cellBtn} bg-primary-container text-on-primary hover:bg-primary`}>
@@ -126,7 +128,7 @@ export function SwapArea({ onLogout, onChanged, children }: { onLogout: () => vo
           </ul>
         </details>
       )}
-      {picking && <PickSwap {...picking} onClose={() => setPicking(null)} onSent={(name) => done(`Đã gửi cho ${name}. Trong lúc chờ, lịch của bạn vẫn như cũ.`)} onLogout={onLogout} />}
+      {picking && <PickSwap {...picking} perWeek={options.data?.perWeek ?? 2} onClose={() => setPicking(null)} onSent={(name) => done(`Đã gửi cho ${name}. Trong lúc chờ, lịch của bạn vẫn như cũ.`)} onLogout={onLogout} />}
     </div>
   )
 }
@@ -160,13 +162,13 @@ function MySwapRow({ s, onDone, onLogout }: { s: Swap; onDone: (text: string) =>
       </div>
       {s.reason && <p className="text-caption text-on-surface">Lý do: {s.reason}</p>}
       {s.reviewNote && <p className="text-caption text-on-surface">Ghi chú: {s.reviewNote}</p>}
-      {open && <p className="text-caption text-on-surface-variant">Quản lý cần duyệt trước {deadline(s.deadlineAt)}</p>}
+      {open && <p className="text-caption text-on-surface-variant">{s.needsManager === false ? `${sent ? other : 'Bạn'} cần trả lời trước ${deadline(s.deadlineAt)}. Đồng ý là lịch đổi luôn.` : `Quản lý cần duyệt trước ${deadline(s.deadlineAt)}`}</p>}
       <Banner msg={error} />
       {open && (
         <div className="flex flex-wrap gap-space-xs">
           {!sent && s.status === 'WAITING_TARGET' && (
             <>
-              <button type="button" disabled={busy} onClick={() => void run(() => acceptSwap(s.id), () => onDone(`Đã đồng ý ${giving ? 'nhận ca' : 'đổi ca'}. Chờ quản lý duyệt, trong lúc chờ lịch vẫn như cũ.`))} className={primary}>
+              <button type="button" disabled={busy} onClick={() => void run(() => acceptSwap(s.id), (list) => onDone(`Đã đồng ý ${giving ? 'nhận ca' : 'đổi ca'}. ${list.find((x) => x.id === s.id)?.status === 'APPROVED' ? 'Lịch của bạn đã đổi.' : 'Chờ quản lý duyệt, trong lúc chờ lịch vẫn như cũ.'}`))} className={primary}>
                 <Icon name="check" size={16} /> {giving ? 'Đồng ý nhận ca' : 'Đồng ý'}
               </button>
               <button type="button" disabled={busy} onClick={() => void run(() => declineSwap(s.id), () => onDone(`Đã báo ${other} là bạn không ${giving ? 'nhận ca' : 'đổi ca'}.`))} className={plain}>
@@ -186,15 +188,16 @@ function MySwapRow({ s, onDone, onLogout }: { s: Swap; onDone: (text: string) =>
 }
 
 // giving = false: đổi lấy ca khác · true: nhường hẳn ca
-function PickSwap({ shift, giving, onClose, onSent, onLogout }: { shift: SwapShift; giving: boolean; onClose: () => void; onSent: (name: string) => void; onLogout: () => void }) {
+function PickSwap({ shift, giving, perWeek, onClose, onSent, onLogout }: { shift: SwapMine; giving: boolean; perWeek: number; onClose: () => void; onSent: (name: string) => void; onLogout: () => void }) {
   const { data, error: loadError } = useLoad(`swap-${shift.id}`, (s) => getSwapOptions(shift.id, s), onLogout)
   const [picked, setPicked] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   const { busy, error, setError, run } = useAction(onLogout)
-  const choices: { key: string; user: SwapPerson; shift?: SwapShift; sameDay?: boolean }[] = giving
+  const choices: { key: string; user: SwapPerson; shift?: SwapShift; sameDay?: boolean; needsManager?: boolean }[] = giving
     ? (data?.receivers ?? []).map((r) => ({ key: r.user.id, ...r }))
     : (data?.candidates ?? []).map((c) => ({ key: `${c.user.id}-${c.shift.id}`, ...c }))
   const choice = choices.find((c) => c.key === picked)
+  const free = shift.left === null // lịch tuần chưa chốt
   return (
     <Modal
       title={giving ? 'Nhường ca' : 'Đổi ca'}
@@ -220,7 +223,11 @@ function PickSwap({ shift, giving, onClose, onSent, onLogout }: { shift: SwapShi
       }
     >
       <p className="text-body-sm text-on-surface">{giving ? 'Chọn người làm thay. Bạn nghỉ ca này và không nhận lại ca nào.' : 'Chọn ca của đồng nghiệp để hai người đổi cho nhau.'}</p>
-      <p role="note" className="text-caption text-on-surface-variant">Gửi chậm nhất là ngày hôm trước. Đồng nghiệp đồng ý, rồi quản lý duyệt trước giờ vào ca ít nhất 9 tiếng thì lịch mới đổi. Chưa được duyệt thì đi làm theo lịch cũ.</p>
+      <p role="note" className="text-caption text-on-surface-variant">
+        {free
+          ? 'Lịch tuần này chưa chốt: đồng nghiệp đồng ý là lịch đổi luôn. Gửi chậm nhất là ngày hôm trước.'
+          : `Lịch tuần đã chốt: đồng nghiệp đồng ý, rồi quản lý duyệt trước giờ vào ca ít nhất 9 tiếng thì lịch mới đổi. Chưa được duyệt thì đi làm theo lịch cũ.${shift.left === undefined ? '' : ` Bạn còn ${shift.left}/${perWeek} lượt đổi hoặc nhường trong tuần.`}`}
+      </p>
       <Banner msg={error ?? loadError} />
       {!data && !loadError && <p className="text-body-sm text-on-surface-variant">Đang tải…</p>}
       {data && !choices.length && <p className="text-body-sm text-on-surface-variant">{giving ? 'Không có ai nhận được ca này: mọi người đều có ca trùng giờ.' : 'Không có ca nào của đồng nghiệp đổi được với ca này (trùng giờ hoặc quá hạn). Bạn có thể dùng nút Nhường ca.'}</p>}
@@ -235,7 +242,8 @@ function PickSwap({ shift, giving, onClose, onSent, onLogout }: { shift: SwapShi
                   <span>
                     <span className="block text-body-sm font-bold text-on-surface">{nameOf(c.user)}</span>
                     {c.shift && <ShiftText s={c.shift} />}
-                    {c.sameDay && <span className="block text-caption text-on-surface-variant">Đã có ca khác hôm đó, nhận thêm là làm 2 ca</span>}
+                    {c.sameDay && <span className="block text-caption text-on-surface-variant">Đã có ca khác hôm đó, nhận thêm là làm 2 ca{free && ', cần quản lý duyệt'}</span>}
+                    {free && c.needsManager && <span className="block text-caption text-on-surface-variant">Lượt này cần quản lý duyệt</span>}
                   </span>
                 </label>
               </li>

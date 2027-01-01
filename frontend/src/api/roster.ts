@@ -145,9 +145,12 @@ export type ShiftSwap = {
   requesterShift: SwapShift // ca của người gửi
   targetShift: SwapShift | null // null = nhường ca (người kia làm thay, không đưa lại ca nào)
   myRole: 'REQUESTER' | 'TARGET' | null
+  needsManager?: boolean // đang chờ: người kia đồng ý rồi còn phải chờ quản lý duyệt (lịch tuần đã chốt, hoặc thành 2 ca trong ngày)
   doubles?: { user: SwapPerson; date: string }[] // (danh sách chờ duyệt) đổi xong ai sẽ làm 2 ca trong ngày nào
 }
-export type SwapOptions = { mine: (SwapShift & { waiting: boolean })[]; candidates: { user: SwapPerson; shift: SwapShift }[]; receivers: { user: SwapPerson; sameDay: boolean }[] } // receivers: người nhường được, sameDay = đã có ca khác hôm đó
+/** left: số lượt đổi / nhường còn lại trong tuần đã chốt lịch; null = tuần chưa chốt, đổi tự do */
+export type SwapMine = SwapShift & { waiting: boolean; left?: number | null }
+export type SwapOptions = { perWeek?: number; mine: SwapMine[]; candidates: { user: SwapPerson; shift: SwapShift; needsManager?: boolean }[]; receivers: { user: SwapPerson; sameDay: boolean }[] } // receivers: người nhường được, sameDay = đã có ca khác hôm đó
 const swapPost = async (path: string, body?: unknown) => (await apiRequest<ShiftSwap[]>(`/roster/swaps${path}`, { method: 'POST', body })).body.data
 
 export async function getMySwaps(signal?: AbortSignal) {

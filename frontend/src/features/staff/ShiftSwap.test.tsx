@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -134,6 +134,37 @@ describe('Đổi ca trong Lịch làm việc', () => {
     expect(await screen.findByText(/Đã đồng ý đổi ca/)).toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('listitem', { name: 'Đổi ca với Võ Phát' })).toHaveTextContent('Chờ quản lý duyệt'))
     expect(screen.queryByRole('button', { name: 'Đồng ý' })).not.toBeInTheDocument()
+  })
+
+  it('lịch chưa chốt: báo đổi luôn khi đồng nghiệp đồng ý; đồng ý xong báo lịch đã đổi', async () => {
+    list = [swap({ needsManager: false })]
+    server.use(
+      http.get('/api/v1/roster/swaps/options', () => ok({ perWeek: 2, mine: [{ ...A, id: 's0', startAt: '2026-12-29T01:00:00.000Z', endAt: '2026-12-29T09:00:00.000Z', waiting: false, left: null }], candidates: [{ user: { id: 'u2', fullName: 'Võ Phát' }, shift: B, needsManager: true }], receivers: [] })),
+      http.post('/api/v1/roster/swaps/w1/accept', () => ((list = [swap({ status: 'APPROVED', needsManager: false })]), ok(list))),
+    )
+    const user = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Đổi Ca sáng Thứ 3 29/12' }))
+    const dlg = screen.getByRole('dialog', { name: 'Đổi ca' })
+    expect(within(dlg).getByRole('note')).toHaveTextContent('chưa chốt: đồng nghiệp đồng ý là lịch đổi luôn')
+    expect(await within(dlg).findByText('Lượt này cần quản lý duyệt')).toBeInTheDocument()
+    await user.click(within(dlg).getByRole('button', { name: 'Đóng' }))
+    const row = screen.getByRole('listitem', { name: 'Đổi ca với Võ Phát' })
+    expect(row).toHaveTextContent('Bạn cần trả lời trước 23:00 29/12. Đồng ý là lịch đổi luôn.')
+    await user.click(within(row).getByRole('button', { name: 'Đồng ý' }))
+    expect(await screen.findByText('Đã đồng ý đổi ca. Lịch của bạn đã đổi.')).toBeInTheDocument()
+  })
+
+  it('lịch đã chốt: ghi số lượt còn lại; hết lượt thì không còn nút', async () => {
+    let left = 1
+    server.use(http.get('/api/v1/roster/swaps/options', () => ok({ perWeek: 2, mine: [{ ...A, waiting: false, left }], candidates: [], receivers: [] })))
+    const user = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Nhường Ca sáng Thứ 4 30/12' }))
+    expect(screen.getByRole('note')).toHaveTextContent('Bạn còn 1/2 lượt')
+    cleanup()
+    left = 0
+    renderPage()
+    expect(await screen.findByText('Hết lượt đổi ca tuần này')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Nhường Ca sáng/ })).not.toBeInTheDocument()
   })
 
   it('quá hạn → ghi rõ lịch giữ nguyên, không còn nút', async () => {
