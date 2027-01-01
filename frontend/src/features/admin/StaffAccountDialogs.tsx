@@ -21,7 +21,7 @@ import { Icon } from '../../components/Icon'
 import { EMAIL_RE, isVnPhone } from '../../utils/validators'
 import { mmss } from '../../utils/stitch'
 import { fmtPhone, fmtRelative, fmtDate, fmtTime } from '../customer/format'
-import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
+import { Avatar, Banner, CancelBtn, FieldError, Modal } from './adminUi'
 import { genericError, parseWage, wageFormOf } from './adminUiUtils'
 import type { WageForm } from './adminUiUtils'
 import { WageFields } from './PayrollTable'
@@ -235,9 +235,13 @@ export function StaffDrawer({ mode, onClose, onSaved, limited = false }: { mode:
       >
         <div className="flex items-center justify-between bg-surface-container-low px-space-lg py-space-md">
           <div className="flex items-center gap-space-sm">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-container text-on-primary shadow-sm">
-              <Icon name={editing ? 'manage_accounts' : 'person_add'} size={22} />
-            </div>
+            {editing ? (
+              <Avatar id={editing.id} name={editing.fullName} size={40} />
+            ) : (
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-container text-on-primary shadow-sm">
+                <Icon name="person_add" size={22} />
+              </div>
+            )}
             <div>
               <h2 className="text-headline-sm font-bold text-on-surface">{title}</h2>
               <p className="text-caption text-on-surface-variant">Cấp tài khoản đăng nhập máy POS &amp; cổng quản trị</p>
@@ -523,6 +527,7 @@ export function LockDialog({ user, onClose, onDone }: { user: StaffUser; onClose
     <Modal
       title="Khóa Tài Khoản Nhân Viên"
       subtitle={`${user.fullName} (Mã NV: #${user.employeeCode ?? '—'} - ${user.templateLabel})`}
+      people={[user]}
       icon="lock_person"
       iconCls="bg-error-container text-error"
       onClose={onClose}
@@ -613,6 +618,7 @@ export function UnlockDialog({ user, onClose, onDone }: { user: StaffUser; onClo
     <Modal
       title="Mở khóa tài khoản"
       subtitle={`${user.fullName} (#${user.employeeCode ?? '—'})`}
+      people={[user]}
       icon="lock_open"
       iconCls="bg-primary-container/10 text-primary-container"
       onClose={onClose}
@@ -668,6 +674,7 @@ export function ResetPasswordDialog({
     <Modal
       title="Cấp mật khẩu tạm mới"
       subtitle={`${user.fullName} (#${user.employeeCode ?? '—'})`}
+      people={[user]}
       icon="key"
       iconCls="bg-secondary-container/30 text-on-secondary-container"
       onClose={onClose}
@@ -737,6 +744,7 @@ function LoginCodeDialog({ user, tempPassword, title, onClose }: TempPasswordPro
     <Modal
       title={title}
       subtitle={`${user.fullName} · Mã NV #${user.employeeCode ?? '—'}`}
+      people={[user]}
       icon="qr_code_2"
       iconCls="bg-primary-container text-on-primary"
       onClose={onClose}
@@ -793,6 +801,7 @@ function OwnerTempPasswordDialog({ user, tempPassword, credentialsSent, title, o
     <Modal
       title={title}
       subtitle={`${user.fullName} · Mã NV #${user.employeeCode ?? '—'}`}
+      people={[user]}
       icon="verified_user"
       iconCls="bg-primary-container text-on-primary"
       onClose={onClose}
@@ -850,6 +859,7 @@ export function SessionsDialog({ user, onClose }: { user: StaffUser; onClose: ()
       wide
       title="Nhật ký truy cập"
       subtitle={`${user.fullName} · ${user.email ?? user.phone ?? ''}`}
+      people={[user]}
       icon="history"
       iconCls="bg-surface-container text-primary-container"
       onClose={onClose}

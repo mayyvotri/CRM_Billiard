@@ -192,7 +192,7 @@ async function finesOf(userIds, month) {
   for (const r of rows) {
     const key = String(r.userId);
     if (!out.has(key)) out.set(key, []);
-    out.get(key).push({ id: String(r._id), kind: 'FINE', date: r.date, amount: r.amount, reason: r.reason, by: nameOf.get(String(r.createdBy)) ?? null });
+    out.get(key).push({ id: String(r._id), kind: 'FINE', date: r.date, amount: r.amount, reason: r.reason, byId: String(r.createdBy), by: nameOf.get(String(r.createdBy)) ?? null });
   }
   return out;
 }

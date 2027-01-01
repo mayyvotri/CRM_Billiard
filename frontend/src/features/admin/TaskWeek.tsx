@@ -8,7 +8,7 @@ import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { Pill, TaskSummary } from '../staff/taskUi'
 import { addDays, areaText, dayMonth, fmtVnd, shortText, weekdayOf } from '../staff/workFormat'
-import { Avatar, Banner, CancelBtn, Modal } from './adminUi'
+import { Avatar, Banner, CancelBtn, Modal, Who } from './adminUi'
 
 // Lịch tuần nhiệm vụ (tab đầu của Quản lý nhiệm vụ): 3 ca × 7 ngày (31/12/2026). Mỗi ô có:
 // - Mặc định: ngày nào cũng làm, gắn sẵn vào ca + khu vực; ai đứng khu đó thì tự có việc. Ngày chưa tới chỉ xem trước theo lịch làm.
@@ -386,8 +386,8 @@ function stateOf(t: WeekTask, week: { today: string; shifts: { id: string; start
 function notDone(t: WeekTask) {
   const on = (date: string) => (date === t.place.date ? '' : ` ${dayMonth(date)}`)
   const list = [
-    ...t.misses.map((x) => ({ key: `${x.id}-${x.shiftDate}-${x.shiftName}`, name: x.fullName ?? 'Nhân viên', note: `${x.state === 'EXCUSED' ? 'được bỏ qua' : 'chưa làm'}${on(x.shiftDate)}` })),
-    ...(t.dropped ?? []).map((x) => ({ key: `${x.id}-${x.shiftDate}-${x.shiftName}-d`, name: x.fullName ?? 'Nhân viên', note: `không vào ca${on(x.shiftDate)}` })),
+    ...t.misses.map((x) => ({ key: `${x.id}-${x.shiftDate}-${x.shiftName}`, id: x.id, name: x.fullName ?? 'Nhân viên', note: `${x.state === 'EXCUSED' ? 'được bỏ qua' : 'chưa làm'}${on(x.shiftDate)}` })),
+    ...(t.dropped ?? []).map((x) => ({ key: `${x.id}-${x.shiftDate}-${x.shiftName}-d`, id: x.id, name: x.fullName ?? 'Nhân viên', note: `không vào ca${on(x.shiftDate)}` })),
   ]
   return [...new Map(list.map((x) => [x.key, x])).values()]
 }
@@ -407,7 +407,7 @@ function TaskCard({ t, state, onOpen, drag }: { t: WeekTask; state: StateKey; on
     <button type="button" {...drag} data-state={state} onClick={onOpen} className={`w-full rounded-lg border-l-4 px-2 py-1.5 text-left ${s.box} ${drag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}`}>
       <span className="block text-body-sm font-bold break-words text-on-surface">{t.name}</span>
       {t.positions.length > 0 && <span className="block text-caption text-on-surface">{areaText(t)}</span>}
-      {t.takers.length > 0 && <span className="block text-caption break-words text-on-surface">{t.takers.map((x) => x.fullName ?? 'Nhân viên').join(', ')}</span>}
+      {t.takers.length > 0 && <span className="mt-0.5 flex flex-wrap gap-x-space-sm gap-y-0.5 text-caption text-on-surface">{t.takers.map((x) => <Who key={x.id} id={x.id} name={x.fullName} />)}</span>}
       <span className={`mt-0.5 flex items-center gap-1 text-caption font-bold ${s.ink}`}>
         <Icon name={s.icon} size={16} /> {text}
       </span>
@@ -415,7 +415,7 @@ function TaskCard({ t, state, onOpen, drag }: { t: WeekTask; state: StateKey; on
         <span className="mt-1 block space-y-0.5 rounded-md bg-red-500/30 px-1.5 py-1">
           {undone.map((x) => (
             <span key={x.key} className="flex items-start gap-1 text-caption text-on-surface">
-              <Icon name="person_off" size={16} className="shrink-0 text-red-200" />
+              <Avatar id={x.id} name={x.name} size={20} />
               <span className="min-w-0 break-words">
                 <b>{x.name}</b> {x.note}
               </span>
@@ -441,17 +441,18 @@ function TaskDetail({ t, onAssign, onMove, onDone, onLogout }: { t: WeekTask; on
   return (
     <div className="space-y-space-md">
       <TaskSummary t={t} showPeople={false} />
-      {t.preview && <p className="text-body-sm text-on-surface">Việc mặc định, gắn theo lịch làm của ngày này{t.takers.length > 0 && `: ${t.takers.map((x) => x.fullName ?? 'Nhân viên').join(', ')}`}. Đổi lịch thì người làm đổi theo.</p>}
+      {t.preview && <p className="text-body-sm text-on-surface">Việc mặc định, gắn theo lịch làm của ngày này. Đổi lịch thì người làm đổi theo.</p>}
+      {t.preview && t.takers.length > 0 && <p className="flex flex-wrap gap-space-sm text-body-sm text-on-surface">{t.takers.map((x) => <Who key={x.id} id={x.id} name={x.fullName} size={24} />)}</p>}
       {t.short && <p className="rounded-xl bg-orange-500/20 px-space-md py-2 text-body-sm text-on-surface">{shortText(t)}.{(t.mandatory || t.status !== 'OPEN') && ' Người có mặt vẫn làm và báo xong được.'}</p>}
       {t.nobody && <p className="rounded-xl bg-orange-500/20 px-space-md py-2 text-body-sm text-on-surface">{t.planned ? 'Người được giao không còn làm ca này, hãy giao cho người khác.' : `Ca này chưa có ai trong lịch làm${t.positions.length ? ` đứng ${areaText(t)}` : ''}. Xếp người vào thì việc tự gắn cho người đó.`}</p>}
       {t.misses.map((x) => (
         <p key={`${x.id}-${x.shiftDate}`} className="text-caption text-on-surface">
-          {x.fullName ?? 'Nhân viên'} {x.state === 'EXCUSED' ? 'được bỏ qua' : 'chưa làm'} ({x.shiftName} {dayMonth(x.shiftDate)})
+          <Who id={x.id} name={x.fullName} /> {x.state === 'EXCUSED' ? 'được bỏ qua' : 'chưa làm'} ({x.shiftName} {dayMonth(x.shiftDate)})
         </p>
       ))}
       {t.dropped?.map((x) => (
         <p key={`${x.id}-${x.shiftDate}-d`} className="text-caption text-on-surface">
-          {x.fullName ?? 'Nhân viên'} không vào ca, không tính vào chỉ tiêu ({x.shiftName} {dayMonth(x.shiftDate)})
+          <Who id={x.id} name={x.fullName} /> không vào ca, không tính vào chỉ tiêu ({x.shiftName} {dayMonth(x.shiftDate)})
         </p>
       ))}
       <Banner msg={error} />

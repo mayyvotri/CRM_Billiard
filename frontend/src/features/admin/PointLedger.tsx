@@ -10,7 +10,7 @@ import { Icon } from '../../components/Icon'
 import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, fmtDate, fmtPoints, txMeta } from '../customer/format'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Photo } from './adminUi'
+import { Avatar, Photo } from './adminUi'
 
 // Màn M21 "Nhật ký giao dịch điểm thưởng" (Stitch abff268544c944248955557b8098eef0), UC-29 phía quản trị + UC-57.
 // Sổ cái chỉ thêm: không có nút sửa / xoá giao dịch (TC-M21-09).
@@ -628,6 +628,7 @@ function Row({ t, onOpenCustomer }: { t: LedgerItem; onOpenCustomer: (id: string
       <td className="max-w-[280px] px-4 py-3">
         <div className="flex items-center gap-1.5 text-body-sm text-on-surface">
           {t.actor.type === 'BOSS' && <span className="rounded bg-secondary-container px-1.5 py-0.5 text-[10px] font-bold text-on-secondary-fixed">BOSS</span>}
+          {t.actor.id && <Avatar id={t.actor.id} name={t.actor.name} size={24} />}
           <span className="font-medium">{t.actor.name ?? ACTOR_LABEL[t.actor.type]}</span>
           {t.actor.name && t.actor.type !== 'BOSS' && <span className="text-caption text-on-surface-variant">({ACTOR_LABEL[t.actor.type]})</span>}
         </div>

@@ -594,7 +594,7 @@ export async function getWeekBoard(actor, { weekStart } = {}, now = new Date()) 
     signupStatus: state?.status ?? (week < states[0].weekStart ? 'PAST' : 'UPCOMING'),
     planned,
     canSetSignup: planned, // chỉ tuần này + tuần sau mở / khoá đăng ký được
-    published: pub ? { at: iso(pub.publishedAt), by: by?.fullName ?? null, count: pub.count ?? 0 } : null,
+    published: pub ? { at: iso(pub.publishedAt), byId: pub.publishedBy ? String(pub.publishedBy) : null, by: by?.fullName ?? null, count: pub.count ?? 0 } : null,
     days: view.days.map((d) => ({ ...d, shifts: d.shifts.map(({ myPositionId, myRequestPositionId, ...s }) => s) })),
     summary: view.summary,
     templates: await templateRows(),

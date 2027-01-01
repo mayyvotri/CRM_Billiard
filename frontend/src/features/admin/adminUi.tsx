@@ -26,17 +26,46 @@ export function Avatar({ id, name, size = 32, className = '' }: { id: string | n
   const short = (words[0]?.[0] ?? '?') + (words.length > 1 ? (words[words.length - 1][0] ?? '') : '')
   return (
     <span aria-hidden="true" style={{ width: size, height: size, fontSize: size * 0.38 }} className={`inline-flex shrink-0 items-center justify-center rounded-full bg-primary-container leading-none font-bold text-on-primary ${className}`}>
-      <Photo id={id}>{short.toUpperCase()}</Photo>
+      {/* Chữ cái đầu vẽ bằng CSS: không lẫn vào tên khi sao chép */}
+      <Photo id={id}>
+        <span data-short={short.toUpperCase()} className="before:content-[attr(data-short)]" />
+      </Photo>
     </span>
   )
 }
 
+export type Person = { id?: string | null; fullName: string | null }
+
+/** Ảnh nhỏ + tên, đặt được giữa câu chữ */
+export function Who({ id, name, size = 20 }: { id: string | null | undefined; name: string | null | undefined; size?: number }) {
+  return (
+    <span className="inline-flex max-w-full items-center gap-1 align-middle">
+      <Avatar id={id} name={name} size={size} />
+      <span className="min-w-0 break-words">{name ?? 'Nhân viên'}</span>
+    </span>
+  )
+}
+
+/** Ảnh của nhiều người xếp chồng nhau; quá 3 người thì ghi thêm số còn lại */
+export function AvatarStack({ people, size = 32 }: { people: Person[]; size?: number }) {
+  return (
+    <span aria-hidden="true" className="flex shrink-0 items-center -space-x-1.5">
+      {people.slice(0, 3).map((p, i) => (
+        <Avatar key={p.id ?? i} id={p.id} name={p.fullName} size={size} className="ring-2 ring-surface-container-low" />
+      ))}
+      {people.length > 3 && <span className="pl-3 text-caption font-semibold text-on-surface-variant">+{people.length - 3}</span>}
+    </span>
+  )
+}
+
+// people: hộp thoại nói về ai thì hiện ảnh người đó thay cho biểu tượng
 // Khung hộp thoại dùng chung: Esc để đóng, nút X "Đóng hộp thoại"
 export function Modal({
   title,
   subtitle,
   icon,
   iconCls,
+  people,
   onClose,
   children,
   footer,
@@ -47,6 +76,7 @@ export function Modal({
   subtitle?: string
   icon: string
   iconCls: string
+  people?: Person[]
   onClose: () => void
   children: ReactNode
   footer: ReactNode
@@ -71,9 +101,13 @@ export function Modal({
       >
         <div className="flex items-center justify-between border-b border-surface-container pb-3">
           <div className="flex items-center gap-2.5">
-            <div className={`flex h-10 w-10 items-center justify-center rounded-xl shadow-sm ${iconCls}`}>
-              <Icon name={icon} size={22} />
-            </div>
+            {people?.length ? (
+              <AvatarStack people={people} size={40} />
+            ) : (
+              <div className={`flex h-10 w-10 items-center justify-center rounded-xl shadow-sm ${iconCls}`}>
+                <Icon name={icon} size={22} />
+              </div>
+            )}
             <div>
               <h2 className="text-headline-sm leading-tight font-bold text-on-surface">{title}</h2>
               {subtitle && <p className="text-caption text-on-surface-variant">{subtitle}</p>}
@@ -120,13 +154,13 @@ export const CancelBtn = ({ onClose, label = 'Hủy bỏ' }: { onClose: () => vo
 )
 
 // Card gọn cho 1 đơn cần duyệt: tên, vài dòng chung, nhãn. Bấm vào mở chi tiết (nút xử lý nằm trong đó). Dùng trong <ul> lưới
-export function ReviewCard({ personId, name, label, lines, tags, onOpen }: { personId?: string | null; name: string; label: string; lines: ReactNode[]; tags?: ReactNode; onOpen: () => void }) {
+export function ReviewCard({ people, name, label, lines, tags, onOpen }: { people: Person[]; name: string; label: string; lines: ReactNode[]; tags?: ReactNode; onOpen: () => void }) {
   return (
     <li>
       <button type="button" aria-label={label} onClick={onOpen} className="flex h-full w-full cursor-pointer flex-col gap-space-xs rounded-xl bg-surface-container-low p-space-md text-left hover:bg-surface-container-high">
         <span className="flex w-full items-center justify-between gap-space-sm">
           <span className="flex min-w-0 items-center gap-space-sm">
-            {personId && <Avatar id={personId} name={name} />}
+            <AvatarStack people={people} />
             <span className="min-w-0 truncate text-body-sm font-bold text-on-surface">{name}</span>
           </span>
           <Icon name="chevron_right" size={18} className="shrink-0 text-on-surface-variant" />

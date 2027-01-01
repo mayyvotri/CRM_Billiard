@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { addStoreWifi, FLAG_LABEL, getClockStaff, getDayBoard, getStoreWifi, removeStoreWifi, resetAttendanceDevice } from '../../api/attendance'
 import type { ClockStaff, DayRow, StoreWifi, StoreWifiList } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
@@ -10,17 +10,18 @@ import type { Shift } from '../../api/shifts'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { AttendanceReview, ShiftClosings, WalkoutDialog } from '../staff/AttendanceRequests'
+import { AttendanceReview, ReliefNote, ShiftClosings, WalkoutDialog } from '../staff/AttendanceRequests'
 import { PenaltyButton, PenaltyDialog, PenaltyTab } from '../staff/Penalties'
 import { LateDetail, needsAction } from '../staff/LateArrival'
 import { DoubleDetail, SwapDetail } from '../staff/ShiftSwap'
 import WeekGrid from '../staff/WeekGrid'
 import type { GridShift } from '../staff/WeekGrid'
 import { vnDateKey, fmtTime } from '../customer/format'
-import { addDays, DAY_STATUS, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, penaltyLabel, reliefText, vnToIso, weekdayOf } from '../staff/workFormat'
+import { addDays, DAY_STATUS, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, penaltyLabel, vnToIso, weekdayOf } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Avatar, Banner, CancelBtn, FieldError, Modal } from './adminUi'
+import { Avatar, AvatarStack, Banner, CancelBtn, FieldError, Modal, Who } from './adminUi'
+import type { Person } from './adminUi'
 import { genericError, inputCls } from './adminUiUtils'
 
 // Màn "Lịch & Chấm công": xếp ca theo tuần + bảng công theo ngày + duyệt công + máy chấm công.
@@ -108,7 +109,7 @@ export default function ShiftBoard({ user, onLogout, onNavigate }: Props) {
 // Bảng chỉ có các ca của quán (Thiết lập ca), giống Đăng ký lịch. Ca lẻ xếp tay trước đây gộp vào ca gần giờ nhất, ghi rõ giờ riêng.
 // Đơn xin trễ / làm 2 ca / đổi ca nằm ngay trong ô của ca đó (31/12/2026), bấm vào để xem và duyệt.
 type Cell = GridShift & { started: boolean; requests: Request[] }
-type Request = { id: string; todo: boolean; urgent?: boolean; title: string; who: string; note: string; shifts: SwapShift[] }
+type Request = { id: string; todo: boolean; urgent?: boolean; title: string; who: string; people: Person[]; note: ReactNode; shifts: SwapShift[] }
 
 const nameOf = (p: { fullName: string | null }) => p.fullName ?? 'Nhân viên'
 const doubleId = (r: DoubleRequest) => `double:${r.shift.id}:${r.user.id}`
@@ -120,15 +121,17 @@ function toRequests(late: LateReviewItem[], doubles: DoubleRequest[], swaps: Shi
       urgent: r.urgent,
       title: `Xin trễ, đến ${fmtTime(r.arriveAt)}`,
       who: nameOf(r.user),
-      note: r.status === 'PENDING' ? 'Chờ duyệt' : r.cover ? `${nameOf(r.cover)} ở lại` : r.settled ? 'Đã sắp xếp' : 'Cần xếp người',
+      people: [r.user],
+      note: r.status === 'PENDING' ? 'Chờ duyệt' : r.cover ? <><Who id={r.cover.id} name={r.cover.fullName} size={16} /> ở lại</> : r.settled ? 'Đã sắp xếp' : 'Cần xếp người',
       shifts: [r.shift],
     })),
-    ...doubles.map((r) => ({ id: doubleId(r), todo: !r.mine, title: 'Xin làm 2 ca', who: nameOf(r.user), note: r.left === 0 ? 'Vị trí đã đủ người' : 'Chờ duyệt', shifts: [r.shift] })),
+    ...doubles.map((r) => ({ id: doubleId(r), todo: !r.mine, title: 'Xin làm 2 ca', who: nameOf(r.user), people: [r.user], note: r.left === 0 ? 'Vị trí đã đủ người' : 'Chờ duyệt', shifts: [r.shift] })),
     ...swaps.map((s) => ({
       id: `swap:${s.id}`,
       todo: !s.myRole,
       title: s.targetShift ? 'Đổi ca' : 'Nhường ca',
       who: `${nameOf(s.requester)} ${s.targetShift ? '⇄' : '→'} ${nameOf(s.target)}`,
+      people: [s.requester, s.target],
       note: `Duyệt trước ${fmtTime(s.deadlineAt)} ${dayMonth(vnDateKey(s.deadlineAt))}`,
       shifts: s.targetShift ? [s.requesterShift, s.targetShift] : [s.requesterShift], // đổi 2 ca: hiện ở cả 2 ngày
     })),
@@ -187,7 +190,7 @@ function toCells(board: WeekBoard, shifts: Shift[], requests: Request[]) {
 }
 
 type Adding = { date: string; templateId?: string; positionId?: string }
-type Removing = { title: string; text: string; ok: string; fn: () => Promise<unknown> }
+type Removing = { people: Person[]; title: string; text: string; ok: string; fn: () => Promise<unknown> }
 
 function Schedule({ onLogout, onOpenSetup }: { onLogout: () => void; onOpenSetup: () => void }) {
   const [todayKey] = useState(() => vnDateKey(new Date()))
@@ -308,7 +311,10 @@ function Schedule({ onLogout, onOpenSetup }: { onLogout: () => void; onOpenSetup
                       className={`flex w-full cursor-pointer flex-col rounded-lg border-l-4 px-2 py-1.5 text-left hover:opacity-90 ${!r.todo ? 'border-emerald-500 bg-emerald-500/10 text-on-surface' : r.urgent ? 'border-error bg-error-container text-on-error-container' : 'border-tertiary bg-tertiary-fixed text-on-tertiary-fixed-variant'}`}
                     >
                       <span className="text-caption font-bold">{r.title}</span>
-                      <span className="text-body-sm font-semibold break-words">{r.who}</span>
+                      <span className="flex items-center gap-1 text-body-sm font-semibold">
+                        <AvatarStack people={r.people} size={24} />
+                        <span className="min-w-0 break-words">{r.who}</span>
+                      </span>
                       <span className="text-caption">
                         {r.urgent && r.todo && 'Báo gấp · '}
                         {r.note}
@@ -331,7 +337,7 @@ function Schedule({ onLogout, onOpenSetup }: { onLogout: () => void; onOpenSetup
                     <button
                       type="button"
                       aria-label={`Hủy ${extra.shift.name} ${dayMonth(date)} của ${name}`}
-                      onClick={() => setRemoving({ title: 'Hủy ca đã xếp?', ok: 'Hủy ca', text: `${extra.shift.name}, ${when}, ${extra.note} (${extra.shift.staff.map((x) => x.fullName ?? 'Tài khoản đã xoá').join(', ')}). Nhân viên trong ca sẽ không còn thấy ca này trên lịch.`, fn: () => cancelShift(extra.shift.id) })}
+                      onClick={() => setRemoving({ people: extra.shift.staff, title: 'Hủy ca đã xếp?', ok: 'Hủy ca', text: `${extra.shift.name}, ${when}, ${extra.note} (${extra.shift.staff.map((x) => x.fullName ?? 'Tài khoản đã xoá').join(', ')}). Nhân viên trong ca sẽ không còn thấy ca này trên lịch.`, fn: () => cancelShift(extra.shift.id) })}
                       className={removeBtn}
                     >
                       <Icon name="close" size={16} />
@@ -345,7 +351,7 @@ function Schedule({ onLogout, onOpenSetup }: { onLogout: () => void; onOpenSetup
               <button
                 type="button"
                 aria-label={`Bỏ ${name} khỏi ${s.name} ${when}`}
-                onClick={() => setRemoving({ title: 'Bỏ người khỏi ca?', ok: 'Bỏ khỏi ca', text: `Bỏ ${name} khỏi ${slot.positionName} – ${s.name} ${when}? Người này sẽ nhận thông báo.`, fn: () => unassignRosterStaff(s.id, p.id) })}
+                onClick={() => setRemoving({ people: [p], title: 'Bỏ người khỏi ca?', ok: 'Bỏ khỏi ca', text: `Bỏ ${name} khỏi ${slot.positionName} – ${s.name} ${when}? Người này sẽ nhận thông báo.`, fn: () => unassignRosterStaff(s.id, p.id) })}
                 className={`${removeBtn} self-end`}
               >
                 <Icon name="close" size={16} />
@@ -551,6 +557,7 @@ function RemoveDialog({ item, onClose, onDone, onLogout }: DialogProps & { item:
   return (
     <Modal
       title={item.title}
+      people={item.people}
       icon="delete"
       iconCls="bg-error-container text-on-error-container"
       onClose={onClose}
@@ -642,7 +649,7 @@ function DayAttendance({ onLogout }: { onLogout: () => void }) {
                   <td className="px-space-md py-space-sm">
                     {r.shiftName && <p>{[r.shiftName, r.area].filter(Boolean).join(' · ')}</p>}
                     <p className="text-caption text-on-surface-variant">{fmtRange(r.plannedStartAt, r.plannedEndAt)}</p>
-                    {(r.relieves || r.relievedBy) && <p className="text-caption text-on-surface">{reliefText(r)}</p>}
+                    <ReliefNote r={r} />
                   </td>
                   <td className="px-space-md py-space-sm">
                     {r.checkInAt ? fmtTime(r.checkInAt) : '–'}

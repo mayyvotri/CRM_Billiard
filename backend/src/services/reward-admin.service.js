@@ -216,6 +216,7 @@ function toAdminRedemptionDTO(r, viewer, now) {
     createdAt: r.createdAt.toISOString(),
     pickupDeadline: r.pickupDeadline.toISOString(),
     verifiedAt: isoOrNull(r.verifiedAt),
+    verifiedById: r.verifiedBy?._id ? r.verifiedBy._id.toString() : null,
     verifiedByName: r.verifiedBy && r.verifiedBy.fullName ? r.verifiedBy.fullName : null,
     cancelledAt: isoOrNull(r.cancelledAt),
     cancelledByName: r.cancelledBy && r.cancelledBy.fullName ? r.cancelledBy.fullName : null,

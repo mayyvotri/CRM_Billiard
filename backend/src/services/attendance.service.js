@@ -390,7 +390,7 @@ async function reliefOptions(userId, shift, now) {
   const nameOf = new Map(users.map((u) => [String(u._id), u.fullName]));
   const myArea = areaOf(shift._id, userId);
   return rows
-    .map((r) => ({ attendanceId: String(r._id), fullName: nameOf.get(String(r.userId)) ?? null, shiftName: r.shiftName ?? null, area: areaOf(r.shiftId, r.userId), plannedEndAt: iso(r.plannedEndAt) }))
+    .map((r) => ({ attendanceId: String(r._id), userId: String(r.userId), fullName: nameOf.get(String(r.userId)) ?? null, shiftName: r.shiftName ?? null, area: areaOf(r.shiftId, r.userId), plannedEndAt: iso(r.plannedEndAt) }))
     .sort((x, y) => Number(!!myArea && y.area === myArea) - Number(!!myArea && x.area === myArea));
 }
 
@@ -560,6 +560,7 @@ export async function getMyToday(actor, now = new Date()) {
     freeClock: free, // quản lý: không cần có ca
     canCheckIn: free || !!planned, // có ca trong giờ này
     reliefOptions: !free && !current && planned ? await reliefOptions(userId, planned, now) : [], // chọn mình vào thay ai
+    relievedById: current?.relief ? String(current.relief.userId) : null, // để hiện ảnh đại diện
     relievedBy: current?.relief ? ((await User.findById(current.relief.userId, { fullName: 1 }).lean())?.fullName ?? 'Người ca sau') : null,
     // Đơn vào ca đột xuất đang chờ quản lý duyệt
     unscheduled: waiting ? { id: waiting._id.toString(), requestedAt: iso(waiting.requestedCheckInAt) } : null,
@@ -638,7 +639,8 @@ export async function getDayBoard({ date }, now = new Date(), actor = null) {
       area: areaOf(r.shiftId, r.userId),
       canEnd: ['OPEN', 'MISSING_OUT'].includes(r.status) && !!userOf.get(String(r.userId)) && mayEnd(actor, userOf.get(String(r.userId))),
       walkout: r.walkout ? { reason: r.walkout.reason, penalty: r.walkout.penalty ?? null } : null,
-      relievedBy: r.relief ? { fullName: nameOf.get(String(r.relief.userId)) ?? null, at: iso(r.relief.at) } : null,
+      relievedBy: r.relief ? { id: String(r.relief.userId), fullName: nameOf.get(String(r.relief.userId)) ?? null, at: iso(r.relief.at) } : null,
+      relievesId: leavingOf.has(String(r._id)) ? String(leavingOf.get(String(r._id))) : null,
       relieves: leavingOf.has(String(r._id)) ? (nameOf.get(String(leavingOf.get(String(r._id)))) ?? null) : null,
       shiftName: r.shiftName ?? null,
       plannedStartAt: iso(r.plannedStartAt),
@@ -890,6 +892,7 @@ export async function listWalkouts({ month } = {}, actor, now = new Date()) {
   ).lean();
   const userOf = new Map(users.map((u) => [String(u._id), u]));
   const name = (id) => userOf.get(String(id))?.fullName ?? null;
+  const idOf = (id) => (id ? String(id) : null);
   const lock = await payrollLock(m, actor, now);
   const items = rows.map((r) => ({
     id: String(r._id),
@@ -897,6 +900,7 @@ export async function listWalkouts({ month } = {}, actor, now = new Date()) {
     workDate: r.workDate, shiftName: r.shiftName ?? null, plannedStartAt: iso(r.plannedStartAt), plannedEndAt: iso(r.plannedEndAt),
     checkInAt: iso(r.checkInAt), leftAt: iso(r.checkOutAt), workedMinutes: r.workedMinutes, earlyMinutes: r.earlyMinutes,
     reason: r.walkout.reason, penalty: r.walkout.penalty ?? null, note: r.walkout.note ?? '',
+    markedById: idOf(r.walkout.markedBy), reviewedById: idOf(r.walkout.reviewedBy),
     markedBy: name(r.walkout.markedBy), markedAt: iso(r.walkout.markedAt), reviewedBy: name(r.walkout.reviewedBy), reviewedAt: iso(r.walkout.reviewedAt),
     canEdit: !lock && !!userOf.get(String(r.userId)) && mayEnd(actor, userOf.get(String(r.userId))),
   }));
@@ -962,7 +966,7 @@ export async function listClosings(actor, now = new Date()) {
     items.push({
       shiftId: String(s._id), shiftName: s.name, workDate: s.shiftDate, startAt: iso(plannedStart(s)),
       status: waiting ? 'PENDING' : 'DONE',
-      closeAt: iso(s.closing?.at), closedBy: s.closing ? (userOf.get(String(s.closing.by))?.fullName ?? null) : null,
+      closeAt: iso(s.closing?.at), closedById: s.closing ? String(s.closing.by) : null, closedBy: s.closing ? (userOf.get(String(s.closing.by))?.fullName ?? null) : null,
       suggestAt: pressed.length ? iso(Math.max(...pressed.map((d) => d.getTime()))) : null, // người bấm tan ca muộn nhất
       working: rows.filter((r) => r.status === 'OPEN' && !isStale(r, now)).length,
       lock: lockOf.get(s.shiftDate.slice(0, 7)),

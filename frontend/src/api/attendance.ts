@@ -58,10 +58,11 @@ export type AttendanceRequest = {
 }
 
 // Người đang làm mà mình có thể vào thay
-export type ReliefOption = { attendanceId: string; fullName: string | null; shiftName: string | null; area: string | null; plannedEndAt: string | null }
+export type ReliefOption = { attendanceId: string; userId?: string; fullName: string | null; shiftName: string | null; area: string | null; plannedEndAt: string | null }
 
 export type MyToday = {
   reliefOptions?: ReliefOption[]
+  relievedById?: string | null
   relievedBy?: string | null // tên người đã vào thay mình
   serverTime: string
   current: Attendance | null
@@ -84,7 +85,8 @@ export type DayRow = {
   area?: string | null // khu vực đứng trong ca
   canEnd?: boolean // người đang xem được cho ra ca vì bỏ ca
   walkout?: { reason: string; penalty: number | null } | null
-  relievedBy?: { fullName: string | null; at: string } | null // người vào thay người này
+  relievedBy?: { id?: string; fullName: string | null; at: string } | null // người vào thay người này
+  relievesId?: string | null
   relieves?: string | null // người này vào thay ai
   staff: { id: string; fullName: string | null; employeeCode: string | null; position: string | null }
   shiftName: string | null
@@ -173,8 +175,10 @@ export type Walkout = {
   reason: string
   penalty: number | null // null = chưa đánh giá, 0 = không phạt
   note: string
+  markedById?: string | null
   markedBy: string | null
   markedAt: string
+  reviewedById?: string | null
   reviewedBy: string | null
   reviewedAt: string | null
   canEdit: boolean
@@ -223,6 +227,7 @@ export type ShiftClosing = {
   startAt: string
   status: 'PENDING' | 'DONE'
   closeAt: string | null
+  closedById?: string | null
   closedBy: string | null
   suggestAt: string | null // người bấm tan ca muộn nhất
   working: number
@@ -245,6 +250,9 @@ export type Penalty = {
   date: string
   amount: number
   reason: string
+  createdById?: string | null
+  editedById?: string | null
+  cancelledById?: string | null
   createdBy: string | null
   createdAt: string
   editedBy: string | null

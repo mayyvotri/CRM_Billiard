@@ -5,7 +5,7 @@ import type { PayMonth, PayPending, PayWarning, Wage } from '../../api/payroll'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import type { AdminPage } from '../admin/AdminLayout'
-import { Banner } from '../admin/adminUi'
+import { Banner, Who } from '../admin/adminUi'
 import { genericError } from '../admin/adminUiUtils'
 import { DetailTable, WageDialog } from '../admin/PayrollTable'
 import StaffLayout from './StaffLayout'
@@ -72,7 +72,7 @@ export default function MyPay({ user, onLogout, onNavigate }: Props) {
       </div>
       {editing && data && (
         <WageDialog
-          row={{ fullName: user.fullName, wage: data.wage }}
+          row={{ id: user.id, fullName: user.fullName, wage: data.wage }}
           onClose={() => setEditing(false)}
           onSave={async (body) => {
             try {
@@ -208,7 +208,7 @@ function PayMonthView({ data, name }: { data: PayMonth; name: string }) {
               <li key={`${p.kind}-${p.id}`} className="flex items-start justify-between gap-space-md py-space-xs text-body-sm text-on-surface">
                 <span className="min-w-0">
                   <b>{dayMonth(p.date)}</b> · {p.kind === 'WALKOUT' ? `Bỏ ca: ${p.reason}` : p.reason}
-                  {p.by && <span className="block text-caption text-on-surface-variant">Người phạt: {p.by}</span>}
+                  {p.by && <span className="block text-caption text-on-surface-variant">Người phạt: <Who id={p.byId} name={p.by} /></span>}
                 </span>
                 <b className="shrink-0">{p.amount === null ? 'Chờ đánh giá' : `−${fmtVnd(p.amount)}`}</b>
               </li>

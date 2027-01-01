@@ -92,6 +92,7 @@ export async function getOverview(id, now = new Date()) {
   const redeemed = counts.REDEEMED ?? 0;
   return {
     ...base,
+    createdById: creator ? creator._id.toString() : null,
     createdByName: creator?.fullName ?? null,
     kpis: {
       claimedQuantity: s.claimedQuantity,

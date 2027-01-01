@@ -1,4 +1,4 @@
-import type { DayRow, DayRowStatus } from '../../api/attendance'
+import type { DayRowStatus } from '../../api/attendance'
 import type { TaskItem } from '../../api/tasks'
 import { fmtTime } from '../customer/format'
 
@@ -9,9 +9,6 @@ export const fmtVnd = (n: number) => `${new Intl.NumberFormat('vi-VN').format(n)
 // "2026-12" → "12/2026"
 export const fmtMonth = (m: string) => `${m.slice(5, 7)}/${m.slice(0, 4)}`
 export const fmtDuration = (minutes: number) => `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}`
-// Giao ca: ai vào thay ai
-export const reliefText = (r: Pick<DayRow, 'relieves' | 'relievedBy'>) =>
-  [r.relieves && `Vào thay ${r.relieves}`, r.relievedBy && `${r.relievedBy.fullName ?? 'Nhân viên'} vào thay lúc ${fmtTime(r.relievedBy.at)}`].filter(Boolean).join(' · ')
 // Tăng ca: dưới 1 giờ ghi "45 phút" cho dễ đọc
 export const fmtOvertime = (minutes: number) => (minutes < 60 ? `${minutes} phút` : fmtDuration(minutes))
 export const fmtRange = (start: string | null, end: string | null) => (start ? `${fmtTime(start)} – ${end ? fmtTime(end) : 'hết khách'}` : 'Ngoài lịch') // không có giờ kết thúc = ca tới hết khách

@@ -69,7 +69,7 @@ function toLedgerDTO(t, viewer) {
           status: c.status,
         }
       : null,
-    actor: u ? { type: ACTOR_OF_ROLE[u.role] ?? 'SYSTEM', name: u.fullName } : { type: t.performedBy ? 'CUSTOMER' : 'SYSTEM', name: null },
+    actor: u ? { type: ACTOR_OF_ROLE[u.role] ?? 'SYSTEM', ...(u.role !== 'CUSTOMER' && { id: u._id.toString() }), name: u.fullName } : { type: t.performedBy ? 'CUSTOMER' : 'SYSTEM', name: null },
     reference,
   };
 }

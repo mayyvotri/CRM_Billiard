@@ -4,7 +4,7 @@ import type { Attendance, MyToday } from '../../api/attendance'
 import { ApiError, clearTokens } from '../../api/client'
 import { Icon } from '../../components/Icon'
 import { isPhoneBrowser, promptInstall, useInstallMode } from '../../pwa/installPrompt'
-import { Banner, CancelBtn, FieldError, Modal } from '../admin/adminUi'
+import { Avatar, Banner, CancelBtn, FieldError, Modal, Who } from '../admin/adminUi'
 import { genericError } from '../admin/adminUiUtils'
 import { fmtTime } from '../customer/format'
 import { UnfinishedTasks } from './MyTasks'
@@ -102,6 +102,7 @@ function ClockConfirm({ action, manager, today, onStale, onClose, onDone, onRequ
               return (
                 <label key={value} className={`flex cursor-pointer items-center gap-space-sm rounded-lg px-space-sm py-2 text-body-sm text-on-surface ${choice === value ? 'bg-primary-container/20 ring-1 ring-primary' : 'bg-surface-container-low'}`}>
                   <input type="radio" name="relieves" value={value} checked={choice === value} onChange={() => setPicked(value)} />
+                  {o && <Avatar id={o.userId} name={o.fullName} />}
                   <span className="min-w-0">
                     <span className="block font-semibold">{o ? (o.fullName ?? 'Nhân viên') : 'Không thay ai'}</span>
                     {o && <span className="block text-caption text-on-surface-variant">{[o.shiftName ?? 'Vào ca đột xuất', o.area, o.plannedEndAt && `hết ca ${fmtTime(o.plannedEndAt)}`].filter(Boolean).join(' · ')}</span>}
@@ -119,7 +120,7 @@ function ClockConfirm({ action, manager, today, onStale, onClose, onDone, onRequ
       {payUntil && (
         <div className="space-y-space-sm rounded-xl bg-surface-container-low p-space-sm">
           <p className="text-body-sm text-on-surface">
-            {today?.relievedBy && today.current?.relievedAt && `${today.relievedBy} đã vào thay bạn lúc ${fmtTime(today.current.relievedAt)}. `}
+            {today?.relievedBy && today.current?.relievedAt && <><Who id={today.relievedById} name={today.relievedBy} /> đã vào thay bạn lúc {fmtTime(today.current.relievedAt)}. </>}
             Giờ công tính tới <b>{fmtTime(payUntil)}</b>.{!over && ' Tan ca trước giờ đó thì tính đúng giờ bạn bấm.'}
           </p>
           {over && (

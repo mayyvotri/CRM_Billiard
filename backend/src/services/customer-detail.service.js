@@ -55,6 +55,7 @@ export function toPointTransactionAdminDTO(t) {
     balanceBefore: t.balanceBefore,
     balanceAfter: t.balanceAfter,
     description: t.description,
+    performedById: staff ? staff._id.toString() : null,
     performedByName: staff ? staff.fullName : null,
     createdAt: t.createdAt.toISOString(),
   };
@@ -336,7 +337,8 @@ export async function listCustomerRedemptions(id, { page, limit }, now = new Dat
       .populate('verifiedBy', 'fullName'),
     RewardRedemption.countDocuments(filter),
   ]);
-  return { items: items.map((r) => toRedemptionDTO(r, now)), meta: { page, limit, total } };
+  // verifiedById chỉ gửi cho màn của quán (ảnh nhân viên trao quà), không có trong API của khách
+  return { items: items.map((r) => ({ ...toRedemptionDTO(r, now), verifiedById: r.verifiedBy?._id ? r.verifiedBy._id.toString() : null })), meta: { page, limit, total } };
 }
 
 // ---------------- Khoá tích điểm (Boss) ----------------

@@ -14,7 +14,7 @@ import WeekGrid, { ChangeCountdown } from '../staff/WeekGrid'
 import { addDays, dayMonth, fmtDuration, weekdayOf } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Avatar, Banner, CancelBtn, FilterChips, Modal, Tabs } from './adminUi'
+import { Avatar, Banner, CancelBtn, FilterChips, Modal, Tabs, Who } from './adminUi'
 import { genericError } from './adminUiUtils'
 
 // Màn "Xếp lịch tuần" (lịch tuần – Đợt 4, 23/12/2026): chủ quán + quản lý (shift.manage).
@@ -194,7 +194,8 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
                 </p>
                 <p className="text-caption text-on-surface-variant">
                   {data.summary.filled}/{data.summary.slots} chỗ đã có người
-                  {data.published && ` · Đã chốt lúc ${fmtTime(data.published.at)} ${dayMonth(data.published.at.slice(0, 10))}${data.published.by ? ` bởi ${data.published.by}` : ''}`}
+                  {data.published && ` · Đã chốt lúc ${fmtTime(data.published.at)} ${dayMonth(data.published.at.slice(0, 10))}`}
+                  {data.published?.by && <> bởi <Who id={data.published.byId} name={data.published.by} size={16} /></>}
                 </p>
               </div>
               {data.signupStatus !== 'PAST' && data.summary.slots > 0 && (
@@ -271,6 +272,7 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
       {remove && (
         <Modal
           title="Bỏ người khỏi ca?"
+          people={[remove.person]}
           icon="person_remove"
           iconCls="bg-error-container text-on-error-container"
           onClose={() => setRemove(null)}

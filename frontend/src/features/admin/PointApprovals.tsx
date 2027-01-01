@@ -7,7 +7,7 @@ import { Icon } from '../../components/Icon'
 import { fmtDate, fmtDateTime, fmtPoints, fmtTime, tierLabel, vnDateKey } from '../customer/format'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Banner, CancelBtn, FieldError, Modal, Photo } from './adminUi'
+import { Banner, CancelBtn, FieldError, Modal, Photo, Who } from './adminUi'
 import { genericError, inputCls } from './adminUiUtils'
 
 // Màn M23 "Duyệt yêu cầu điều chỉnh điểm" (Stitch 4cc8c4148538440a9f5b2a113b7062e2), UC-30, quyền point.approve (Boss).
@@ -314,7 +314,9 @@ function Parties({ r, onOpenCustomer }: { r: AdjustmentRequest; onOpenCustomer: 
     <div className="flex items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-container-high text-primary">
-          <Icon name={r.source === 'RECONCILIATION' ? 'balance' : 'badge'} size={20} />
+          <Photo id={r.requester?.id}>
+            <Icon name={r.source === 'RECONCILIATION' ? 'balance' : 'badge'} size={20} />
+          </Photo>
         </span>
         <div className="min-w-0">
           <p className="text-label-badge text-on-surface-variant uppercase">{r.source === 'RECONCILIATION' ? 'Đề xuất đối soát' : 'Nhân viên gửi'}</p>
@@ -396,7 +398,7 @@ function ReviewedInfo({ r }: { r: AdjustmentRequest }) {
   return (
     <div className={`rounded-xl p-3 text-caption ${ok ? 'bg-primary-fixed/40 text-on-primary-fixed' : 'bg-error-container/60 text-on-error-container'}`}>
       <p className="font-semibold">
-        {ok ? 'Đã duyệt' : 'Đã từ chối'} bởi {r.reviewer?.fullName ?? '—'}
+        {ok ? 'Đã duyệt' : 'Đã từ chối'} bởi {r.reviewer ? <Who id={r.reviewer.id} name={r.reviewer.fullName} /> : '—'}
         {r.reviewedAt && ` • ${fmtDateTime(r.reviewedAt)}`}
       </p>
       {!ok && r.reviewNote && <p className="mt-1">Lý do: {r.reviewNote}</p>}
@@ -538,7 +540,7 @@ function OtpCard({ r, now, threshold, onOpenCustomer, onReject, onApproved, onEr
         <div className="space-y-4">
           <div>
             <p className="text-label-badge text-on-surface-variant uppercase">{r.source === 'RECONCILIATION' ? 'Đề xuất đối soát' : 'Nhân viên gửi'}</p>
-            <p className="text-body-sm-medium text-on-surface">{r.requester?.fullName ?? '—'}</p>
+            <p className="text-body-sm-medium text-on-surface">{r.requester ? <Who id={r.requester.id} name={r.requester.fullName} size={28} /> : '—'}</p>
           </div>
           <div>
             <p className="text-label-badge text-on-surface-variant uppercase">Hội viên thụ hưởng</p>

@@ -239,7 +239,7 @@ describe('Quản lý nhiệm vụ', () => {
     let row = await openRow()
     expect(row.getByText('Chỉ có 3 người làm, thiếu Quầy.')).toBeInTheDocument()
     expect(row.getByText(/Việc chung của 2 người: đánh giá 1 lần/)).toBeInTheDocument()
-    expect(row.getByText(/Không tính cho Lan/)).toBeInTheDocument()
+    expect(row.getByText(/Không tính cho/)).toHaveTextContent('Không tính cho Lan vì')
     expect(screen.getByText('1 cần xem')).toBeInTheDocument()
     await user.click(row.getByRole('button', { name: 'Làm lại' }))
     await user.type(row.getByLabelText('Lý do cần làm lại'), 'Còn vết ố')
@@ -348,7 +348,7 @@ describe('Quản lý nhiệm vụ', () => {
     await user.click(dlg.getByRole('button', { name: 'Giao việc' }))
     expect(await screen.findByText('Đã giao "Lau kính" cho Mai, Phát, Ca khuya thứ 4 30/12.')).toBeInTheDocument()
     const cell = (name: string) => screen.getByRole('list', { name }).closest('td')!
-    await waitFor(() => expect(cell('Ca khuya thứ 4 30/12')).toHaveTextContent('Được giaoLau kínhMai, Phát'))
+    await waitFor(() => expect(cell('Ca khuya thứ 4 30/12')).toHaveTextContent('Được giaoLau kínhMaiPhát'))
     // Kéo thả: việc của Quầy chỉ hiện người đứng Quầy; ô không có lịch làm thì bỏ qua
     const dataTransfer = { setData: vi.fn(), effectAllowed: '' }
     fireEvent.dragStart(pal.getByRole('button', { name: /Cọ quầy/ }), { dataTransfer })

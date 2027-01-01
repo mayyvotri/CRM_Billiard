@@ -258,7 +258,7 @@ describe('Màn Lịch làm việc', () => {
     const { user, onNavigate } = renderPage('mySchedule')
     const table = await screen.findByRole('table', { name: 'Bảng lịch làm việc' })
     expect(within(table).getAllByRole('columnheader')).toHaveLength(8)
-    expect(within(table).getAllByRole('listitem').map((x) => x.textContent)).toEqual(['LMLê Thị MaiQuầy16:00 – 23:00', 'VPVõ PhátChạy khu16:00 – 23:00'])
+    expect(within(table).getAllByRole('listitem').map((x) => x.textContent)).toEqual(['Lê Thị MaiQuầy16:00 – 23:00', 'Võ PhátChạy khu16:00 – 23:00'])
     await user.click(screen.getByRole('button', { name: 'Đăng ký lịch tuần' }))
     expect(onNavigate).toHaveBeenCalledWith('shiftSignup')
   })

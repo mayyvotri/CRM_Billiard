@@ -597,6 +597,7 @@ components:
         createdAt: { type: string, format: date-time }
         pickupDeadline: { type: string, format: date-time }
         verifiedAt: { type: [string, 'null'], format: date-time }
+        verifiedById: { type: [string, 'null'] }
         verifiedByName: { type: [string, 'null'] }
         cancelledAt: { type: [string, 'null'], format: date-time }
         cancelledByName: { type: [string, 'null'] }

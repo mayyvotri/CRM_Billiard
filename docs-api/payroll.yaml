@@ -257,6 +257,7 @@ components:
               date: { type: string }
               amount: { type: [integer, 'null'], description: "null = bỏ ca chưa định mức phạt" }
               reason: { type: string }
+              byId: { type: [string, 'null'] }
               by: { type: [string, 'null'] }
         walkout: { $ref: '#/components/schemas/Walkout' }
         overtimeRate: { type: [integer, 'null'], description: Mức tăng ca đang áp dụng (riêng hoặc chung) }

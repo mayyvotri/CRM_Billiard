@@ -141,7 +141,8 @@ paths:
                       records: { type: array, items: { $ref: '#/components/schemas/Attendance' } }
                       canCheckIn: { type: boolean, description: 'Có ca trong giờ này (từ 30 phút trước giờ bắt đầu), hoặc là quản lý' }
                       freeClock: { type: boolean, description: 'true = quản lý, vào ca không cần có ca' }
-                      reliefOptions: { type: array, description: Người đang làm mà mình có thể vào thay, items: { type: object, properties: { attendanceId: { type: string }, fullName: { type: [string, 'null'] }, shiftName: { type: [string, 'null'] }, area: { type: [string, 'null'] }, plannedEndAt: { type: [string, 'null'], format: date-time } } } }
+                      reliefOptions: { type: array, description: Người đang làm mà mình có thể vào thay, items: { type: object, properties: { attendanceId: { type: string }, userId: { type: string }, fullName: { type: [string, 'null'] }, shiftName: { type: [string, 'null'] }, area: { type: [string, 'null'] }, plannedEndAt: { type: [string, 'null'], format: date-time } } } }
+                      relievedById: { type: [string, 'null'] }
                       relievedBy: { type: [string, 'null'], description: Tên người đã vào thay mình }
                       unscheduled: { type: [object, 'null'], description: Đơn vào ca đột xuất đang chờ duyệt, properties: { id: { type: string }, requestedAt: { type: string, format: date-time } } }
                       nextShift:
@@ -794,6 +795,7 @@ components:
               startAt: { type: string, format: date-time }
               status: { type: string, enum: [PENDING, DONE] }
               closeAt: { type: [string, 'null'], format: date-time }
+              closedById: { type: [string, 'null'] }
               closedBy: { type: [string, 'null'] }
               suggestAt: { type: [string, 'null'], format: date-time, description: Giờ bấm tan ca muộn nhất }
               working: { type: integer, description: Số người chưa bấm tan ca }
@@ -843,6 +845,9 @@ components:
               date: { type: string }
               amount: { type: integer }
               reason: { type: string }
+              createdById: { type: [string, 'null'] }
+              editedById: { type: [string, 'null'] }
+              cancelledById: { type: [string, 'null'] }
               createdBy: { type: [string, 'null'] }
               createdAt: { type: string, format: date-time }
               editedBy: { type: [string, 'null'] }
@@ -874,6 +879,8 @@ components:
               reason: { type: string }
               penalty: { type: [integer, 'null'], description: null = chưa đánh giá }
               note: { type: string }
+              markedById: { type: [string, 'null'] }
+              reviewedById: { type: [string, 'null'] }
               markedBy: { type: [string, 'null'] }
               markedAt: { type: string, format: date-time }
               reviewedBy: { type: [string, 'null'] }
@@ -884,7 +891,8 @@ components:
       properties:
         attendanceId: { type: [string, 'null'] }
         area: { type: [string, 'null'], description: Khu vực đứng trong ca }
-        relievedBy: { type: [object, 'null'], description: Người vào thay, properties: { fullName: { type: [string, 'null'] }, at: { type: string, format: date-time } } }
+        relievedBy: { type: [object, 'null'], description: Người vào thay, properties: { id: { type: string }, fullName: { type: [string, 'null'] }, at: { type: string, format: date-time } } }
+        relievesId: { type: [string, 'null'] }
         relieves: { type: [string, 'null'], description: Vào thay ai }
         canEnd: { type: boolean, description: Người đang xem được cho ra ca vì bỏ ca }
         walkout: { type: [object, 'null'], properties: { reason: { type: string }, penalty: { type: [integer, 'null'] } } }

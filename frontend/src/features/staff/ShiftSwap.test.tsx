@@ -205,6 +205,19 @@ describe('Duyệt đổi ca', () => {
     expect(onChanged).toHaveBeenCalledOnce()
   })
 
+  it('thẻ và hộp chi tiết hiện ảnh đại diện của cả hai nhân viên; chưa có ảnh thì hiện chữ cái đầu', async () => {
+    const [x, y] = ['a1'.repeat(12), 'b2'.repeat(12)]
+    server.use(
+      http.get('/api/v1/roster/swaps/review', () => ok([review({ requester: { id: x, fullName: 'Võ Phát' }, target: { id: y, fullName: 'Lê Mai' } })])),
+      http.get('/api/v1/me/store/avatars', () => ok({ [x]: 'https://anh.test/phat.jpg' })),
+    )
+    const { container } = render(<SwapReview onLogout={vi.fn()} />)
+    await waitFor(() => expect(container.querySelector('li img')).toHaveAttribute('src', 'https://anh.test/phat.jpg'))
+    expect(container.querySelector('li [data-short="LM"]')).toBeInTheDocument()
+    const dlg = await openCard(userEvent.setup(), 'Võ Phát đổi ca với Lê Mai')
+    expect(dlg.querySelectorAll('img')).toHaveLength(2) // đầu hộp + cạnh tên
+  })
+
   it('duyệt nhường ca: nói rõ ai làm thay ai, chỉ có 1 ca', async () => {
     let items: unknown[] = [review({ targetShift: null })]
     server.use(

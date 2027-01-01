@@ -5,7 +5,7 @@ import { Icon } from '../../components/Icon'
 import { useAction } from '../../hooks/useAction'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { Banner, CancelBtn, Modal, ReviewCard } from '../admin/adminUi'
+import { Banner, CancelBtn, Modal, ReviewCard, Who } from '../admin/adminUi'
 import { inputCls } from '../admin/adminUiUtils'
 import { fmtTime } from '../customer/format'
 import { Notice, Pill } from './taskUi'
@@ -40,10 +40,10 @@ export default function TaskReview({ onLogout, onPending, onChanged }: { onLogou
         <Banner msg={error} />
         <Notice text={notice} />
         <ul className="grid gap-space-sm sm:grid-cols-2 xl:grid-cols-3">
-          {rows.map(({ key, t, x, who, people, mine }) => (
+          {rows.map(({ key, t, x, who, team, mine }) => (
             <ReviewCard
               key={key}
-              personId={people === 1 ? x.id : null}
+              people={team}
               name={who}
               label={`Xem chi tiết: ${who}: ${t.name}`}
               lines={[t.name, whenOf(t, x)]}
@@ -87,17 +87,17 @@ type Mode = 'redo' | 'refuse'
 const whenOf = (t: TaskItem, x: Taker) => [t.shift && `${t.shift.name} ${dayMonth(t.shift.date)}`, x.reportedAt && `báo lúc ${fmtTime(x.reportedAt)}`].filter(Boolean).join(' · ')
 
 const nameOf = (x: Taker) => x.fullName ?? 'Nhân viên'
-type Row = { key: string; t: TaskItem; x: Taker; who: string; people: number; mine: boolean }
+type Row = { key: string; t: TaskItem; x: Taker; who: string; team: Taker[]; people: number; mine: boolean }
 /** Việc cần xem: cả nhóm đã báo xong là 1 dòng, mỗi người xin bỏ qua là 1 dòng. */
 function rowsOf(t: TaskItem): Row[] {
   const team = t.takers.filter((x) => x.status === 'REPORTED')
   return [
-    ...(team.length ? [{ key: t.id, t, x: team[0], who: team.map(nameOf).join(', '), people: team.length, mine: team.some((x) => x.mine) }] : []),
-    ...t.takers.filter((x) => x.status === 'EXCUSE').map((x) => ({ key: `${t.id}-${x.id}`, t, x, who: nameOf(x), people: 1, mine: x.mine })),
+    ...(team.length ? [{ key: t.id, t, x: team[0], who: team.map(nameOf).join(', '), team, people: team.length, mine: team.some((x) => x.mine) }] : []),
+    ...t.takers.filter((x) => x.status === 'EXCUSE').map((x) => ({ key: `${t.id}-${x.id}`, t, x, who: nameOf(x), team: [x], people: 1, mine: x.mine })),
   ]
 }
 
-function TaskDetail({ row: { t, x, who, people, mine }, onClose, onDone, onLogout }: { row: Row; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
+function TaskDetail({ row: { t, x, who, team, people, mine }, onClose, onDone, onLogout }: { row: Row; onClose: () => void; onDone: (text: string) => void; onLogout: () => void }) {
   const { busy, error, setError, run } = useAction(onLogout)
   const [mode, setMode] = useState<Mode | null>(null)
   const [percent, setPercent] = useState(100)
@@ -123,6 +123,7 @@ function TaskDetail({ row: { t, x, who, people, mine }, onClose, onDone, onLogou
   return (
     <Modal
       title={`${who}: ${t.name}`}
+      people={team}
       subtitle={whenOf(t, x)}
       icon="task_alt"
       iconCls="bg-primary-container text-on-primary"
@@ -135,7 +136,7 @@ function TaskDetail({ row: { t, x, who, people, mine }, onClose, onDone, onLogou
     >
       {(excuse || t.reward > 0) && <div>{excuse ? <Pill tone="warn">Không làm kịp</Pill> : <Pill tone="good">Thưởng {fmtVnd(t.reward)}{t.needed > 1 && ' / người'}</Pill>}</div>}
       {people > 1 && <p className="text-body-sm text-on-surface">Việc chung của {people} người: đánh giá 1 lần, áp dụng cho cả nhóm.</p>}
-      {absent.length > 0 && <p className="text-body-sm text-on-surface">Không tính cho {absent.map(nameOf).join(', ')} vì chưa báo xong hoặc chưa vào ca.</p>}
+      {absent.length > 0 && <p className="text-body-sm text-on-surface">Không tính cho {absent.map((k) => <span key={k.id}><Who id={k.id} name={k.fullName} /> </span>)}vì chưa báo xong hoặc chưa vào ca.</p>}
       {t.short && <p className="text-body-sm text-on-surface">{shortText(t)}.</p>}
       {excuse && <p className="text-body-sm text-on-surface">Lý do: {x.excuseReason}</p>}
       <Banner msg={error} />

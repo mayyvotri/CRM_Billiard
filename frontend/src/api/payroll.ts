@@ -14,7 +14,7 @@ export type PayWalkout = { count: number; pending: number; penalty: number }
 /** Phạt nhân viên (không gồm bỏ ca). Thiếu ở tháng chốt trước 31/12/2026 */
 export type PayFines = { count: number; amount: number }
 /** Từng khoản phạt kèm lý do; amount null = bỏ ca chưa định mức phạt */
-export type PenaltyItem = { id: string; kind: 'FINE' | 'WALKOUT'; date: string; amount: number | null; reason: string; by: string | null }
+export type PenaltyItem = { id: string; kind: 'FINE' | 'WALKOUT'; date: string; amount: number | null; reason: string; byId?: string | null; by: string | null }
 export type PayItem = {
   id: string
   workDate: string

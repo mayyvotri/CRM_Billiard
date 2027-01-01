@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { TakerStatus, TaskItem } from '../../api/tasks'
+import { Who } from '../admin/adminUi'
 import { areaText, dayMonth, fmtVnd, weekdayOf } from './workFormat'
 
 // Mảnh giao diện dùng chung cho 2 màn nhiệm vụ: "Nhiệm vụ" (nhân viên) và "Quản lý nhiệm vụ" (quản lý, chủ quán).
@@ -40,9 +41,9 @@ export function TaskSummary({ t, showPeople = true, showName = true }: { t: Task
         {t.repeat !== 'DAILY' && ` · cần ${t.needed} người`}
       </p>
       {t.shift && (
-        <p className="text-caption text-on-surface">
-          {t.shift.name} {fullDay(t.shift.date)}
-          {showPeople && t.takers.length > 0 && `: ${t.takers.map((x) => `${x.mine ? 'Bạn' : (x.fullName ?? 'Nhân viên')} (${TAKER[x.status]})`).join(', ')}`}
+        <p className="flex flex-wrap items-center gap-x-space-sm gap-y-1 text-caption text-on-surface">
+          <span>{t.shift.name} {fullDay(t.shift.date)}{showPeople && t.takers.length > 0 && ':'}</span>
+          {showPeople && t.takers.map((x) => <span key={x.id}><Who id={x.id} name={x.mine ? 'Bạn' : x.fullName} /> ({TAKER[x.status]})</span>)}
         </p>
       )}
     </div>

@@ -19,7 +19,7 @@ import { Icon } from '../../components/Icon'
 import { fmtDate, fmtDateTime, fmtPhone, fmtPoints, tierLabel } from '../customer/format'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
+import { Banner, CancelBtn, FieldError, Modal, Who } from './adminUi'
 import { genericError, inputCls } from './adminUiUtils'
 import { weekdaysText } from './campaignFormat'
 
@@ -541,7 +541,7 @@ function Rules({ c, onEditRules }: { c: CampaignOverview; onEditRules: () => voi
       {c.description && <RuleItem icon="description" title="Mô tả" text={c.description} />}
       <div className="mt-auto flex items-center justify-between gap-2 border-t border-surface-container pt-3 text-caption text-on-surface-variant">
         <span>
-          Người lập chiến dịch: <strong className="text-on-surface">{c.createdByName ?? '—'}</strong>
+          Người lập chiến dịch: <strong className="text-on-surface">{c.createdByName ? <Who id={c.createdById} name={c.createdByName} /> : '—'}</strong>
         </span>
         {c.status !== 'ENDED' && (
           <button type="button" onClick={onEditRules} className="cursor-pointer font-semibold text-primary hover:underline">

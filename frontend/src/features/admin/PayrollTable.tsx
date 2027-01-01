@@ -298,6 +298,7 @@ export function EntryDialog({ row, onClose, onSave }: { row: PayrollRow; onClose
     <Modal
       title="Nhập khoản tháng này"
       subtitle={nameOf(row)}
+      people={[row]}
       icon="edit_note"
       iconCls="bg-primary-container text-on-primary"
       onClose={onClose}
@@ -366,7 +367,7 @@ export function WageFields({ value: v, onChange, errorId, invalid }: { value: Wa
 }
 
 /** Hộp đặt lương 1 người: mở từ Tài khoản nhân viên và từ bảng lương chi tiết. */
-export function WageDialog({ row, onClose, onSave }: { row: Pick<PayrollRow, 'fullName' | 'wage'>; onClose: () => void; onSave: (b: WageInput) => Promise<string | null> }) {
+export function WageDialog({ row, onClose, onSave }: { row: Pick<PayrollRow, 'fullName' | 'wage'> & { id?: string }; onClose: () => void; onSave: (b: WageInput) => Promise<string | null> }) {
   const [form, setForm] = useState(() => wageFormOf(row.wage))
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -374,6 +375,7 @@ export function WageDialog({ row, onClose, onSave }: { row: Pick<PayrollRow, 'fu
     <Modal
       title="Đặt lương theo giờ"
       subtitle={row.fullName ?? 'Nhân viên'}
+      people={[row]}
       icon="payments"
       iconCls="bg-primary-container text-on-primary"
       onClose={onClose}

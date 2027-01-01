@@ -9,7 +9,7 @@ import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import type { AdminPage } from '../admin/AdminLayout'
-import { Banner } from '../admin/adminUi'
+import { Banner, Who } from '../admin/adminUi'
 import { fmtTime, greeting, vnDateKey } from '../customer/format'
 import { CorrectionDialog } from './AttendanceRequests'
 import ClockDialog from './ClockDialog'
@@ -237,7 +237,7 @@ function ClockPanel({ today, onClock, manager = false, wide = false }: { today: 
           {!today
             ? 'Đang tải…'
             : current
-              ? `Vào ca lúc ${fmtTime(current.checkInAt)}${today.relievedBy ? `. ${today.relievedBy} đã vào thay bạn, bàn giao xong hãy bấm "Tan ca"` : ''}`
+              ? <>Vào ca lúc {fmtTime(current.checkInAt)}{today.relievedBy && <>. <Who id={today.relievedById} name={today.relievedBy} /> đã vào thay bạn, bàn giao xong hãy bấm "Tan ca"</>}</>
               : waiting
                 ? `Đã xin vào ca đột xuất lúc ${fmtTime(waiting.requestedAt)}, đang chờ quản lý duyệt. Duyệt xong giờ công tính từ lúc gửi.`
                 : next && nextDay
@@ -498,7 +498,7 @@ function WeekSchedule({ userId, onLogout, onSignup }: { userId: string; onLogout
               <div className="min-w-0 flex-1 space-y-space-sm">
                 {d.shifts.length === 0 && <p className="text-body-sm text-on-surface-variant">Nghỉ</p>}
                 {d.shifts.map((s) => {
-                  const mates = s.staff.filter((x) => x.id !== userId && x.fullName).map((x) => x.fullName)
+                  const mates = s.staff.filter((x) => x.id !== userId && x.fullName)
                   return (
                     <div key={s.id}>
                       <p className="text-body-sm font-semibold text-on-surface">
@@ -506,7 +506,7 @@ function WeekSchedule({ userId, onLogout, onSignup }: { userId: string; onLogout
                         <span className="lg:sr-only"> · </span>
                         <span className="lg:block lg:font-normal">{s.name}</span>
                       </p>
-                      <p className={`text-caption ${d.isToday ? 'text-white/90' : 'text-on-surface-variant'}`}>{mates.length ? `Cùng ca: ${mates.join(', ')}` : 'Làm một mình'}</p>
+                      <p className={`text-caption ${d.isToday ? 'text-white/90' : 'text-on-surface-variant'}`}>{mates.length ? <span className="flex flex-wrap items-center gap-x-space-sm gap-y-1">Cùng ca: {mates.map((x) => <Who key={x.id} id={x.id} name={x.fullName} />)}</span> : 'Làm một mình'}</p>
                     </div>
                   )
                 })}
