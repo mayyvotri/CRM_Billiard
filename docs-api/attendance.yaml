@@ -58,6 +58,10 @@ info:
       `closePending = true`, cờ `CLOSE_PENDING`, `workedMinutes = 0`. Quản lý / chủ quán duyệt giờ ra từng người (`PUT /attendance/closings/{id}`): đúng giờ bấm hoặc sửa lại, công tính tới
       đúng giờ đó, không cộng 15 phút; quên bấm thì quản lý nhập giờ (không gửi sửa công, 409 `CLOSE_BY_MANAGER`). Duyệt được vào các ngày sau, tới khi chốt lương. 12:00 trưa hôm sau chưa duyệt thì nhắc.
 
+    - **Làm 2 ca trong ngày** (02/01/2027): vào ca 1 lần, tan ca 1 lần. Còn đang làm ca đầu mà tới giờ bắt đầu ca thứ 2 (có trong lịch, bắt đầu trước khi ca đầu hết giờ + 15 phút)
+      thì máy chủ tự đóng lượt ca đầu và mở lượt ca thứ 2 ở đúng giờ đó, báo cho người đó. Bảng lương tính ca thứ 2 theo mức tăng ca. Ca thứ 2 tới hết khách vẫn chờ duyệt giờ ra.
+      `secondShift` của `/attendance/me/today` = ca thứ 2 chưa bắt đầu. Thêm công tay (`/attendance/manual`) kéo qua 2 ca cũng tách thành 2 lượt.
+
     **Quy tắc:**
     - Giờ chấm công lấy từ máy chủ.
     - Mỗi người tối đa 1 lượt đang mở. `shiftId = null` = vào ca đột xuất đã duyệt, hoặc lượt của quản lý.
@@ -175,6 +179,7 @@ paths:
                       relievedById: { type: [string, 'null'] }
                       relievedBy: { type: [string, 'null'], description: Tên người đã vào thay mình }
                       unscheduled: { type: [object, 'null'], description: Đơn vào ca đột xuất đang chờ duyệt, properties: { id: { type: string }, requestedAt: { type: string, format: date-time } } }
+                      secondShift: { type: [object, 'null'], description: Ca thứ 2 hôm nay chưa bắt đầu – tới giờ tự chuyển ca, properties: { name: { type: string }, startAt: { type: string, format: date-time } } }
                       nextShift:
                         type: [object, 'null']
                         properties: { id: { type: string }, name: { type: string }, startAt: { type: string, format: date-time }, endAt: { type: [string, 'null'], format: date-time }, checkInFrom: { type: string, format: date-time } }

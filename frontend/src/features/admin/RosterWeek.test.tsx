@@ -89,7 +89,7 @@ describe('Xếp lịch tuần', () => {
     expect(weeks).toEqual([null]) // mặc định tuần này do máy chủ chọn
   })
 
-  it('xếp người: danh sách gợi ý làm mờ người trùng giờ, ẩn người đã trong ca; chọn → gửi đúng ca / người / vị trí', async () => {
+  it('xếp người: người có ca khuya nối tiếp vẫn xếp được sau khi xác nhận ca thứ 2, ẩn người đã trong ca; chọn → gửi đúng ca / người / vị trí', async () => {
     let body: unknown
     server.use(
       http.post('/api/v1/roster/week/shifts/:id/staff', async ({ request, params }) => {
@@ -102,8 +102,10 @@ describe('Xếp lịch tuần', () => {
     const dlg = screen.getByRole('dialog', { name: 'Xếp người vào ca' })
     const list = await within(dlg).findByRole('list', { name: 'Chọn nhân viên' })
     expect(within(list).queryByText('Lê Mai')).not.toBeInTheDocument() // đã trong ca tối
-    expect(within(list).getByText('Trùng giờ: Ca khuya thứ 2')).toBeInTheDocument()
-    expect(within(list).getByRole('button', { name: 'Chọn Võ Phát' })).toBeDisabled()
+    // Khuya 22:00 chỉ gối 1 tiếng cuối ca Tối: không phải trùng giờ, hỏi lại trước khi xếp ca thứ 2
+    await user.click(within(list).getByRole('button', { name: 'Chọn Võ Phát' }))
+    expect(within(list).getByText(/ca sau tính mức tăng ca/)).toBeInTheDocument()
+    expect(body).toBeUndefined()
     await user.click(within(list).getByRole('button', { name: 'Chọn Đặng Huy' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Đã xếp Đặng Huy vào Chạy khu – Ca tối thứ 2 28/12')
     expect(body).toEqual({ shift: 's1', userId: 'u3', positionId: 'p2' })

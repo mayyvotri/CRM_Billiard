@@ -70,6 +70,8 @@ const attendanceSchema = new mongoose.Schema(
     excusedLateMinutes: minutes, // trễ có phép (đơn xin đến trễ đã được chấp nhận)
     coverUntil: { type: Date, default: null }, // ở lại hỗ trợ tới lúc này: khung ca tính công kéo dài theo
     // Ca tới hết khách (01/01/2027): closeAt = giờ ra quản lý đã duyệt, giờ công tính tới đó. pressedOutAt = giờ nhân viên tự bấm tan ca (null = quên bấm)
+    // Làm nối 2 ca trong ngày (02/01/2027): giờ bắt đầu ca thứ 2, lượt ca đầu chỉ tính công tới đây, phần sau nằm ở lượt của ca thứ 2
+    continuedAt: { type: Date, default: null },
     closeAt: { type: Date, default: null },
     closeBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }, // người duyệt giờ ra
     pressedOutAt: { type: Date, default: null },

@@ -197,6 +197,14 @@ describe('Dashboard Nhân viên', () => {
     expect(screen.queryByLabelText(/Ở lại trễ hơn/)).not.toBeInTheDocument()
   })
 
+  it('làm 2 ca hôm nay: bấm tan ca trước ca thứ 2 thì nhắc không cần bấm, tới giờ tự chuyển', async () => {
+    current = record({ status: 'OPEN', checkOutAt: null })
+    today = { secondShift: { name: 'Ca 21h', startAt: '2026-12-22T14:00:00.000Z' } }
+    const { user } = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Tan ca' }))
+    expect(screen.getByRole('dialog', { name: 'Tan ca' })).toHaveTextContent('Hôm nay bạn còn Ca 21h từ 21:00. Làm tiếp thì không cần bấm tan ca')
+  })
+
   it('không có ca nhưng đang làm → vẫn tan ca được', async () => {
     today = { canCheckIn: false }
     current = record({ status: 'OPEN', checkOutAt: null })

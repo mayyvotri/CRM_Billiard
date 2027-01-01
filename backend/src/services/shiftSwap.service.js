@@ -10,7 +10,7 @@ import { currentStoreId, storeFilter } from '../utils/tenant.js';
 import { reviewersOf } from './attendance.service.js';
 import { isShiftManager } from '../utils/permissions.js';
 import { notifySafe } from './notification.service.js';
-import { endOf, mondayOf, publishedOf, sameDayShifts, slotLabel } from './roster.service.js';
+import { clashes, endOf, mondayOf, publishedOf, sameDayShifts, slotLabel } from './roster.service.js';
 
 // Đổi ca giữa 2 nhân viên (26/12/2026): A chọn ca của mình + ca của B → B đồng ý → lịch đổi. Có cần quản lý duyệt không là tuỳ lịch tuần (01/01/2027):
 // - Quản lý CHƯA bấm "Chốt lịch tuần": đổi / nhường tự do, B đồng ý là lịch đổi luôn. Riêng lượt làm ai có 2 ca trong 1 ngày vẫn chờ quản lý duyệt.
@@ -34,7 +34,6 @@ const JOB_MS = 5 * 60 * 1000;
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 const startOf = (s) => new Date(s.plannedStartAt ?? s.startAt);
 const has = (s, userId) => (s.staffIds ?? []).some((x) => String(x) === String(userId));
-const overlaps = (a, b) => startOf(a) < endOf(b) && startOf(b) < endOf(a);
 
 function positionOf(s, userId) {
   const a = (s.assignments ?? []).find((x) => String(x.userId) === String(userId));
@@ -91,10 +90,10 @@ async function doublesOf(r) {
 function conflictOf(sa, a, sb, b, all) {
   if (!sb) {
     if (has(sa, b)) return 'Người được nhường đang làm chính ca này';
-    return all.some((s) => has(s, b) && String(s._id) !== String(sa._id) && overlaps(s, sa)) ? 'Người được nhường đã có ca khác trùng giờ' : null;
+    return all.some((s) => has(s, b) && String(s._id) !== String(sa._id) && clashes(s, sa)) ? 'Người được nhường đã có ca khác trùng giờ' : null;
   }
   if (has(sa, b) || has(sb, a)) return 'Hai người đang làm chung một trong hai ca này';
-  const clash = (userId, take, give) => all.find((s) => has(s, userId) && String(s._id) !== String(give._id) && String(s._id) !== String(take._id) && overlaps(s, take));
+  const clash = (userId, take, give) => all.find((s) => has(s, userId) && String(s._id) !== String(give._id) && String(s._id) !== String(take._id) && clashes(s, take));
   if (clash(a, sb, sa)) return 'Người gửi đã có ca khác trùng giờ với ca muốn nhận';
   if (clash(b, sa, sb)) return 'Người được mời đã có ca khác trùng giờ với ca phải nhận';
   return null;

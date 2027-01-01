@@ -101,7 +101,11 @@ describe('Lịch tuần: quản lý xếp chỗ trống và chốt lịch', () =
     await assert.rejects(assignStaff(toi.id, { userId: String(other._id), positionId: pos.quay }, MGR, LATER), reasonIs('SLOT_FULL'));
     await assert.rejects(assignStaff(toi.id, { userId: String(phat._id), positionId: pos.quay }, MGR, LATER), reasonIs('ALREADY_SIGNED'));
     const khuya = shiftOf(b, WEEK, 'Ca khuya');
-    await assert.rejects(assignStaff(khuya.id, { userId: String(phat._id), positionId: pos.quay }, MGR, LATER), reasonIs('SHIFT_OVERLAP'));
+    // Khuya gối 1 tiếng cuối ca Tối: làm nối được, phải xác nhận ca thứ 2. Ca chồng gần hết giờ thì vẫn chặn
+    await assert.rejects(assignStaff(khuya.id, { userId: String(phat._id), positionId: pos.quay }, MGR, LATER), reasonIs('DOUBLE_SHIFT'));
+    const trung = await Shift.create({ name: 'Ca 21h', shiftDate: '2026-12-28', startAt: new Date('2026-12-28T21:00:00+07:00'), plannedStartAt: new Date('2026-12-28T21:00:00+07:00'), untilClose: true, staffIds: [other._id], scheduledBy: manager._id, status: 'SCHEDULED' });
+    await assert.rejects(assignStaff(khuya.id, { userId: String(other._id), positionId: pos.quay, allowDouble: true }, MGR, LATER), reasonIs('SHIFT_OVERLAP'));
+    await Shift.deleteOne({ _id: trung._id });
     await assert.rejects(assignStaff(khuya.id, { userId: String(other._id), positionId: pos.khu }, MGR, LATER), reasonIs('POSITION_NOT_IN_SHIFT'));
     const counter = await newStaff({ staffType: 'COUNTER' });
     await assert.rejects(assignStaff(khuya.id, { userId: String(counter._id), positionId: pos.quay }, MGR, LATER), reasonIs('STAFF_NOT_FOUND'));

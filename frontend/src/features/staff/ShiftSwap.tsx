@@ -418,7 +418,7 @@ export function DoubleReview({ onLogout, onPending, onChanged }: { onLogout: () 
           <h2 className="text-headline-sm text-on-surface">Duyệt làm 2 ca trong ngày</h2>
           {!!data?.length && <span className="rounded-full bg-error-container px-2 py-0.5 text-caption font-semibold text-on-error-container">{data.length} chờ duyệt</span>}
         </div>
-        <p className="text-caption text-on-surface-variant">Mỗi nhân viên chỉ làm 1 ca mỗi ngày. Duyệt thì ca thứ 2 mới vào lịch, chưa duyệt thì chỗ vẫn trống cho người khác.</p>
+        <p className="text-caption text-on-surface-variant">Mỗi nhân viên chỉ làm 1 ca mỗi ngày. Duyệt thì ca thứ 2 mới vào lịch và tính mức tăng ca, chưa duyệt thì chỗ vẫn trống cho người khác.</p>
         <Banner msg={error} />
         <Notice text={notice} />
         <ul className="grid gap-space-sm sm:grid-cols-2 xl:grid-cols-3">

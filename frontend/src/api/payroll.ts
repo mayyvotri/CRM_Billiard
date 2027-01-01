@@ -4,7 +4,7 @@ import { API_BASE, ApiError, apiRequest, freshAccessToken } from './client'
 export type Wage = { effectiveFrom: string; hourlyRate: number; overtimeRate?: number | null; nightShift: boolean } // overtimeRate null = theo mức tăng ca chung
 export type WageInput = { hourlyRate: number; overtimeRate: number | null; nightShift: boolean; effectiveFrom: string }
 export type StoreRates = { effectiveFrom: string; eveningRate: number | null; nightStart: string; nightEnd: string }
-export type PayWarning = 'NO_WAGE' | 'NO_STORE_RATE'
+export type PayWarning = 'NO_WAGE' | 'NO_STORE_RATE' | 'NO_OVERTIME_RATE'
 export type PayPending = { open: number; missingOut: number; closing?: number; overtimePending: number; overtimeMinutes: number }
 export type PaySummary = { minutes: number; dayMinutes: number; nightMinutes: number; amount: number; days: number }
 /** Thưởng nhiệm vụ: amount đã duyệt, pending chờ duyệt. Thiếu khi máy chủ còn bản cũ */
@@ -31,12 +31,13 @@ export type PayItem = {
   overtime?: { minutes: number; rate: number; amount: number } | null // tăng ca tính theo mức riêng
   note: string | null
   overtimeApproved?: boolean
+  second?: boolean // ca thứ 2 trong ngày: tính mức tăng ca
   fix?: PayFix | null // quản lý đã sửa / thêm lượt này
 }
 /** Sửa công trực tiếp: added = lượt do quản lý thêm */
 export type PayFix = { reason: string; added: boolean }
 /** 1 bên của 1 dòng bảng chi tiết */
-export type PayPart = { inAt: string; outAt: string | null; minutes: number; rate: number | null; amount: number; attendanceId?: string; fix?: PayFix }
+export type PayPart = { inAt: string; outAt: string | null; minutes: number; rate: number | null; amount: number; attendanceId?: string; fix?: PayFix; second?: boolean } // second: ca thứ 2 trong ngày, cả lượt nằm bên tăng ca
 export type PayTable = {
   // rate / overtimeRate: giá tiền/h áp dụng ngày đó, có cả ngày nghỉ (thiếu ở tháng chốt trước 01/01/2027)
   rows: { day: number; date: string; rate?: number | null; overtimeRate?: number | null; work: PayPart | null; overtime: PayPart | null }[]

@@ -36,6 +36,8 @@ info:
     **Mỗi nhân viên 1 ca / ngày** (27/12/2026, tính theo ngày bắt đầu ca):
     - Đăng ký ca thứ 2 cùng ngày → 409 `DOUBLE_SHIFT`; gửi lại với `requestDouble: true` → yêu cầu chờ duyệt (`myRequestPositionId`),
       chưa có lịch, chưa giữ chỗ, rút lại lúc nào cũng được (`DELETE /roster/signup/{shiftId}`).
+    - Cùng ngày, ca sau chỉ gối tối đa 3 giờ lên cuối ca trước (vd Tối 16–23 + Khuya 22) thì không tính là trùng giờ (02/01/2027); chồng nhiều hơn → `SHIFT_OVERLAP`.
+      Chấm công tự tách ở giờ bắt đầu ca sau, ca sau tính mức tăng ca.
     - Chủ quán / quản lý duyệt ở `/roster/double-shifts` tới trước giờ bắt đầu ca (kiểm tra lại còn chỗ, trùng giờ). Không tự duyệt cho mình.
     - Quản lý xếp ca thứ 2 cho người khác: phải gửi `allowDouble: true` (lịch tuần và `POST /shifts`). Đổi ca làm ai có 2 ca trong ngày
       → `doubles` ở danh sách chờ duyệt; duyệt đổi ca = duyệt luôn.

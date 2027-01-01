@@ -28,6 +28,7 @@ import { bonusOf } from './task.service.js';
 // - Thưởng nhiệm vụ đã duyệt (bonus, 28/12/2026) tính riêng, không nằm trong summary.amount: tổng nhận = amount + bonus.amount.
 // - Tăng ca đã duyệt: lấy mức đầu tiên có trong: giá riêng của lượt đó (payrollSheets.overtimeRates) → mức riêng của nhân viên
 //   (wageHistory.overtimeRate) → mức tăng ca chung của quán → tính như giờ thường.
+// - Làm 2 ca trong ngày (02/01/2027): chấm công tách mỗi ca 1 lượt, ca sau tính cả lượt theo mức tăng ca.
 // - Bảng chốt lương (30/12/2026, payrollSheets): thực nhận = lương + thưởng − giữ áo + trả áo − phạt − âm quầy/kho − ứng.
 //   Quản lý (tài khoản Nhân viên có shift.manage) xem, nhập khoản, đặt lương nhân viên thường; chủ quán chốt + đặt hạn nhập.
 // - Tiền phạt bỏ ca (31/12/2026, attendances.walkout.penalty) và các khoản phạt nhân viên (penalties, penalty.service.js)
@@ -136,14 +137,18 @@ export function nightMinutesOf(segments, { nightStart, nightEnd }) {
   return Math.floor(ms / MINUTE);
 }
 
+/** Lượt của ca thứ 2 (trở đi) trong ngày: cùng ngày công còn lượt của một ca khác bắt đầu trước. */
+const isSecondShift = (a, rows) =>
+  !!a.shiftId && !!a.plannedStartAt && rows.some((r) => r.workDate === a.workDate && r.shiftId && String(r.shiftId) !== String(a.shiftId) && r.plannedStartAt && new Date(r.plannedStartAt) < new Date(a.plannedStartAt));
+
 const payPart = (minutes, rate) => Math.round((minutes * rate) / 60);
 
 /**
- * Tính 1 lượt chấm công. rates: mức chung của quán (loadRates); wageHistory: lịch sử lương của người đó; otOverride: giá tăng ca riêng của lượt này.
+ * Tính 1 lượt chấm công. rates: mức chung của quán (loadRates); wageHistory: lịch sử lương của người đó; otOverride: giá tăng ca riêng của lượt này; second: ca thứ 2 trong ngày, cả lượt tính mức tăng ca.
  * parts = các dòng của bảng chi tiết (giờ làm / tăng ca, mỗi mức 1 dòng); tiền của lượt = tổng các dòng.
  * overtime chỉ có khi tăng ca tính theo mức riêng; không thì phút tăng ca nằm trong dayMinutes / nightMinutes.
  */
-function payLine(a, wageHistory, rates, otOverride = null) {
+function payLine(a, wageHistory, rates, otOverride = null, second = false) {
   const store = effectiveAt(rates.store, a.workDate);
   const wage = effectiveAt(wageHistory, a.workDate);
   const night = { nightStart: store?.nightStart ?? DEFAULT_NIGHT.nightStart, nightEnd: store?.nightEnd ?? DEFAULT_NIGHT.nightEnd };
@@ -161,14 +166,16 @@ function payLine(a, wageHistory, rates, otOverride = null) {
       const rate = overtime && otRate != null ? otRate : p.night ? nightRate : dayRate;
       return { overtime, night: p.night, inAt: iso(p.from), outAt: iso(p.to), minutes: p.minutes, rate, amount: rate == null ? 0 : payPart(p.minutes, rate) };
     });
-  const parts = [...partsOf(paidSegments(a), minutes - otMinutes, false), ...(otMinutes ? partsOf(overtimeSegments(a), otMinutes, true) : [])];
+  const parts = [...partsOf(paidSegments(a), minutes - otMinutes, second), ...(otMinutes ? partsOf(overtimeSegments(a), otMinutes, true) : [])];
   const own = (p) => p.overtime && otRate != null;
   const sum = (list, key) => list.reduce((n, p) => n + p[key], 0);
   const nightMinutes = sum(parts.filter((p) => p.night), 'minutes');
   const dayMinutes = sum(parts.filter((p) => !p.night && !own(p)), 'minutes');
   if (!wage) warnings.push('NO_WAGE');
   if (nightShift && dayMinutes > 0 && !store?.eveningRate) warnings.push('NO_STORE_RATE');
-  const overtime = otMinutes && otRate != null ? { minutes: otMinutes, rate: otRate, amount: sum(parts.filter(own), 'amount') } : null;
+  if (second && minutes && wage && otRate == null) warnings.push('NO_OVERTIME_RATE');
+  const otTotal = second ? minutes : otMinutes;
+  const overtime = otTotal && otRate != null ? { minutes: otTotal, rate: otRate, amount: sum(parts.filter(own), 'amount') } : null;
   return { minutes, dayMinutes, nightMinutes, dayRate, nightRate, overtime, parts, amount: wage ? sum(parts, 'amount') : null, warnings };
 }
 
@@ -208,6 +215,7 @@ async function monthOfUser(userId, month, rates, profile, now, bonuses = null, o
   const walkout = { count: 0, pending: 0, penalty: 0 }; // bỏ ca: pending = chưa đánh giá mức phạt
   const sum = { minutes: 0, dayMinutes: 0, nightMinutes: 0, amount: 0 };
   for (const a of rows) {
+    const second = isSecondShift(a, rows);
     if (a.status === 'OPEN' && new Date(a.checkInAt) > new Date(now - 24 * 3_600_000)) {
       pending.open += 1;
       continue;
@@ -215,7 +223,7 @@ async function monthOfUser(userId, month, rates, profile, now, bonuses = null, o
     if (a.status !== 'CLOSED') {
       const closing = awaitsClose(a); // ca tới hết khách: chờ quản lý duyệt giờ ra, không cần sửa công
       pending[closing ? 'closing' : 'missingOut'] += 1;
-      items.push({ id: String(a._id), workDate: a.workDate, shiftName: a.shiftName ?? null, checkInAt: iso(a.checkInAt), checkOutAt: null, status: 'MISSING_OUT', minutes: 0, dayMinutes: 0, nightMinutes: 0, dayRate: null, nightRate: null, amount: 0, overtime: null, parts: [], overtimeApproved: false, fix: null, note: closing ? 'Chờ quản lý duyệt giờ ra: chưa tính' : 'Quên tan ca: chưa tính, chờ duyệt sửa công' });
+      items.push({ id: String(a._id), workDate: a.workDate, shiftName: a.shiftName ?? null, checkInAt: iso(a.checkInAt), checkOutAt: null, status: 'MISSING_OUT', minutes: 0, dayMinutes: 0, nightMinutes: 0, dayRate: null, nightRate: null, amount: 0, overtime: null, parts: [], overtimeApproved: false, second, fix: null, note: closing ? 'Chờ quản lý duyệt giờ ra: chưa tính' : 'Quên tan ca: chưa tính, chờ duyệt sửa công' });
       continue;
     }
     if (awaitsClose(a)) pending.closing += 1;
@@ -229,7 +237,7 @@ async function monthOfUser(userId, month, rates, profile, now, bonuses = null, o
       if (a.walkout.penalty == null) walkout.pending += 1;
       if (a.walkout.penalty !== 0) penaltyItems.push({ id: String(a._id), kind: 'WALKOUT', date: a.workDate, amount: a.walkout.penalty ?? null, reason: a.walkout.reason, by: null });
     }
-    const line = payLine(a, profile?.wageHistory, rates, otRates[String(a._id)] ?? null);
+    const line = payLine(a, profile?.wageHistory, rates, otRates[String(a._id)] ?? null, second);
     line.warnings.forEach((w) => warnings.add(w));
     sum.minutes += line.minutes;
     sum.dayMinutes += line.dayMinutes;
@@ -238,9 +246,9 @@ async function monthOfUser(userId, month, rates, profile, now, bonuses = null, o
     items.push({
       id: String(a._id), workDate: a.workDate, shiftName: a.shiftName ?? null, checkInAt: iso(a.checkInAt), checkOutAt: iso(a.checkOutAt), status: 'CLOSED',
       minutes: line.minutes, dayMinutes: line.dayMinutes, nightMinutes: line.nightMinutes, dayRate: line.dayRate, nightRate: line.nightRate, amount: line.amount,
-      overtime: line.overtime, parts: line.parts, overtimeApproved: (a.flags ?? []).includes('OVERTIME_APPROVED'),
+      overtime: line.overtime, parts: line.parts, overtimeApproved: (a.flags ?? []).includes('OVERTIME_APPROVED'), second,
       fix: a.fix ? { reason: a.fix.reason, added: !!a.fix.added } : null, // quản lý đã sửa / thêm lượt này
-      note: a.walkout ? `Bỏ ca: ${a.walkout.penalty == null ? 'chờ đánh giá mức phạt' : a.walkout.penalty ? `phạt ${a.walkout.penalty.toLocaleString('vi-VN')}đ` : 'không phạt'}` : (a.flags ?? []).includes('OVERTIME_PENDING') ? `Có ${a.overtimeMinutes} phút tăng ca chờ duyệt (chưa tính)` : (a.flags ?? []).includes('OVERTIME_APPROVED') ? 'Đã gồm tăng ca được duyệt' : awaitsClose(a) ? 'Chờ quản lý duyệt giờ ra: chưa tính' : (a.flags ?? []).includes('EARLY_PENDING') ? 'Vào ca sớm chờ duyệt (phần vào sớm chưa tính)' : (a.flags ?? []).includes('EARLY_APPROVED') ? 'Đã gồm phần vào ca sớm được đồng ý' : null,
+      note: a.walkout ? `Bỏ ca: ${a.walkout.penalty == null ? 'chờ đánh giá mức phạt' : a.walkout.penalty ? `phạt ${a.walkout.penalty.toLocaleString('vi-VN')}đ` : 'không phạt'}` : (a.flags ?? []).includes('OVERTIME_PENDING') ? `Có ${a.overtimeMinutes} phút tăng ca chờ duyệt (chưa tính)` : (a.flags ?? []).includes('OVERTIME_APPROVED') ? 'Đã gồm tăng ca được duyệt' : awaitsClose(a) ? 'Chờ quản lý duyệt giờ ra: chưa tính' : (a.flags ?? []).includes('EARLY_PENDING') ? 'Vào ca sớm chờ duyệt (phần vào sớm chưa tính)' : (a.flags ?? []).includes('EARLY_APPROVED') ? 'Đã gồm phần vào ca sớm được đồng ý' : second ? 'Ca thứ 2 trong ngày: tính mức tăng ca' : null,
     });
   }
   const today = vnDate(now);
@@ -277,10 +285,12 @@ function tableOf(month, items, rateOn) {
     const work = [];
     const overtime = [];
     for (const i of items.filter((x) => x.workDate === date)) {
-      if (i.status !== 'CLOSED') work.push({ inAt: i.checkInAt, outAt: null, minutes: 0, rate: null, amount: 0, attendanceId: i.id });
-      else if (!i.parts.some((p) => !p.overtime)) work.push({ inAt: i.checkInAt, outAt: i.checkOutAt, minutes: 0, rate: null, amount: 0, attendanceId: i.id, ...(i.fix ? { fix: i.fix } : {}) }); // 0 phút vẫn hiện để sửa được
+      const side = i.second ? overtime : work; // ca thứ 2 trong ngày nằm bên tăng ca
+      const mark = { ...(i.second ? { second: true } : {}), ...(i.fix ? { fix: i.fix } : {}) };
+      if (i.status !== 'CLOSED') side.push({ inAt: i.checkInAt, outAt: null, minutes: 0, rate: null, amount: 0, attendanceId: i.id, ...mark });
+      else if (i.second ? !i.parts.length : !i.parts.some((p) => !p.overtime)) side.push({ inAt: i.checkInAt, outAt: i.checkOutAt, minutes: 0, rate: null, amount: 0, attendanceId: i.id, ...mark }); // 0 phút vẫn hiện để sửa được
       for (const { overtime: isOt, inAt, outAt, minutes, rate, amount } of i.parts) {
-        (isOt ? overtime : work).push({ inAt, outAt, minutes, rate, amount, attendanceId: i.id, ...(i.fix && !isOt ? { fix: i.fix } : {}) });
+        (isOt ? overtime : work).push({ inAt, outAt, minutes, rate, amount, attendanceId: i.id, ...(i.second || !isOt ? mark : {}) });
         total[isOt ? 'overtimeMinutes' : 'workMinutes'] += minutes;
         total[isOt ? 'overtimeAmount' : 'workAmount'] += amount;
       }
@@ -518,8 +528,9 @@ export async function setEntry(userId, { month, ...input }, ctx, now = new Date(
 export async function setOvertimeRate(userId, { attendanceId, rate }, ctx, now = new Date()) {
   const { user } = await loadStaffProfile(userId);
   assertCanEdit(ctx.actor, user);
-  const a = await Attendance.findOne({ _id: attendanceId, userId: user._id }, { workDate: 1, flags: 1 }).lean();
-  if (!a || !(a.flags ?? []).includes('OVERTIME_APPROVED')) throw new AppError('NOT_FOUND', 'Không tìm thấy lượt tăng ca đã duyệt');
+  const a = await Attendance.findOne({ _id: attendanceId, userId: user._id }, { workDate: 1, flags: 1, shiftId: 1, plannedStartAt: 1 }).lean();
+  const sameDay = a ? await Attendance.find({ userId: user._id, workDate: a.workDate }, { workDate: 1, shiftId: 1, plannedStartAt: 1 }).lean() : [];
+  if (!a || !((a.flags ?? []).includes('OVERTIME_APPROVED') || isSecondShift(a, sameDay))) throw new AppError('NOT_FOUND', 'Không tìm thấy lượt tăng ca đã duyệt');
   const month = a.workDate.slice(0, 7);
   const before = (await assertOpen(month, ctx.actor, now))?.overtimeRates?.[String(a._id)] ?? null;
   const key = `overtimeRates.${a._id}`;

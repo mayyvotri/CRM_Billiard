@@ -80,6 +80,7 @@ export type MyToday = {
   early?: { waiting: 'STAFF' | 'MANAGER'; minutes: number; relieves: { id: string; fullName: string | null } | null } | null // đơn vào sớm chưa có kết quả
   handovers?: Handover[] // người ca sau vào sớm, chờ mình xác nhận giao ca
   unscheduled: { id: string; requestedAt: string } | null // đơn vào ca đột xuất đang chờ duyệt
+  secondShift?: { name: string; startAt: string } | null // làm 2 ca hôm nay, ca thứ 2 chưa bắt đầu: tới giờ tự chuyển ca
   nextShift: { id: string; name: string; startAt: string; endAt: string | null; checkInFrom: string } | null
 }
 

@@ -628,6 +628,11 @@ function DetailDialog({ row, month, canEdit, fail, onWage, onChanged, onClose, o
               Chưa đặt lương cho nhân viên này, các ngày có công chưa tính tiền.
             </p>
           )}
+          {data.warnings.includes('NO_OVERTIME_RATE') && (
+            <p role="note" className="rounded-xl bg-error-container/60 px-space-md py-2 text-body-sm text-on-error-container">
+              Chưa đặt mức tăng ca: ca thứ 2 trong ngày đang tạm tính theo lương giờ thường. Đặt ở tab Mức chung hoặc mức riêng của nhân viên.
+            </p>
+          )}
           {data.warnings.includes('NO_STORE_RATE') && (
             <p role="note" className="rounded-xl bg-error-container/60 px-space-md py-2 text-body-sm text-on-error-container">
               Quán chưa đặt mức ca tối thường: giờ trước giờ khuya đang tạm tính theo lương riêng.

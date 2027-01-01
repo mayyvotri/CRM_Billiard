@@ -6,12 +6,13 @@ import app from '../src/app.js';
 import { Attendance } from '../src/models/Attendance.js';
 import { Shift } from '../src/models/Shift.js';
 import { Store } from '../src/models/Store.js';
+import { StaffProfile } from '../src/models/StaffProfile.js';
 import { User } from '../src/models/User.js';
 import { AttendanceRequest } from '../src/models/AttendanceRequest.js';
 import { Notification } from '../src/models/Notification.js';
-import { getPayroll, setClosed } from '../src/services/payroll.service.js';
+import { getPayroll, getStaffPay, setClosed, setOvertimeRate } from '../src/services/payroll.service.js';
 import { Setting } from '../src/models/Setting.js';
-import { approveRequest, clock, createCorrection, endForWalkout, getDayBoard, getMyToday, listWalkouts, fixAttendance, listClosings, remindClosings, requestUnscheduled, reviewWalkout, setClosing, undoWalkout } from '../src/services/attendance.service.js';
+import { addAttendance, approveRequest, clock, createCorrection, endForWalkout, getDayBoard, getMyToday, listWalkouts, fixAttendance, listClosings, refreshEarly, remindClosings, requestUnscheduled, reviewWalkout, setClosing, undoWalkout } from '../src/services/attendance.service.js';
 import { runWithStore, storeSettingKey } from '../src/utils/tenant.js';
 
 // Chấm công: /api/v1/attendance
@@ -148,6 +149,54 @@ describe('Chấm công bằng Wi-Fi quán', () => {
     await assert.rejects(clockAt(staff, 'IN', at('2026-12-23T01:40:00+07:00')), reasonIs('NOT_SCHEDULED'));
     await Attendance.updateOne({ _id: a._id }, { $set: { status: 'MISSING_OUT', checkOutAt: null, closeAt: null } });
     await assert.rejects(createCorrection(actor(staff), { attendanceId: a._id, checkOutAt: '2026-12-23T01:30:00+07:00', reason: 'quên bấm' }, at('2026-12-23T20:00:00+07:00')), reasonIs('CLOSE_BY_MANAGER'));
+  });
+
+  it('làm 2 ca trong ngày: vào 1 lần, tan 1 lần, tự tách ở giờ bắt đầu ca thứ 2; ca sau tính mức tăng ca', async () => {
+    const night = await plan(at('2026-12-22T21:00:00+07:00'), at('2026-12-23T02:00:00+07:00'), [staff._id], { name: 'Ca 21h' });
+    await plan(at('2026-12-22T16:00:00+07:00'), at('2026-12-22T23:00:00+07:00'), [staff._id, other._id]);
+    const close = await plan(at('2026-12-22T22:00:00+07:00'), null, [other._id], { name: 'Ca khuya', untilClose: true });
+    for (const u of [staff, other]) await StaffProfile.create({ userId: u._id, employeeCode: `NV-${u.fullName}`, template: 'STAFF', wageHistory: [{ effectiveFrom: '2026-12-01', hourlyRate: 25000, overtimeRate: 40000 }] });
+    await clockAt(staff, 'IN', at('2026-12-22T16:00:00+07:00'));
+    await clockAt(other, 'IN', at('2026-12-22T16:00:00+07:00'));
+    assert.deepEqual((await getMyToday(actor(staff), at('2026-12-22T18:00:00+07:00'))).secondShift, { name: 'Ca 21h', startAt: '2026-12-22T14:00:00.000Z' });
+    // Tới giờ ca sau: tự chuyển, chạy nhiều lần cùng lúc vẫn chỉ 1 lượt
+    const t = at('2026-12-22T22:04:00+07:00');
+    await Promise.all([1, 2, 3].map(() => refreshEarly(t)));
+    const rows = (u) => Attendance.find({ userId: u._id }).sort({ checkInAt: 1 }).lean();
+    assert.deepEqual((await rows(staff)).map((r) => [r.shiftName, r.status, r.workedMinutes, r.earlyMinutes, r.lateMinutes]), [['Ca tối', 'CLOSED', 300, 0, 0], ['Ca 21h', 'OPEN', 0, 0, 0]]);
+    assert.equal(String((await rows(staff))[1].shiftId), String(night._id));
+    await clockAt(staff, 'OUT', at('2026-12-23T02:00:00+07:00'));
+    await clockAt(other, 'OUT', at('2026-12-23T03:00:00+07:00'));
+    const now = at('2026-12-23T10:00:00+07:00');
+    const payOfUser = async (u) => (await getPayroll({ month: '2026-12' }, now)).rows.find((r) => r.id === String(u._id));
+    // 16–21 = 5h × 25k, 21–02 = 5h × 40k
+    assert.equal((await payOfUser(staff)).summary.amount, 125000 + 200000);
+    // 16–22 cơ bản; 22–hết khách chờ quản lý duyệt rồi mới tính tăng ca
+    assert.equal((await payOfUser(other)).summary.amount, 150000);
+    await setClosing(close._id, { people: [{ attendanceId: String((await rows(other))[1]._id), endAt: '2026-12-23T03:00:00+07:00' }] }, { actor: actor(boss) }, now);
+    assert.equal((await payOfUser(other)).summary.amount, 150000 + 200000);
+    const day = (await getStaffPay(String(other._id), { month: '2026-12' }, now)).table.rows.find((r) => r.date === '2026-12-22');
+    assert.deepEqual([day.work.minutes, day.work.rate, day.overtime.minutes, day.overtime.rate, day.overtime.second], [360, 25000, 300, 40000, true]);
+    // Giá tăng ca riêng của 1 lượt: đặt được cho ca thứ 2, không đặt được cho ca đầu
+    const [first, second] = await rows(other);
+    await setOvertimeRate(String(other._id), { attendanceId: String(second._id), rate: 50000 }, { actor: actor(boss) }, now);
+    assert.equal((await payOfUser(other)).summary.amount, 150000 + 250000);
+    await assert.rejects(setOvertimeRate(String(other._id), { attendanceId: String(first._id), rate: 50000 }, { actor: actor(boss) }, now));
+  });
+
+  it('làm 2 ca: về trước ca thứ 2 thì không tách; thêm công tay qua 2 ca cũng tự tách', async () => {
+    await plan(at('2026-12-22T16:00:00+07:00'), at('2026-12-22T23:00:00+07:00'), [staff._id, other._id]);
+    await plan(at('2026-12-22T21:00:00+07:00'), at('2026-12-23T02:00:00+07:00'), [staff._id, other._id], { name: 'Ca 21h' });
+    await clockAt(staff, 'IN', at('2026-12-22T16:00:00+07:00'));
+    const out = await clockAt(staff, 'OUT', at('2026-12-22T20:58:00+07:00'));
+    assert.deepEqual([out.workedMinutes, out.earlyMinutes], [298, 0]);
+    await refreshEarly(at('2026-12-22T21:05:00+07:00'));
+    assert.equal(await Attendance.countDocuments({ userId: staff._id }), 1);
+    assert.equal((await clockAt(staff, 'IN', at('2026-12-22T20:59:00+07:00'))).shiftName, 'Ca 21h');
+
+    await addAttendance({ userId: String(other._id), checkInAt: '2026-12-22T16:00:00+07:00', checkOutAt: '2026-12-23T02:00:00+07:00', reason: 'Điện thoại hỏng' }, { actor: actor(boss) }, at('2026-12-23T10:00:00+07:00'));
+    const added = await Attendance.find({ userId: other._id }).sort({ checkInAt: 1 }).lean();
+    assert.deepEqual(added.map((r) => [r.shiftName, r.workedMinutes, r.earlyMinutes]), [['Ca tối', 300, 0], ['Ca 21h', 300, 0]]);
   });
 
   it('API duyệt giờ ca khuya: cần quyền shift.manage, body sai 400, ca có giờ kết thúc 409', async () => {

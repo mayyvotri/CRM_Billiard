@@ -153,7 +153,7 @@ describe('Lịch tuần: nhân viên đăng ký lịch tuần này khi quản l�
     assert.equal(khuya.endAt, null);
   });
 
-  it('đăng ký = có lịch luôn; hết chỗ → SLOT_FULL; đã có trong ca → ALREADY_SIGNED; chồng giờ (Tối 16–23 với Khuya 22–) → SHIFT_OVERLAP', async () => {
+  it('đăng ký = có lịch luôn; hết chỗ → SLOT_FULL; đã có trong ca → ALREADY_SIGNED; Khuya 22– gối giờ Tối 16–23 → xin làm ca thứ 2', async () => {
     const v = await getSignup(actor(staff), NOW);
     const toi = shiftOf(v, WEEK, 'Ca tối');
     const after = await signUp(actor(staff), { shiftId: toi.id, positionId: pos.quay }, NOW);
@@ -171,7 +171,7 @@ describe('Lịch tuần: nhân viên đăng ký lịch tuần này khi quản l�
     await assert.rejects(signUp(actor(other), { shiftId: toi.id, positionId: pos.quay }, NOW), reasonIs('SLOT_FULL'));
     await assert.rejects(signUp(actor(staff), { shiftId: toi.id, positionId: pos.khu }, NOW), reasonIs('ALREADY_SIGNED'));
     const khuya = shiftOf(v, WEEK, 'Ca khuya');
-    await assert.rejects(signUp(actor(staff), { shiftId: khuya.id, positionId: pos.quay }, NOW), reasonIs('SHIFT_OVERLAP'));
+    await assert.rejects(signUp(actor(staff), { shiftId: khuya.id, positionId: pos.quay }, NOW), reasonIs('DOUBLE_SHIFT'));
     await assert.rejects(signUp(actor(other), { shiftId: khuya.id, positionId: pos.khu }, NOW), reasonIs('POSITION_NOT_IN_SHIFT'));
     // Người khác vẫn đăng ký Ca khuya được
     assert.equal(shiftOf(await signUp(actor(other), { shiftId: khuya.id, positionId: pos.quay }, NOW), WEEK, 'Ca khuya').myPositionId, pos.quay);

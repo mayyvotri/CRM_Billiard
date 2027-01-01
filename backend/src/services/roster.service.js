@@ -318,6 +318,19 @@ export async function ensureWeek(weekStart, actor, now = new Date()) {
 
 export const endOf = (s) => (s.plannedEndAt ? new Date(s.plannedEndAt) : new Date(new Date(s.startAt).getTime() + UNTIL_CLOSE_ASSUMED_HOURS * HOUR_MS));
 
+/**
+ * Trùng giờ hay không. Cùng ngày mà ca sau chỉ gối lên cuối ca trước (vd Tối 16–23 + Khuya 22–hết khách, hoặc ca 21–02) thì KHÔNG tính là trùng:
+ * một người làm nối 2 ca được (vẫn phải duyệt ca thứ 2), chấm công tự tách ở giờ bắt đầu ca sau (02/01/2027).
+ */
+export const DOUBLE_OVERLAP_HOURS = 3;
+export const clashes = (a, b) => {
+  const [x, y] = new Date(a.startAt) <= new Date(b.startAt) ? [a, b] : [b, a];
+  const from = new Date(y.startAt).getTime();
+  const over = Math.min(endOf(x), endOf(y)) - from;
+  if (over <= 0) return false;
+  return !(x.shiftDate === y.shiftDate && x.plannedEndAt && from > new Date(x.startAt).getTime() && endOf(y) > endOf(x) && over <= DOUBLE_OVERLAP_HOURS * HOUR_MS);
+};
+
 /** Các ca khác đã xếp cho người này trong cùng ngày (theo ngày bắt đầu ca). */
 export const sameDayShifts = (userId, shiftDate, exceptIds = []) =>
   Shift.find({ _id: { $nin: exceptIds }, shiftDate, staffIds: userId, scheduledBy: { $ne: null } }).sort({ startAt: 1 }).lean();
@@ -465,7 +478,7 @@ export async function signUp(actor, { shiftId, positionId, requestDouble = false
   }
   // Không chồng giờ với ca khác của mình (kể cả ca khuya chủ nhật với ca sáng thứ 2 tuần sau)
   const others = await Shift.find({ templateId: { $ne: null }, 'assignments.userId': uid, startAt: { $gt: new Date(new Date(shift.startAt).getTime() - DAY_MS), $lt: endOf(shift) } }).lean();
-  const clash = others.find((o) => new Date(o.startAt) < endOf(shift) && new Date(shift.startAt) < endOf(o));
+  const clash = others.find((o) => clashes(o, shift));
   if (clash) throw new AppError('INVALID_STATE', `Trùng giờ với ca bạn đã đăng ký: ${fmtShift(clash)}`, [{ reason: 'SHIFT_OVERLAP', shiftId: String(clash._id) }]);
 
   const pid = new mongoose.Types.ObjectId(positionId);
@@ -660,7 +673,7 @@ export async function assignStaff(shiftId, { userId, positionId, allowDouble = f
   }
   // Không chồng giờ với ca khác của người đó (mọi ca đã xếp, không chỉ lịch tuần)
   const near = await Shift.find({ _id: { $ne: shift._id }, staffIds: uid, startAt: { $gt: new Date(new Date(shift.startAt).getTime() - DAY_MS), $lt: endOf(shift) } }).lean();
-  const clash = near.find((o) => endOf(o) > new Date(shift.startAt));
+  const clash = near.find((o) => clashes(o, shift));
   if (clash) throw new AppError('INVALID_STATE', `${staff.fullName} đã có ca trùng giờ: ${fmtShift(clash)}`, [{ reason: 'SHIFT_OVERLAP', shiftId: String(clash._id) }]);
   const sameDay = await sameDayShifts(uid, shift.shiftDate, [shift._id]);
   if (sameDay.length) {

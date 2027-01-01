@@ -33,8 +33,9 @@ import { currentStoreId, storeFilter, storeSettingKey } from '../utils/tenant.js
 //   lúc có người vào thay + 15 phút (không sớm hơn giờ hết ca của mình).
 // - Quên tan ca → nhân viên gửi "Sửa công", chủ quán duyệt mới tính công.
 // - Bỏ ca (31/12/2026): quản lý / chủ quán thấy ai đang trong ca, ai bỏ đi thì cho ra ca từ lúc đó, phạt ngay hoặc đánh dấu để cuối tháng đánh giá.
-// - Ca tới hết khách (ca khuya, 01/01/2027): nhân viên chỉ bấm tan ca, không giao ca cho ai. Quản lý / chủ quán chốt giờ kết thúc chung cho cả ca,
-//   chốt xong mới tính công: về sớm hơn tính tới lúc bấm, muộn hơn hoặc quên bấm tính tới giờ chốt; sửa riêng từng người được.
+// - Ca tới hết khách (ca khuya, 01/01/2027): vào ca / tan ca bình thường, không chọn người thay. Quản lý / chủ quán duyệt giờ ra từng người
+//   (đúng giờ bấm hoặc sửa lại) rồi mới tính công, không cộng 15 phút.
+// - Làm 2 ca trong ngày (02/01/2027): chấm 1 lần vào, 1 lần ra; tới giờ bắt đầu ca thứ 2 tự tách thành 2 lượt (splitDoubles).
 // - Chỉ tài khoản loại "Nhân viên" mới chấm công (tài khoản quầy là máy dùng chung).
 
 const MINUTE = 60 * 1000;
@@ -59,7 +60,8 @@ export const payStartOf = (a) => new Date(a.plannedStartAt && a.plannedStartAt >
 /** Về sớm: so với giờ hết ca, hoặc lúc đã xác nhận giao ca cho người vào sớm. */
 const leftEarly = (a, out) => {
   if (!a.plannedEndAt) return 0;
-  const due = a.relief?.early && a.relief.at < a.plannedEndAt ? a.relief.at : a.plannedEndAt;
+  let due = a.relief?.early && a.relief.at < a.plannedEndAt ? a.relief.at : a.plannedEndAt;
+  if (a.continuedAt && a.continuedAt < due) due = a.continuedAt; // làm nối sang ca thứ 2
   return overGrace(diffMinutes(due, out));
 };
 
@@ -312,11 +314,12 @@ export function payCapOf(a) {
   const ms = (d) => new Date(d).getTime();
   const grace = PAY_GRACE_MINUTES * MINUTE;
   const caps = [];
-  if (a.relief?.early) return new Date(ms(a.relief.at) + grace);
+  const next = a.continuedAt ? ms(a.continuedAt) : Infinity; // làm nối 2 ca: từ giờ này tính vào ca thứ 2
+  if (a.relief?.early) return new Date(Math.min(ms(a.relief.at) + grace, next));
   if (a.relief?.at) caps.push(ms(a.relief.at) + grace, ...(a.plannedEndAt ? [ms(a.plannedEndAt)] : []));
   else if (a.plannedEndAt) caps.push(ms(a.plannedEndAt) + grace);
   if (a.coverUntil) caps.push(ms(a.coverUntil) + grace);
-  return caps.length ? new Date(Math.max(...caps)) : null;
+  return caps.length ? new Date(Math.min(Math.max(...caps), next)) : null;
 }
 
 /** Ở lại hỗ trợ người ca sau xin trễ: tới lúc người đó vào ca (chưa đến thì tới giờ đã xin). null = không ở lại. */
@@ -381,6 +384,55 @@ async function findEarlyShift(userId, now) {
 
 const markMissing = (id) => Attendance.updateOne({ _id: id, status: 'OPEN' }, { $set: { status: 'MISSING_OUT' } });
 
+/** Ca thứ 2 trong ngày mà người này làm nối tiếp ca của lượt a (bắt đầu trước khi ca đầu hết giờ, hoặc ngay sau đó). */
+async function continuedShift(a) {
+  if (!a.shiftId || !a.plannedStartAt || !a.plannedEndAt) return null;
+  const until = new Date(new Date(a.plannedEndAt).getTime() + PAY_GRACE_MINUTES * MINUTE);
+  const rows = await Shift.find({ _id: { $ne: a.shiftId }, staffIds: a.userId, scheduledBy: { $ne: null }, shiftDate: a.workDate }).lean();
+  return rows.filter((s) => plannedStart(s) > new Date(a.plannedStartAt) && plannedStart(s) <= until).sort((x, y) => plannedStart(x) - plannedStart(y))[0] ?? null;
+}
+
+/**
+ * Làm 2 ca trong ngày (02/01/2027): vào ca 1 lần, tan ca 1 lần. Tới giờ bắt đầu ca thứ 2 mà còn đang làm ca đầu thì tự tách:
+ * đóng lượt ca đầu, mở lượt ca thứ 2 cùng lúc đó. Bảng lương tính ca thứ 2 theo mức tăng ca. Chạy mỗi 5 phút + trước khi chấm công / mở màn hình.
+ */
+async function splitDoubles(now, userId = null) {
+  const rows = await Attendance.find({ status: 'OPEN', shiftId: { $ne: null }, plannedEndAt: { $ne: null }, ...(userId && { userId }) }).lean();
+  for (let a of rows) {
+    for (let s = await continuedShift(a); s && plannedStart(s) <= now && plannedStart(s) > a.checkInAt; s = a.plannedEndAt ? await continuedShift(a) : null) {
+      if (await Attendance.exists({ userId: a.userId, shiftId: s._id })) break;
+      const at = plannedStart(s);
+      const first = { ...a, continuedAt: at, coverUntil: null };
+      let next = null;
+      try {
+        await mongoose.connection.transaction(async (session) => {
+          next = null;
+          const res = await Attendance.updateOne(
+            { _id: a._id, status: 'OPEN', flags: hasFlag(a, 'EARLY_APPROVED') ? 'EARLY_APPROVED' : { $ne: 'EARLY_APPROVED' } },
+            { $set: { status: 'CLOSED', checkOutAt: at, continuedAt: at, coverUntil: null, workedMinutes: payOf(first, at).worked, earlyMinutes: 0, overtimeMinutes: 0 } },
+            { session },
+          );
+          if (!res.modifiedCount) return;
+          [next] = await Attendance.create([{
+            userId: a.userId, workDate: s.shiftDate, shiftId: s._id, shiftName: s.name, plannedStartAt: at, plannedEndAt: s.plannedEndAt ?? null, checkInAt: at,
+          }], { session });
+        });
+      } catch (err) {
+        if (err?.code !== 11000) throw err;
+        break; // vừa có lượt khác được mở cùng lúc
+      }
+      if (!next) break;
+      await closeLateRequest(a.userId, s._id, at);
+      await notifySafe(a.userId, {
+        type: 'SYSTEM', title: `Bạn đã chuyển sang ${s.name}`, referenceType: 'ATTENDANCE_REQUEST', referenceId: next._id,
+        message: `Hôm nay bạn làm 2 ca. ${a.shiftName ?? 'Ca đầu'} tính tới ${fmtVnTime(at)}, từ giờ đó là ${s.name}, tính mức tăng ca. Khi về bấm "Tan ca" một lần.`,
+      });
+      emitToStoreStaff(currentStoreId(), 'attendance:changed', { workDate: a.workDate });
+      a = next.toObject();
+    }
+  }
+}
+
 /** Không có ca để vào: báo rõ chưa tới giờ hay không có ca. */
 async function rejectNoShift(userId, now) {
   const next = await Shift.findOne({ staffIds: userId, scheduledBy: { $ne: null }, status: { $ne: 'CLOSED' }, startAt: { $gt: now, $lte: new Date(now.getTime() + 12 * HOUR) } }).sort({ startAt: 1 }).lean();
@@ -417,6 +469,7 @@ async function reliefOptions(userId, shift, now) {
 
 async function checkIn(userId, now, free, relieves = null, early = false, reason = null) {
   await closeHandedOver(now, userId);
+  await splitDoubles(now, userId);
   const open = await Attendance.findOne({ userId, status: 'OPEN' });
   if (open && !isStale(open, now)) throw new AppError('INVALID_STATE', 'Bạn đã vào ca rồi', [{ reason: 'ALREADY_CHECKED_IN' }]);
   if (open) await markMissing(open._id);
@@ -500,6 +553,7 @@ async function checkIn(userId, now, free, relieves = null, early = false, reason
 
 async function checkOut(userId, now, reason) {
   await closeHandedOver(now, userId, true);
+  await splitDoubles(now, userId); // làm nối 2 ca: bấm tan ca là tan ca thứ 2
   const open = await Attendance.findOne({ userId, status: 'OPEN' });
   if (!open) throw new AppError('INVALID_STATE', 'Bạn chưa vào ca', [{ reason: 'NOT_CHECKED_IN' }]);
   if (isStale(open, now)) {
@@ -507,6 +561,7 @@ async function checkOut(userId, now, reason) {
     throw new AppError('INVALID_STATE', `Lượt vào ca trước đã quá ${MAX_OPEN_HOURS} giờ, được ghi là quên chấm tan ca. Hãy báo chủ quán.`, [{ reason: 'MISSING_OUT' }]);
   }
   open.coverUntil = await coverUntilOf(open);
+  open.continuedAt = plannedStart((await continuedShift(open)) ?? {}) ?? null; // còn ca thứ 2: về trước ca đó không tính về sớm tới hết ca đầu
   const untilClose = isUntilClose(open); // giờ công chờ quản lý chốt
   const { worked, extra } = untilClose ? { worked: 0, extra: 0 } : payOf(open, now);
   const flags = open.coverUntil && now > open.plannedEndAt ? ['COVER'] : [];
@@ -520,6 +575,7 @@ async function checkOut(userId, now, reason) {
         status: 'CLOSED',
         checkOutAt: now,
         coverUntil: open.coverUntil,
+        continuedAt: open.continuedAt,
         workedMinutes: worked,
         overtimeMinutes: overtime,
         earlyMinutes: leftEarly(open, now),
@@ -599,6 +655,7 @@ export async function getMyToday(actor, now = new Date()) {
   const next = free ? null : (upcoming.find((s) => !done.has(String(s._id))) ?? null);
   const ahead = free || current || planned ? null : await findEarlyShift(userId, now);
   const { handovers, early } = await myEarly(userId, current);
+  const second = current ? await continuedShift(current) : null;
   return {
     serverTime: iso(now),
     current: current ? { ...toAttendanceDTO(current), workedMinutes: diffMinutes(now, current.checkInAt) } : null,
@@ -613,6 +670,8 @@ export async function getMyToday(actor, now = new Date()) {
     relievedBy: current?.relief ? ((await User.findById(current.relief.userId, { fullName: 1 }).lean())?.fullName ?? 'Người ca sau') : null,
     // Đơn vào ca đột xuất đang chờ quản lý duyệt
     unscheduled: waiting ? { id: waiting._id.toString(), requestedAt: iso(waiting.requestedCheckInAt) } : null,
+    // Làm 2 ca hôm nay, ca thứ 2 chưa bắt đầu: làm tiếp thì không cần bấm tan ca
+    secondShift: second ? { name: second.name, startAt: iso(plannedStart(second)) } : null,
     nextShift: next ? { id: next._id.toString(), name: next.name, startAt: iso(plannedStart(next)), endAt: iso(next.plannedEndAt), checkInFrom: iso(plannedStart(next).getTime() - EARLY_CHECKIN_MINUTES * MINUTE) } : null,
   };
 }
@@ -702,6 +761,7 @@ export async function refreshEarly(now = new Date()) {
     if (await forwardEarly(r, 'NO_REPLY')) emitToStoreStaff(currentStoreId(), 'attendance:changed', { requestId: String(r._id) });
   }
   await closeHandedOver(now);
+  await splitDoubles(now);
 }
 
 /** Phần của tôi: ai vào sớm đang chờ tôi xác nhận; đơn vào ca sớm của lượt đang làm. */
@@ -954,6 +1014,8 @@ function fixTimes({ checkInAt, checkOutAt }, now) {
 async function recount(a, start, end, overtime, session) {
   const next = { ...a, checkInAt: start, checkOutAt: end, closeAt: isUntilClose(a) ? end : null }; // ca tới hết khách: giờ sửa là giờ chốt của người này
   next.coverUntil = await coverUntilOf(next);
+  const second = await continuedShift(next); // giờ ra không quá giờ bắt đầu ca thứ 2: phần sau thuộc lượt của ca đó
+  next.continuedAt = second && end <= plannedStart(second) ? plannedStart(second) : null;
   const { worked, extra } = payOf(next, end);
   const ot = overtime ? extra : 0;
   // Nhiều lượt trong cùng 1 ca: chỉ lượt đầu tính trễ, chỉ lượt cuối tính về sớm
@@ -965,10 +1027,10 @@ async function recount(a, start, end, overtime, session) {
   if (next.coverUntil && end > a.plannedEndAt) flags.push('COVER');
   if (ot) flags.push('OVERTIME_APPROVED');
   return {
-    status: 'CLOSED', checkInAt: start, checkOutAt: end, closeAt: next.closeAt, coverUntil: next.coverUntil,
+    status: 'CLOSED', checkInAt: start, checkOutAt: end, closeAt: next.closeAt, coverUntil: next.coverUntil, continuedAt: next.continuedAt,
     workedMinutes: worked + ot, overtimeMinutes: ot,
     lateMinutes: unexcused, excusedLateMinutes: late - unexcused,
-    earlyMinutes: same.some((r) => r.checkInAt > start) ? 0 : leftEarly(a, end),
+    earlyMinutes: same.some((r) => r.checkInAt > start) ? 0 : leftEarly(next, end),
     flags: [...flags, 'CORRECTED'],
   };
 }
@@ -1038,15 +1100,22 @@ export async function addAttendance({ userId, reason, overtime = false, ...input
   const shift = shifts
     .filter((s) => plannedStart(s) < end && (s.plannedEndAt ?? new Date(plannedStart(s).getTime() + MAX_OPEN_HOURS * HOUR)) > start)
     .sort((x, y) => Math.abs(plannedStart(x) - start) - Math.abs(plannedStart(y) - start))[0];
-  const base = {
-    _id: new mongoose.Types.ObjectId(), userId: user._id, workDate: shift?.shiftDate ?? vnDate(start), shiftId: shift?._id ?? null,
-    shiftName: shift?.name ?? (manager ? MANAGER_SHIFT : null), plannedStartAt: shift ? plannedStart(shift) : null, plannedEndAt: shift?.plannedEndAt ?? null,
-  };
+  const baseOf = (s, from) => ({
+    _id: new mongoose.Types.ObjectId(), userId: user._id, workDate: s?.shiftDate ?? vnDate(from), shiftId: s?._id ?? null,
+    shiftName: s?.name ?? (manager ? MANAGER_SHIFT : null), plannedStartAt: s ? plannedStart(s) : null, plannedEndAt: s?.plannedEndAt ?? null,
+  });
+  const base = baseOf(shift, start);
+  // Làm 2 ca trong ngày: tách ở giờ bắt đầu ca thứ 2
+  const second = shift ? await continuedShift(base) : null;
+  const cut = second && plannedStart(second) > start && plannedStart(second) < end ? plannedStart(second) : null;
+  const pieces = cut ? [[base, start, cut], [baseOf(second, cut), cut, end]] : [[base, start, end]];
   await withOpenPayroll(base.workDate.slice(0, 7), ctx.actor, now, async (session) => {
     await assertNoOverlap(user._id, start, end, base._id, session);
-    const doc = { ...base, ...(await recount(base, start, end, overtime, session)), fix: { reason, by: ctx.actor.id, at: now, added: true } };
-    await Attendance.create([doc], { session });
-    await AuditLog.create([{ actorId: ctx.actor.id, action: 'ATTENDANCE_ADD', entityType: 'Attendance', entityId: base._id, before: null, after: { workDate: doc.workDate, checkInAt: iso(start), checkOutAt: iso(end), workedMinutes: doc.workedMinutes, reason }, requestId: ctx.requestId ?? null }], { session });
+    for (const [b, from, to] of pieces) {
+      const doc = { ...b, ...(await recount(b, from, to, overtime, session)), fix: { reason, by: ctx.actor.id, at: now, added: true } };
+      await Attendance.create([doc], { session });
+      await AuditLog.create([{ actorId: ctx.actor.id, action: 'ATTENDANCE_ADD', entityType: 'Attendance', entityId: b._id, before: null, after: { workDate: doc.workDate, checkInAt: iso(from), checkOutAt: iso(to), workedMinutes: doc.workedMinutes, reason }, requestId: ctx.requestId ?? null }], { session });
+    }
   });
   await tellFix(base, user, `thêm công ${fmtVnTime(start)} – ${fmtVnTime(end)}`, reason, ctx.actor);
   return toAttendanceDTO(await Attendance.findById(base._id).lean());

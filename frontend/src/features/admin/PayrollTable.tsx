@@ -98,10 +98,10 @@ export function TotalTable({ data, onOpen, onEdit }: { data: Payroll; onOpen: (r
 export function DetailTable({ name, table, baseRate, overtimeRate, onOvertime, onWork }: { name: string; table: PayTable; baseRate?: number | null; overtimeRate?: number | null; onOvertime?: (p: PayPart, date: string) => void; onWork?: (p: PayPart | null, date: string) => void }) {
   const head = ['Ngày', 'Giờ vào', 'Giờ ra', 'Tổng giờ làm', 'Giá tiền/h', 'Tổng tiền']
   const today = vnToday()
-  const fixes = [...new Map(table.rows.flatMap((r) => (r.work?.fix ? [[r.work.attendanceId, { date: r.date, fix: r.work.fix }] as const] : []))).values()]
+  const fixes = [...new Map(table.rows.flatMap((r) => [r.work, r.overtime].flatMap((p) => (p?.fix ? [[p.attendanceId, { date: r.date, fix: p.fix }] as const] : [])))).values()]
   const clock = (day: number, date: string, p: PayPart | null, overtime: boolean, out: boolean) => {
     const text = !p ? '' : out ? (p.outAt ? fmtTime(p.outAt) : '?') : fmtTime(p.inAt)
-    if (overtime || !onWork) return text
+    if ((overtime && !p?.second) || !onWork) return text // bên tăng ca chỉ sửa giờ được ở lượt của ca thứ 2
     if (p?.attendanceId)
       return (
         <button type="button" aria-label={`Sửa công ngày ${day}: giờ ${out ? 'ra' : 'vào'}`} onClick={() => onWork(p, date)} className="cursor-pointer text-blue-700 underline">
@@ -121,7 +121,7 @@ export function DetailTable({ name, table, baseRate, overtimeRate, onOvertime, o
       <td className={money}>{clock(day, date, p, overtime, false)}</td>
       <td className={money}>
         {clock(day, date, p, overtime, true)}
-        {p?.fix && !overtime && '*'}
+        {p?.fix && '*'}
       </td>
       <td className={money}>{fmtDuration(p?.minutes ?? 0)}</td>
       <td className={money}>

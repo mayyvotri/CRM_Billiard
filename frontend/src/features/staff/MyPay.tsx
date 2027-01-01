@@ -25,6 +25,7 @@ const card = 'rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm'
 const stepBtn = 'flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high'
 const WARNING_TEXT: Record<PayWarning, string> = {
   NO_WAGE: 'Chưa có lương theo giờ cho các ngày này, chưa tính được tiền. Hãy báo chủ quán.',
+  NO_OVERTIME_RATE: 'Chưa đặt mức tăng ca: ca thứ 2 trong ngày đang tạm tính theo lương giờ thường.',
   NO_STORE_RATE: 'Quán chưa đặt mức ca tối thường: giờ trước giờ khuya đang tạm tính theo lương của bạn.',
 }
 const rateText = (w: Wage) => `${fmtVnd(w.hourlyRate)}/giờ${w.overtimeRate ? ` · tăng ca ${fmtVnd(w.overtimeRate)}/giờ` : ''}${w.nightShift ? ' · nhân viên khuya' : ''}`

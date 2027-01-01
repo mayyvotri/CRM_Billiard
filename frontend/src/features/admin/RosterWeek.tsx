@@ -330,6 +330,14 @@ export default function RosterWeek({ user, onLogout, onNavigate }: Props) {
   )
 }
 
+/** Trùng giờ. Cùng ngày mà ca sau chỉ gối tối đa 3 giờ lên cuối ca trước (vd Tối 16–23 + Khuya 22) thì làm nối được (giống clashes ở máy chủ). */
+function clashes(a: WeekShift, b: WeekShift, sameDay: boolean) {
+  const [x, y] = Date.parse(a.startAt) <= Date.parse(b.startAt) ? [a, b] : [b, a]
+  const from = Date.parse(y.startAt)
+  const over = Math.min(endMs(x), endMs(y)) - from
+  return over > 0 && !(sameDay && !!x.endAt && from > Date.parse(x.startAt) && endMs(y) > endMs(x) && over <= 3 * 3_600_000)
+}
+
 function PickStaff({ pick, board, staff, loading, busy, onClose, onPick }: { pick: Pick; board: WeekBoard; staff: ClockStaff[]; loading: boolean; busy: boolean; onClose: () => void; onPick: (u: ClockStaff, allowDouble: boolean, onDouble: () => void) => void }) {
   const [confirmId, setConfirmId] = useState<string | null>(null) // người đã có ca trong ngày: bấm lần 2 mới xếp
   // Ca của từng người trong tuần (để gợi ý trùng giờ, số ca)
@@ -340,7 +348,7 @@ function PickStaff({ pick, board, staff, loading, busy, onClose, onPick }: { pic
     .filter((u) => !target.slots.some((sl) => sl.taken.some((t) => t.id === u.id)))
     .map((u) => {
       const mine = shiftsOf(u.id)
-      const clash = mine.find(({ s }) => Date.parse(s.startAt) < endMs(target) && Date.parse(target.startAt) < endMs(s))
+      const clash = mine.find(({ s, date }) => clashes(s, target, date === pick.date))
       const minutes = mine.filter(({ s }) => s.endAt).reduce((m, { s }) => m + Math.round((endMs(s) - Date.parse(s.startAt)) / 60000), 0)
       const same = mine.find((x) => x.date === pick.date)
       return { u, count: mine.length, minutes, clash, same }
@@ -365,7 +373,7 @@ function PickStaff({ pick, board, staff, loading, busy, onClose, onPick }: { pic
             <div className="min-w-0 flex-1">
               <p className="truncate text-body-sm font-semibold text-on-surface">{u.fullName ?? 'Nhân viên'}</p>
               <p className="text-caption text-on-surface-variant">
-                {clash ? `Trùng giờ: ${clash.s.name} ${weekdayOf(clash.date).toLowerCase()}` : confirmId === u.id ? 'Đã có ca trong ngày này. Bấm "Xếp ca thứ 2" nếu vẫn muốn xếp.' : same ? `Đã có ${same.s.name} trong ngày này` : count ? `Đã có ${count} ca tuần này${minutes ? ` · ${fmtDuration(minutes)}` : ''}` : 'Chưa có ca tuần này'}
+                {clash ? `Trùng giờ: ${clash.s.name} ${weekdayOf(clash.date).toLowerCase()}` : confirmId === u.id ? 'Đã có ca trong ngày này, ca sau tính mức tăng ca. Bấm "Xếp ca thứ 2" nếu vẫn muốn xếp.' : same ? `Đã có ${same.s.name} trong ngày này` : count ? `Đã có ${count} ca tuần này${minutes ? ` · ${fmtDuration(minutes)}` : ''}` : 'Chưa có ca tuần này'}
               </p>
             </div>
             <button type="button" disabled={busy || !!clash}

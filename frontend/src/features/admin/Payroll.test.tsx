@@ -118,6 +118,29 @@ describe('Lương nhân viên', () => {
     expect(body).toMatchObject({ rate: 40000, effectiveFrom: expect.stringMatching(/-01$/) })
   })
 
+  it('làm 2 ca trong ngày: ca thứ 2 nằm bên tăng ca, sửa giờ được; chưa đặt mức tăng ca thì nhắc', async () => {
+    const part = { minutes: 300, rate: 25000, amount: 125000 }
+    const item = { workDate: '2026-12-21', status: 'CLOSED', minutes: 300, dayMinutes: 300, nightMinutes: 0, dayRate: 25000, nightRate: null, amount: 125000, note: null }
+    server.use(
+      http.get('/api/v1/payroll/staff/:id', () =>
+        ok({
+          user: { id: 'u1', fullName: 'Trần Khoa', employeeCode: null }, history: [], month: '2026-12', wage: null, upcomingWage: null, store: null, summary: payroll().rows[0].summary, pending: zero, warnings: ['NO_OVERTIME_RATE'],
+          items: [{ ...item, id: 'a1', shiftName: 'Ca tối', checkInAt: '2026-12-21T09:00:00.000Z', checkOutAt: '2026-12-21T14:00:00.000Z' }, { ...item, id: 'a2', shiftName: 'Ca 21h', second: true, checkInAt: '2026-12-21T14:00:00.000Z', checkOutAt: '2026-12-21T19:00:00.000Z' }],
+          table: {
+            rows: [{ day: 21, date: '2026-12-21', work: { ...part, inAt: '2026-12-21T09:00:00.000Z', outAt: '2026-12-21T14:00:00.000Z', attendanceId: 'a1' }, overtime: { ...part, inAt: '2026-12-21T14:00:00.000Z', outAt: '2026-12-21T19:00:00.000Z', attendanceId: 'a2', second: true } }],
+            total: { workMinutes: 300, workAmount: 125000, overtimeMinutes: 300, overtimeAmount: 125000 },
+          },
+        }),
+      ),
+    )
+    const user = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Bảng chi tiết Trần Khoa' }))
+    const dlg = screen.getByRole('dialog', { name: /Lương Trần Khoa/ })
+    expect(await within(dlg).findByText(/Chưa đặt mức tăng ca/)).toBeInTheDocument()
+    await user.click(within(dlg).getAllByRole('button', { name: 'Sửa công ngày 21: giờ ra' })[1])
+    expect(within(within(dlg).getByRole('group', { name: 'Sửa công' })).getByLabelText('Giờ vào')).toHaveValue('21:00')
+  })
+
   it('chi tiết: bấm tên trên bảng tổng → bảng từng ngày 2 bên + lịch sử lương; đổi giá tăng ca 1 ngày', async () => {
     const table = (rate: number) => ({
       rows: [

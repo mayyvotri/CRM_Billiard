@@ -132,6 +132,11 @@ function ClockConfirm({ action, manager, today, onStale, onClose, onDone, onRequ
           <FieldError id="early-reason-err" msg={reasonErr} />
         </>
       )}
+      {action === 'OUT' && today?.secondShift && (
+        <p className="rounded-xl bg-tertiary-fixed p-space-sm text-body-sm text-on-tertiary-fixed-variant">
+          Hôm nay bạn còn {today.secondShift.name} từ {fmtTime(today.secondShift.startAt)}. Làm tiếp thì không cần bấm tan ca, tới giờ hệ thống tự chuyển ca.
+        </p>
+      )}
       {action === 'OUT' && today?.current?.shiftId && !today.current.plannedEndAt && (
         <p className="rounded-xl bg-surface-container-low p-space-sm text-body-sm text-on-surface">Ca này làm tới hết khách: quản lý xem và duyệt giờ ra của bạn, duyệt xong giờ mới vào bảng lương.</p>
       )}

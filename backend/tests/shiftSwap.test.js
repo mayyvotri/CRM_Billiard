@@ -139,7 +139,7 @@ describe('Đổi ca giữa 2 nhân viên', () => {
     const free = await getSwapOptions(actor(mai), { shiftId: String(a._id) }, NOW);
     assert.deepEqual(free.mine.map((x) => x.name), ['Ca sáng']);
     assert.deepEqual(free.candidates.map((c) => [c.user.fullName, c.shift.name, c.shift.positionName]), [['Võ Phát', 'Ca tối', 'Chạy khu']]);
-    await roster('Ca chiều', '2026-12-31T14:00', '2026-12-31T18:00', [[mai, POS.khu]]);
+    await roster('Ca chiều', '2026-12-31T13:00', '2026-12-31T21:00', [[mai, POS.khu]]);
     await assert.rejects(ask(), reasonIs('SHIFT_OVERLAP'));
     assert.equal((await getSwapOptions(actor(mai), { shiftId: String(a._id) }, NOW)).candidates.length, 0);
   });
@@ -219,7 +219,7 @@ describe('Đổi ca giữa 2 nhân viên', () => {
     const huy = await User.create({ fullName: 'Đặng Huy', email: 'huy@t.vn', role: 'STAFF', status: 'ACTIVE' });
     const lan = await User.create({ fullName: 'Trần Lan', email: 'lan@t.vn', role: 'STAFF', status: 'ACTIVE' });
     await User.create({ fullName: 'Quầy', email: 'quay@t.vn', role: 'STAFF', status: 'ACTIVE', staffType: 'COUNTER' });
-    await roster('Ca chiều', '2026-12-30T14:00', '2026-12-30T18:00', [[huy, POS.khu]]);
+    await roster('Ca chiều', '2026-12-30T11:00', '2026-12-30T18:00', [[huy, POS.khu]]);
     await roster('Ca tối', '2026-12-30T18:00', '2026-12-30T23:00', [[phat, POS.khu]]);
     const { receivers } = await getSwapOptions(actor(mai), { shiftId: String(a._id) }, NOW);
     assert.deepEqual(receivers.map((x) => [x.user.fullName, x.sameDay]), [['Trần Lan', false], ['Võ Phát', true]]);

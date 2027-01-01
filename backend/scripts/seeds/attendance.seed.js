@@ -14,6 +14,7 @@ import { staffIdsOf } from './users.seed.js';
 //   - Giao ca: hôm gần nhất An vào thay Huy lúc hết ca, Huy ở lại thêm có lý do (tăng ca chờ duyệt)
 //   - Bỏ ca: 2 lần của Huy (1 chờ cuối tháng đánh giá, 1 đã phạt 50.000đ)
 //   - Ca khuya tới hết khách: 1 ca chờ quản lý duyệt giờ ra (Huy đã bấm tan ca, An quên bấm), 1 ca đã duyệt 02:30 (Huy bấm 03:00, quản lý sửa lại)
+//   - Làm 2 ca trong ngày: 1 ngày của Huy (Tối 16:00 + Ca 21h), tách ở 21:00, ca sau tính mức tăng ca
 //   - Hôm nay: An (trong ca) và Quân (quản lý) đang làm, Huy chưa tới giờ.
 //   - Tài khoản thật (--staff): bỏ ngày hôm qua và ca hôm nay để không chồng ca thật; ca đang làm do module tasks tạo.
 //   - Duyệt công: 1 đơn sửa công + 1 tăng ca + 1 vào ca đột xuất đang chờ; 1 tăng ca + 1 vào ca đột xuất đã duyệt.
@@ -21,7 +22,7 @@ const oid = (n) => new mongoose.Types.ObjectId(`d3a0a77e0000${String(n).padStart
 const VN = 7 * HOUR;
 const vnDay = (t) => new Date(t + VN).toISOString().slice(0, 10);
 const SHIFT_NAMES = { day: `${DEMO_PREFIX}Ca ngày`, soon: `${DEMO_PREFIX}Ca tối` };
-const ALL_IDS = Array.from({ length: 40 }, (_, i) => oid(i + 1));
+const ALL_IDS = Array.from({ length: 50 }, (_, i) => oid(i + 1));
 
 export default {
   name: 'attendance',
@@ -145,6 +146,18 @@ export default {
       }
     }
 
+    // Làm 2 ca trong ngày: vào ca 1 lần, tự tách ở 21:00 (ca sau tính mức tăng ca)
+    {
+      const start = midnight - (past.length + back + 3) * DAY + 16 * HOUR;
+      const cut = start + 5 * HOUR;
+      const late = `${DEMO_PREFIX}Ca 21h`;
+      await putShift(18, { name: SHIFT_NAMES.soon, start, end: start + 7 * HOUR, staffIds: [id.huy], status: 'CLOSED' });
+      await putShift(19, { name: late, start: cut, end: cut + 5 * HOUR, staffIds: [id.huy], status: 'CLOSED' });
+      await putAttendance(41, { userId: id.huy, shift: 18, name: SHIFT_NAMES.soon, start, end: start + 7 * HOUR, inAt: start, outAt: cut, status: 'CLOSED' });
+      await Attendance.updateOne({ _id: oid(41) }, { $set: { continuedAt: new Date(cut) } });
+      await putAttendance(42, { userId: id.huy, shift: 19, name: late, start: cut, end: cut + 5 * HOUR, inAt: cut, outAt: cut + 5 * HOUR, status: 'CLOSED' });
+    }
+
     // Đơn vào ca đột xuất còn chờ duyệt (hôm Huy không có ca)
     const askAt = midnight - (past.length + back) * DAY + 17 * HOUR;
     requests += 1;
@@ -172,7 +185,7 @@ export default {
       await putAttendance(33, { ...free, start: dayStart, inAt: dayStart, status: 'OPEN' });
     }
 
-    return { 'ca làm việc': 14 + (id.an ? 3 : 0) - (staff ? 2 : 0) - (busy ? 1 : 0), 'lượt chấm công': past.length + (id.an ? 5 : 0) + (staff ? 0 : 3), 'đơn sửa công / tăng ca / đột xuất': requests };
+    return { 'ca làm việc': 16 + (id.an ? 3 : 0) - (staff ? 2 : 0) - (busy ? 1 : 0), 'lượt chấm công': past.length + 2 + (id.an ? 5 : 0) + (staff ? 0 : 3), 'đơn sửa công / tăng ca / đột xuất': requests };
   },
 
   async reset() {

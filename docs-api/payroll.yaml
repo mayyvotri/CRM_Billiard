@@ -20,6 +20,10 @@ info:
     **Tăng ca đã duyệt (30/12/2026):** × `overtimeRate` của nhân viên, hoặc giá riêng của lượt đó; không cài thì tính như giờ thường
     (khi đó phút tăng ca nằm trong dayMinutes / nightMinutes, `overtime: null`).
 
+    **Làm 2 ca trong ngày (02/01/2027):** chấm công tách mỗi ca 1 lượt ở giờ bắt đầu ca thứ 2. Lượt của ca thứ 2 (`second: true`) tính **cả lượt** theo mức tăng ca
+    (giá riêng của lượt → mức riêng của nhân viên → mức chung của quán), nằm bên `overtime` của bảng chi tiết.
+    Chưa đặt mức tăng ca → tạm tính lương giờ thường, cảnh báo `NO_OVERTIME_RATE`. Chỉ làm ca sau mà không làm ca đầu thì tính lương cơ bản.
+
     **Bảng chốt lương tháng (30/12/2026):** `net = salary + bonus − shirtHold + shirtReturn − penalty − shortage − advance` (có thể âm);
     `bonus` = thưởng nhiệm vụ + `bonusExtra`. Chốt rồi thì số liệu tháng đóng băng cho tới khi mở lại.
     Sáng ngày 1, chủ quán + quản lý nhận thông báo `PAYROLL` về tháng vừa xong.
@@ -217,7 +221,7 @@ components:
       properties: { salary: { type: integer }, bonus: { type: integer }, penalty: { type: integer }, shortage: { type: integer }, shirtHold: { type: integer }, shirtReturn: { type: integer }, advance: { type: integer }, net: { type: integer } }
     PayPart:
       type: [object, 'null']
-      properties: { inAt: { type: string, format: date-time }, outAt: { type: [string, 'null'], format: date-time }, minutes: { type: integer }, rate: { type: [integer, 'null'] }, amount: { type: integer }, attendanceId: { type: string }, fix: { type: object, description: 'Có khi quản lý đã sửa / thêm lượt này', properties: { reason: { type: string }, added: { type: boolean } } } }
+      properties: { inAt: { type: string, format: date-time }, outAt: { type: [string, 'null'], format: date-time }, minutes: { type: integer }, rate: { type: [integer, 'null'] }, amount: { type: integer }, attendanceId: { type: string }, second: { type: boolean, description: Ca thứ 2 trong ngày }, fix: { type: object, description: 'Có khi quản lý đã sửa / thêm lượt này', properties: { reason: { type: string }, added: { type: boolean } } } }
     StoreRates:
       type: [object, 'null']
       properties: { effectiveFrom: { type: string }, eveningRate: { type: [integer, 'null'] }, nightStart: { type: string }, nightEnd: { type: string } }
@@ -272,7 +276,7 @@ components:
         store: { $ref: '#/components/schemas/StoreRates' }
         summary: { $ref: '#/components/schemas/Summary' }
         pending: { $ref: '#/components/schemas/Pending' }
-        warnings: { type: array, items: { type: string, enum: [NO_WAGE, NO_STORE_RATE] } }
+        warnings: { type: array, items: { type: string, enum: [NO_WAGE, NO_STORE_RATE, NO_OVERTIME_RATE] } }
         items:
           type: array
           items:
