@@ -290,7 +290,7 @@ export default function App() {
         return <AdminDashboard user={user} onLogout={goLogin} onNavigate={navigate} onOpenStore={openStore} />
       }
       // Dashboard toàn quán chỉ dành cho Boss; M36 dành cho Staff (Boss mở M36 → về M30, TC-M36-23)
-      if ((view.page === 'dashboard' || view.page === 'staffDashboard') && user.role === 'BOSS')
+      if (['dashboard', 'staffDashboard', 'counterScan', 'earnQr'].includes(view.page) && user.role === 'BOSS')
         return <BossDashboard user={user} onLogout={goLogin} onNavigate={navigate} />
       // Dashboard nhân viên: chấm công, lịch làm việc của chính mình
       if (user.role === 'STAFF' && (view.page === 'employeeDashboard' || view.page === 'myAttendance' || view.page === 'mySchedule'))
@@ -343,11 +343,12 @@ export default function App() {
         return <AdminNotificationCenter user={user} onLogout={goLogin} onNavigate={navigate} onOpenCustomer={(customerId) => setView({ name: 'customerDetail', user, customerId })} />
       // M29: Boss quản lý danh mục; Staff trao quà (reward.verify)
       if (view.page === 'rewards') return <RewardManager user={user} onLogout={goLogin} onNavigate={navigate} />
-      // Quét QR / nhập OTP tại quầy: voucher (xác nhận đã dùng) + mã nhận quà RED-… (trao quà) – Boss & Staff
+      // Quét QR / nhập OTP tại quầy: voucher (xác nhận đã dùng) + mã nhận quà RED-… (trao quà) – tài khoản quầy
       // Đối chiếu mã tích điểm quầy tạo trong ngày: chỉ chủ quán
       if (view.page === 'earnQrDay' && user.role === 'BOSS') return <CounterScan mode="day" user={user} onLogout={goLogin} onNavigate={navigate} />
-      if (view.page === 'earnQr') return <CounterScan mode="earn" user={user} onLogout={goLogin} onNavigate={navigate} />
-      if (view.page === 'counterScan') return <CounterScan user={user} onLogout={goLogin} onNavigate={navigate} />
+      if (view.page === 'earnQr' && user.role === 'STAFF') return <CounterScan mode="earn" user={user} onLogout={goLogin} onNavigate={navigate} />
+      // Chủ quán không quét / tạo mã (việc của tài khoản quầy): màn cũ còn nhớ → về Dashboard
+      if (view.page === 'counterScan' && user.role === 'STAFF') return <CounterScan user={user} onLogout={goLogin} onNavigate={navigate} />
       if (view.page === 'points')
         return <PointLedger user={user} onLogout={goLogin} onNavigate={navigate} onOpenCustomer={(customerId) => setView({ name: 'customerDetail', user, customerId })} />
       return (

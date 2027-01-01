@@ -27,7 +27,7 @@ import { genericError, inputCls } from './adminUiUtils'
 // Màn M29 "Quản lý danh mục quà tặng & đổi thưởng" (Stitch e3062a408b24459eb49dcebc2a5e2f74), UC-33..UC-38, UC-57, UC-59, UC-66.
 // - Boss: danh mục quà (tạo / sửa / ẩn-hiện / nhập kho / xóa), KPI, hủy & hoàn điểm. Staff: chỉ tab lượt đổi + trao quà (reward.verify).
 // - Ảnh quà: JPG / PNG / WEBP ≤ 3MB, tải lên Cloudinary qua backend (kiểm tra cả ở client).
-// - "Quét QR nhận quà": ô nhập mã RED (máy quét mã vạch gõ thẳng vào ô).
+// - "Tra mã": ô nhập mã RED (máy quét mã vạch gõ thẳng vào ô).
 // - Bỏ so với Stitch (không có dữ liệu): "+2 mới tuần này", "+18.5%" so với tháng trước, bộ lọc nâng cao.
 
 const SEARCH_DEBOUNCE_MS = 300
@@ -237,14 +237,14 @@ export default function RewardManager({ user, onLogout, onNavigate = () => {} }:
   const redPages = reds?.meta ? Math.max(1, Math.ceil(reds.meta.total / RED_LIMIT)) : 1
 
   const scanForm = (
-              <form onSubmit={lookup} className="flex w-full gap-2 lg:w-auto" aria-label="Quét QR nhận quà">
+              <form onSubmit={lookup} className="flex w-full gap-2 lg:w-auto" aria-label="Tra mã nhận quà">
                 <label className="relative block min-w-0 flex-1">
                   <span className="sr-only">Mã nhận quà</span>
                   <Icon name="qr_code_scanner" size={18} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-outline" />
                   <input aria-label="Mã nhận quà" value={scan} onChange={(e) => setScan(e.target.value)} placeholder="Quét / nhập mã RED-…" className={`${isBoss ? 'w-56' : 'h-11 w-full'} rounded-lg bg-surface-container-low py-2 pr-3 pl-9 font-mono text-body-sm focus:ring-1 focus:ring-primary-container focus:outline-none`} />
                 </label>
                 <button type="submit" className={`shrink-0 cursor-pointer rounded-lg px-4 py-2 text-body-sm-medium ${isBoss ? 'bg-surface-container-high text-on-surface' : 'bg-primary-container text-on-primary'}`}>
-                  {isBoss ? 'Quét QR nhận quà' : 'Tra mã'}
+                  Tra mã
                 </button>
               </form>
   )
@@ -1023,7 +1023,7 @@ function CancelRedemptionModal({ r, onClose, onDone }: { r: AdminRedemption; onC
   )
 }
 
-// TC-M29-16: "In phiếu nhận" / "Xem phiếu chi tiết" (và kết quả "Quét QR nhận quà")
+// TC-M29-16: "In phiếu nhận" / "Xem phiếu chi tiết" (và kết quả "Tra mã")
 function SlipModal({ r, onClose, onVerify }: { r: AdminRedemption; onClose: () => void; onVerify: () => void }) {
   const badge = statusBadge(r)
   const rows: [string, ReactNode][] = [

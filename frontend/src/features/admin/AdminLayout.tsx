@@ -88,7 +88,6 @@ const NAV_GROUPS: NavGroup[] = [
       // Chủ quán: màn quầy tích / đổi điểm; nhân viên: giữ "Sắp ra mắt" như cũ
       { label: 'Tích & Đổi điểm', icon: 'loyalty', page: 'pointDesk', bossOnly: true },
       { label: 'Tích & Đổi điểm', icon: 'loyalty', staffOnly: true },
-      { label: 'Quét QR / OTP', icon: 'qr_code_scanner', page: 'counterScan' },
       { label: 'Mã tích điểm ở quầy', icon: 'qr_code_2', page: 'earnQrDay', bossOnly: true },
       { label: 'Quà tặng & Lượt đổi', icon: 'card_giftcard', page: 'rewards' },
       { label: 'Giao dịch điểm', icon: 'receipt_long', page: 'points' },
@@ -215,8 +214,8 @@ function ManagerLayout({ page, user, onNavigate, onLogout, title, note, children
         items={[
           ...(user.role === 'ADMIN'
             ? ([['Tổng quan', 'grid_view', 'adminDashboard'], ['Cảnh báo', 'warning', 'alerts'], ['Quán', 'storefront', 'stores']] as const)
-            : ([['Tổng quan', 'grid_view', 'dashboard'], ['Hội viên', 'group', 'customers'], ['Quét mã', 'qr_code_scanner', 'counterScan'], ['Chấm công', 'fingerprint', 'shiftBoard']] as const)
-          ).map(([label, icon, p]) => ({ label, icon, active: p === page, main: p === 'counterScan', leaves: true, onSelect: () => onNavigate(p) })),
+            : ([['Tổng quan', 'grid_view', 'dashboard'], ['Hội viên', 'group', 'customers'], ['Chấm công', 'fingerprint', 'shiftBoard']] as const)
+          ).map(([label, icon, p]) => ({ label, icon, active: p === page, leaves: true, onSelect: () => onNavigate(p) })),
           { label: 'Menu', icon: 'menu', onSelect: () => setDrawerOpen(true) },
         ]}
       />

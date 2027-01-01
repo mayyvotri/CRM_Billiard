@@ -326,11 +326,11 @@ describe('RewardManager (M29)', () => {
     await waitFor(() => expect(calls.reds.length).toBeGreaterThanOrEqual(2))
     // Quét QR: mã sai → báo lỗi; mã đúng → phiếu
     await user.type(screen.getByLabelText('Mã nhận quà'), 'RED-2026-99999')
-    await user.click(screen.getByRole('button', { name: 'Quét QR nhận quà' }))
+    await user.click(screen.getByRole('button', { name: 'Tra mã' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Không tìm thấy mã nhận quà "RED-2026-99999".')
     await user.clear(screen.getByLabelText('Mã nhận quà'))
     await user.type(screen.getByLabelText('Mã nhận quà'), 'RED-2026-00001')
-    await user.click(screen.getByRole('button', { name: 'Quét QR nhận quà' }))
+    await user.click(screen.getByRole('button', { name: 'Tra mã' }))
     const slip = await screen.findByRole('dialog', { name: 'Phiếu nhận quà' })
     await user.click(within(slip).getByRole('button', { name: 'Trao quà' }))
     await waitFor(() => expect(verified).toEqual(['1', '1']))

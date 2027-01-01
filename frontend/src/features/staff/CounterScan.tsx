@@ -18,7 +18,7 @@ import { DEFAULT_ERROR, fmtDate, fmtDateTime, fmtPhone, fmtPoints, fmtTime } fro
 import { Photo, Who } from '../admin/adminUi'
 import { vnToday } from '../admin/adminUiUtils'
 
-// Màn "Quét QR / OTP" tại quầy (Boss + Staff), 21/12/2026.
+// Màn "Quét QR / OTP" tại quầy, 21/12/2026; từ 01/01/2027 chỉ tài khoản quầy, chủ quán không có màn này.
 // - Quét QR bằng camera (thư viện qr-scanner, tải khi bấm "Bật camera") hoặc gõ tay mã.
 // - Tự nhận loại mã: 6 chữ số → OTP voucher (GET /vouchers/by-otp); "RED-…" → mã nhận quà (GET /rewards/redemptions/by-code);
 //   còn lại → mã voucher (GET /vouchers/by-code).
