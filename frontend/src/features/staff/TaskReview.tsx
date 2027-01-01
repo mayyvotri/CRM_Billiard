@@ -40,9 +40,10 @@ export default function TaskReview({ onLogout, onPending, onChanged }: { onLogou
         <Banner msg={error} />
         <Notice text={notice} />
         <ul className="grid gap-space-sm sm:grid-cols-2 xl:grid-cols-3">
-          {rows.map(({ key, t, x, who, mine }) => (
+          {rows.map(({ key, t, x, who, people, mine }) => (
             <ReviewCard
               key={key}
+              personId={people === 1 ? x.id : null}
               name={who}
               label={`Xem chi tiết: ${who}: ${t.name}`}
               lines={[t.name, whenOf(t, x)]}

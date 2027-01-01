@@ -6,7 +6,7 @@ import { Icon } from '../../components/Icon'
 import { useAction } from '../../hooks/useAction'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { Banner, CancelBtn, Modal, ReviewCard } from '../admin/adminUi'
+import { Avatar, Banner, CancelBtn, Modal, ReviewCard } from '../admin/adminUi'
 import { fmtTime, vnDateKey } from '../customer/format'
 import { dayMonth, fmtRange, weekdayOf } from './workFormat'
 
@@ -231,6 +231,7 @@ function PickSwap({ shift, giving, onClose, onSent, onLogout }: { shift: SwapShi
               <li key={c.key}>
                 <label className={`flex cursor-pointer items-center gap-space-sm rounded-xl p-space-sm ${picked === c.key ? 'bg-primary-container/30 ring-1 ring-primary' : 'bg-surface-container-low'}`}>
                   <input type="radio" name="swap" checked={picked === c.key} onChange={() => setPicked(c.key)} />
+                  <Avatar id={c.user.id} name={c.user.fullName} />
                   <span>
                     <span className="block text-body-sm font-bold text-on-surface">{nameOf(c.user)}</span>
                     {c.shift && <ShiftText s={c.shift} />}
@@ -277,6 +278,7 @@ export function SwapReview({ onLogout, onPending, onChanged }: { onLogout: () =>
           {data?.map((s) => (
             <ReviewCard
               key={s.id}
+              personId={s.requester.id}
               name={s.targetShift ? `${nameOf(s.requester)} ⇄ ${nameOf(s.target)}` : `${nameOf(s.requester)} → ${nameOf(s.target)}`}
               label={`Xem chi tiết: ${swapTitle(s)}`}
               lines={[`${s.requesterShift.name} · ${dayOf(s.requesterShift.startAt)}`, s.targetShift && `Đổi với ${s.targetShift.name} · ${dayOf(s.targetShift.startAt)}`, `Duyệt trước ${deadline(s.deadlineAt)}`]}
@@ -412,6 +414,7 @@ export function DoubleReview({ onLogout, onPending, onChanged }: { onLogout: () 
           {data?.map((r) => (
             <ReviewCard
               key={keyOf(r)}
+              personId={r.user.id}
               name={nameOf(r.user)}
               label={`Xem chi tiết: ${nameOf(r.user)} xin làm 2 ca`}
               lines={[`Xin thêm ${r.shift.name} · ${dayOf(r.shift.startAt)}`, r.sameDay.length > 0 && `Đã có ${r.sameDay.map((s) => s.name).join(', ')}`]}

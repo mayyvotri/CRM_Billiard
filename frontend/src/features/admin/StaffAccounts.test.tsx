@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse, delay } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -153,6 +153,26 @@ describe('StaffAccounts (M32 – UC-08, UC-09)', () => {
     expect(within(r).getByText('Vừa xong')).toBeInTheDocument()
     expect(within(r).getByText('14.161.22.40 (Chrome · Windows)')).toBeInTheDocument()
     expect(screen.getByText(/trên tổng số/)).toHaveTextContent('Hiển thị 1 - 4 trên tổng số 4 nhân sự')
+  })
+
+  it('ảnh đại diện: người có ảnh hiện ảnh, chưa có hoặc ảnh lỗi thì hiện chữ cái đầu; cả bảng chỉ gọi 1 lần', async () => {
+    const [idA, idB] = ['a'.repeat(24), 'b'.repeat(24)]
+    useApi({ list: () => ok([staff(idA, { fullName: 'Lê Thị Mai' }), staff(idB, { fullName: 'Võ Văn Phát' })], { page: 1, limit: 10, total: 2, summary: SUMMARY, securityPolicy: { bossTwoFactorRequired: true } }) })
+    const asked: string[] = []
+    server.use(
+      http.get('/api/v1/me/store/avatars', ({ request }) => {
+        asked.push(new URL(request.url).searchParams.get('ids') ?? '')
+        return ok({ [idA]: 'https://res.cloudinary.com/demo/mai.png' })
+      }),
+    )
+    renderPage()
+    await screen.findByText('Lê Thị Mai')
+    await waitFor(() => expect(row('Lê Thị Mai').querySelector('img')).toHaveAttribute('src', 'https://res.cloudinary.com/demo/mai.png'))
+    expect(row('Võ Văn Phát').querySelector('img')).toBeNull()
+    expect(within(row('Võ Văn Phát')).getByText('VVP')).toBeInTheDocument()
+    expect(asked).toEqual([`${idA},${idB}`])
+    fireEvent.error(row('Lê Thị Mai').querySelector('img')!)
+    expect(within(row('Lê Thị Mai')).getByText('LTM')).toBeInTheDocument()
   })
 
   it('TC-M32-30: trạng thái Đang trực ca / Ngoại tuyến / Đã khóa (kèm lý do), nhãn QUẢN LÝ SẢNH', async () => {

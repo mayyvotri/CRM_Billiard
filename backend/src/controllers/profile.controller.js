@@ -31,6 +31,11 @@ export async function setAvatar(req, res) {
   return sendSuccess(res, await profileService.setAvatar(req.user, req.validated?.body?.dataUrl ?? null, { requestId: req.id }));
 }
 
+// GET /api/v1/me/store/avatars?ids=: ảnh đại diện của nhân viên / khách trong quán
+export async function listAvatars(req, res) {
+  return sendSuccess(res, await profileService.listAvatars(req.user, req.validated.query.ids));
+}
+
 // PUT /api/v1/me/store/logo · DELETE /api/v1/me/store/logo (chủ quán)
 export async function setStoreLogo(req, res) {
   return sendSuccess(res, await profileService.setStoreLogo(req.user, req.validated?.body?.dataUrl ?? null, { requestId: req.id }));

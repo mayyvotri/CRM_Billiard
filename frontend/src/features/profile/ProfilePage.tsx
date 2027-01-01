@@ -100,7 +100,7 @@ export default function ProfilePage({ user, onLogout, onUserUpdated, onNavigateA
               kind="avatar"
               url={profile.avatarUrl}
               label="ảnh đại diện"
-              hint="Hiện ở góc trên màn hình của bạn."
+              hint="Hiện ở góc trên màn hình của bạn và cạnh tên bạn ở các màn của quán."
               upload={setAvatar}
               onAuthError={logout}
               onDone={(p, removed) => applied(p, removed ? 'Đã gỡ ảnh đại diện.' : 'Đã cập nhật ảnh đại diện.')}

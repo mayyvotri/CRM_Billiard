@@ -11,6 +11,7 @@ import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, fmtDate, fmtDateTime, fmtPo
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
 import { AdjustPointsModal, AssignVoucherModal, EditCustomerModal, MergeCustomerModal, CustomerLoginDialog, PointsLockModal } from './CustomerDetailModals'
+import { Photo } from './adminUi'
 
 // Màn M20 "Chi Tiết Khách Hàng" (Stitch c2c335b69a9349c3be118e697c11ee90), Boss / Staff.
 // UC-14 hồ sơ + KPI, UC-13 sửa, UC-16 tab lịch sử, UC-30 điều chỉnh điểm, UC-61 gộp, UC-76 tặng voucher, khoá tích điểm.
@@ -341,7 +342,7 @@ export default function CustomerDetail({
                 <div className="relative z-10 flex flex-col justify-between gap-6 pt-3 lg:flex-row lg:items-start">
                   <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
                     <div className="relative -mt-14 flex h-[88px] w-[88px] shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#e8704a] to-[#7a3018] text-headline-lg font-bold text-white shadow-md ring-4 ring-surface-container-lowest">
-                      {data.status === 'ANONYMIZED' ? <Icon name="person_off" size={36} /> : initials(data.fullName)}
+                      {data.status === 'ANONYMIZED' ? <Icon name="person_off" size={36} /> : <Photo id={data.id}>{initials(data.fullName)}</Photo>}
                     </div>
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2.5">

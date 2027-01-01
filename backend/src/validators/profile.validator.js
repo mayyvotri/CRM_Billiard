@@ -26,6 +26,14 @@ export const updateProfileSchema = z
 // Ảnh base64 (data URL) ≤ 2MB; định dạng + dung lượng thật kiểm tra ở service (validateImageDataUrl)
 export const imageUploadSchema = z.object({ dataUrl: z.string({ error: 'Chọn ảnh' }).min(1, 'Chọn ảnh').max(3_000_000, 'Ảnh tối đa 2MB') });
 
+// Ảnh đại diện của nhân viên / khách đang hiện trên màn: ?ids=a,b,c (tối đa 100)
+export const avatarsQuerySchema = z.object({
+  ids: z
+    .string({ error: 'Thiếu danh sách ids' })
+    .transform((v) => [...new Set(v.split(',').map((x) => x.trim()).filter(Boolean))])
+    .pipe(z.array(z.string().regex(/^[a-f\d]{24}$/i, 'Mã không hợp lệ')).min(1, 'Thiếu danh sách ids').max(100, 'Tối đa 100 người mỗi lần')),
+});
+
 export const requestPhoneChangeSchema = z.object({ phone });
 // Khách chưa có SĐT (đăng ký bằng Google) cập nhật lần đầu, không cần mã
 export const setInitialPhoneSchema = z.object({ phone });

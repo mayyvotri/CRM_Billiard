@@ -11,7 +11,7 @@ import { fmtPhone, fmtRelative } from '../customer/format'
 import { dayMonth, fmtVnd } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Banner, CancelBtn, Modal } from './adminUi'
+import { Banner, CancelBtn, Modal, Photo } from './adminUi'
 import { genericError } from './adminUiUtils'
 import { WageDialog } from './PayrollTable'
 import {
@@ -550,7 +550,7 @@ function StaffRow({ u, now, showWage, pay, commonOvertime, onOpen }: RowProps) {
       <td className="px-3 py-3">
         <div className="flex items-center gap-3">
           <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-body-sm font-semibold shadow-sm ${locked ? 'bg-surface-container-high text-on-surface-variant' : AVATAR_BG[u.template]}`}>
-            {initials(u.fullName)}
+            <Photo id={u.id}>{initials(u.fullName)}</Photo>
           </div>
           <div className="flex min-w-0 flex-col">
             <div className="flex max-w-48 flex-wrap items-center gap-x-2 gap-y-0.5">

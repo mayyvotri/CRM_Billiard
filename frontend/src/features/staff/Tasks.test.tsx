@@ -496,7 +496,7 @@ describe('Quản lý nhiệm vụ', () => {
     await user.click(screen.getByRole('button', { name: 'Cài đặt chia việc' }))
     const dlg = within(screen.getByRole('dialog', { name: 'Cài đặt chia việc' }))
     await user.click(dlg.getByRole('button', { name: 'Bớt 1 việc' }))
-    await user.click(dlg.getByLabelText('Phát'))
+    await user.click(dlg.getByRole('checkbox', { name: 'Phát' }))
     await user.click(dlg.getByRole('button', { name: 'Lưu cài đặt' }))
     expect(await screen.findByText('Đã lưu cài đặt chia việc.')).toBeInTheDocument()
     expect(body).toEqual({ maxPerDay: 2, excludedIds: ['u2'] })

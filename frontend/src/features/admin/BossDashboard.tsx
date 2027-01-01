@@ -16,6 +16,7 @@ import { Ring, TwoBars } from '../staff/employeeCharts'
 import { DAY_STATUS, fmtRange } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
+import { Photo } from './adminUi'
 
 // Màn M30 Dashboard quản trị (UC-54), Boss. Theo quyết định của người dùng:
 // - Kỳ có dữ liệu → bố cục Stitch "Tổng Quan Dashboard Quản Trị Boss" (52c0937fb1b0456396ff875b468fe0af)
@@ -337,7 +338,7 @@ function StaffToday({ onLogout, onOpen, className = 'xl:col-span-8' }: { onLogou
           {rows.slice(0, MAX_ROWS).map((r, i) => (
             <li key={r.attendanceId ?? `${r.staff.id}-${i}`} className="flex items-center gap-3 py-2 text-body-sm">
               <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-caption font-bold text-on-surface">
-                {initials(r.staff.fullName ?? '?')}
+                <Photo id={r.staff.id}>{initials(r.staff.fullName ?? '?')}</Photo>
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold text-on-surface">{r.staff.fullName ?? 'Tài khoản đã xoá'}</span>
@@ -712,7 +713,7 @@ function TopCustomers({ rows, total, periodLabel: label }: { rows: DashboardTopC
                     <td className="px-3 py-3">
                       <div className="flex items-center gap-2.5">
                         <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-caption font-bold text-white ${AVATAR_TONES[i % AVATAR_TONES.length]}`}>
-                          {initials(c.fullName)}
+                          <Photo id={c.id}>{initials(c.fullName)}</Photo>
                         </div>
                         <div className="min-w-0">
                           <div className="truncate font-semibold text-on-surface">{c.fullName}</div>

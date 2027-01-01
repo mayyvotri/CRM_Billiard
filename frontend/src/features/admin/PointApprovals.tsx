@@ -7,7 +7,7 @@ import { Icon } from '../../components/Icon'
 import { fmtDate, fmtDateTime, fmtPoints, fmtTime, tierLabel, vnDateKey } from '../customer/format'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
+import { Banner, CancelBtn, FieldError, Modal, Photo } from './adminUi'
 import { genericError, inputCls } from './adminUiUtils'
 
 // Màn M23 "Duyệt yêu cầu điều chỉnh điểm" (Stitch 4cc8c4148538440a9f5b2a113b7062e2), UC-30, quyền point.approve (Boss).
@@ -342,7 +342,7 @@ function Parties({ r, onOpenCustomer }: { r: AdjustmentRequest; onOpenCustomer: 
             <p className="text-body-sm text-on-surface-variant">—</p>
           )}
         </div>
-        {c && <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-secondary-fixed text-body-sm-medium text-on-secondary-fixed">{initials(c.fullName)}</span>}
+        {c && <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-secondary-fixed text-body-sm-medium text-on-secondary-fixed"><Photo id={c.id}>{initials(c.fullName)}</Photo></span>}
       </div>
     </div>
   )

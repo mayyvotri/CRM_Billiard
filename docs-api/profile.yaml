@@ -110,6 +110,19 @@ paths:
         '400': { description: 'Mã sai (details[0].remainingAttempts) / hết hạn / đã dùng / khác SĐT đã yêu cầu' }
         '409': { description: 'PHONE_TAKEN (số vừa bị người khác dùng trong lúc chờ mã)' }
         '429': { description: 'Sai quá 5 lần' }
+  /me/store/avatars:
+    get:
+      tags: [Profile]
+      operationId: listStoreAvatars
+      summary: Ảnh đại diện của nhân viên / khách trong quán (chủ quán, nhân viên)
+      description: Chỉ trả người có ảnh. Id khách cần quyền customer.read; id lạ hoặc thuộc quán khác bị bỏ qua.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: ids, in: query, required: true, description: 'Id tài khoản nhân viên hoặc id hồ sơ khách, cách nhau bằng dấu phẩy (tối đa 100)', schema: { type: string } }
+      responses:
+        '200': { description: 'data = { [id]: url ảnh }' }
+        '400': { description: Thiếu ids / sai định dạng / quá 100 }
+        '403': { description: Khách hàng hoặc quản trị hệ thống }
   /me/profile/avatar:
     put:
       tags: [Profile]

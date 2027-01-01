@@ -7,7 +7,7 @@ import * as storeController from '../controllers/store.controller.js';
 import * as tierController from '../controllers/tier.controller.js';
 import * as authController from '../controllers/auth.controller.js';
 import * as profileController from '../controllers/profile.controller.js';
-import { imageUploadSchema, requestPhoneChangeSchema, setInitialPhoneSchema, updateProfileSchema, verifyPhoneChangeSchema } from '../validators/profile.validator.js';
+import { avatarsQuerySchema, imageUploadSchema, requestPhoneChangeSchema, setInitialPhoneSchema, updateProfileSchema, verifyPhoneChangeSchema } from '../validators/profile.validator.js';
 import { authorize } from '../middlewares/authorize.js';
 import { changePasswordSchema } from '../validators/auth.validator.js';
 import { myStoreParamsSchema, myStoreSchema } from '../validators/store.validator.js';
@@ -52,6 +52,7 @@ router.post('/profile/phone/verify', authenticate, validate({ body: verifyPhoneC
 // Ảnh đại diện (mọi vai trò) + logo quán (chủ quán, settings.manage) lên Cloudinary
 router.put('/profile/avatar', authenticate, validate({ body: imageUploadSchema }), asyncHandler(profileController.setAvatar));
 router.delete('/profile/avatar', authenticate, asyncHandler(profileController.setAvatar));
+router.get('/store/avatars', authenticate, validate({ query: avatarsQuerySchema }), asyncHandler(profileController.listAvatars));
 router.patch('/store', authenticate, authorize('settings.manage'), validate({ body: myStoreSchema }), asyncHandler(profileController.updateMyStore));
 router.put('/store/logo', authenticate, authorize('settings.manage'), validate({ body: imageUploadSchema }), asyncHandler(profileController.setStoreLogo));
 router.delete('/store/logo', authenticate, authorize('settings.manage'), asyncHandler(profileController.setStoreLogo));

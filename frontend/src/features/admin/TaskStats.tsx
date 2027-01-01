@@ -7,7 +7,7 @@ import { vnDateKey } from '../customer/format'
 import { MonthStepper } from '../staff/MyPay'
 import { Pill } from '../staff/taskUi'
 import { addDays, dayMonth, fmtVnd, weekdayOf } from '../staff/workFormat'
-import { Banner, FilterChips } from './adminUi'
+import { Avatar, Banner, FilterChips } from './adminUi'
 
 // Kết quả tháng (tab trong Quản lý nhiệm vụ, 30/12/2026): bảng như lịch tuần, cột = thứ 2 → chủ nhật, hàng = từng nhân viên.
 // Chọn tháng rồi chọn tuần trong tháng; cột tên ghi tổng cả tháng.
@@ -106,7 +106,10 @@ function ResultGrid({ data }: { data: Stats }) {
             {rows.map((r) => (
               <tr key={r.id ?? 'nobody'} aria-label={r.name}>
                 <th scope="row" className={`${cellLine} ${stickyCol} space-y-1 p-space-sm text-left align-top text-body-sm font-bold text-on-surface`}>
-                  <span className="block break-words">{r.name}</span>
+                  <span className="flex items-center gap-1.5">
+                    {r.id && <Avatar id={r.id} name={r.name} size={28} />}
+                    <span className="min-w-0 break-words">{r.name}</span>
+                  </span>
                   {r.stat && (
                     <>
                       <span className="block">

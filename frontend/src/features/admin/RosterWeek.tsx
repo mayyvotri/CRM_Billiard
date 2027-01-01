@@ -14,7 +14,7 @@ import WeekGrid, { ChangeCountdown } from '../staff/WeekGrid'
 import { addDays, dayMonth, fmtDuration, weekdayOf } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Banner, CancelBtn, FilterChips, Modal, Tabs } from './adminUi'
+import { Avatar, Banner, CancelBtn, FilterChips, Modal, Tabs } from './adminUi'
 import { genericError } from './adminUiUtils'
 
 // Màn "Xếp lịch tuần" (lịch tuần – Đợt 4, 23/12/2026): chủ quán + quản lý (shift.manage).
@@ -359,7 +359,8 @@ function PickStaff({ pick, board, staff, loading, busy, onClose, onPick }: { pic
       <ul aria-label="Chọn nhân viên" className="max-h-80 divide-y divide-surface-container overflow-y-auto">
         {rows.map(({ u, count, minutes, clash, same }) => (
           <li key={u.id} className="flex items-center justify-between gap-space-sm py-space-xs">
-            <div className="min-w-0">
+            <Avatar id={u.id} name={u.fullName} />
+            <div className="min-w-0 flex-1">
               <p className="truncate text-body-sm font-semibold text-on-surface">{u.fullName ?? 'Nhân viên'}</p>
               <p className="text-caption text-on-surface-variant">
                 {clash ? `Trùng giờ: ${clash.s.name} ${weekdayOf(clash.date).toLowerCase()}` : confirmId === u.id ? 'Đã có ca trong ngày này. Bấm "Xếp ca thứ 2" nếu vẫn muốn xếp.' : same ? `Đã có ${same.s.name} trong ngày này` : count ? `Đã có ${count} ca tuần này${minutes ? ` · ${fmtDuration(minutes)}` : ''}` : 'Chưa có ca tuần này'}

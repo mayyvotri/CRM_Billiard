@@ -8,6 +8,7 @@ import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, fmtPoints, tierLabel } from
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
 import CreateCustomerModal from './CreateCustomerModal'
+import { Photo } from './adminUi'
 
 // Màn M19 "Danh Sách Khách Hàng & Hội Viên" (Stitch 33f3dbbc807045a99c0db0b11196dd0b), UC-10 / UC-11 / UC-12.
 // Boss + Staff. Staff luôn thấy SĐT bị che (backend che); Boss nhận SĐT đầy đủ nhưng giao diện che sẵn, bấm 👁 mới hiện.
@@ -703,7 +704,7 @@ function Row({
               muted ? 'bg-surface-container-highest text-on-surface-variant' : `${tone} text-white`
             }`}
           >
-            {anonymized ? <Icon name="person_off" size={20} /> : initials(c.fullName)}
+            {anonymized ? <Icon name="person_off" size={20} /> : <Photo id={c.id}>{initials(c.fullName)}</Photo>}
           </div>
           <div className="flex min-w-0 flex-col">
             <div className="flex items-center gap-2">

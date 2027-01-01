@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import type { RosterRow, SignupPerson, SignupSlot } from '../../api/roster'
 import { Icon } from '../../components/Icon'
 import { dayMonth, fmtRange, weekdayOf } from './workFormat'
+import { Avatar } from '../admin/adminUi'
 
 // Bảng lịch tuần dùng chung (26/12/2026): Đăng ký lịch + Lịch làm việc (nhân viên), Xếp lịch tuần, tab Xếp ca (chủ quán, quản lý).
 // - Cột = thứ 2 → chủ nhật, hàng = từng ca, ngăn nhau bằng gạch đậm. Điện thoại: vuốt ngang, cột tên ca đứng yên.
@@ -101,7 +102,10 @@ export default function WeekGrid<S extends GridShift>({ label, days, baseRows = 
                         {s.slots.flatMap((sl) => [
                           ...sl.taken.map((t) => (
                             <li key={`${sl.positionId}-${t.id}`} className={`${compact ? smallBox : box} ${t.mine ? 'bg-emerald-500/15 ring-1 ring-emerald-500/50' : 'bg-surface-container'}`}>
-                              <span className="text-body-sm font-semibold break-words text-on-surface">{t.fullName ?? 'Nhân viên'}</span>
+                              <span className="flex items-center gap-1.5">
+                                <Avatar id={t.id} name={t.fullName} size={24} />
+                                <span className="min-w-0 text-body-sm font-semibold break-words text-on-surface">{t.fullName ?? 'Nhân viên'}</span>
+                              </span>
                               {sl.positionName && <span className="text-caption text-on-surface">{sl.positionName}</span>}
                               {!(compact && r.time) && <span className="text-caption text-on-surface-variant">{fmtRange(s.startAt, s.endAt)}</span>}
                               {personFooter?.(t, s, sl, d.date)}

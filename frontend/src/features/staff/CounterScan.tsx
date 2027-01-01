@@ -10,6 +10,7 @@ import CameraScanner from './CameraScanner'
 import AdminLayout from '../admin/AdminLayout'
 import type { AdminPage } from '../admin/AdminLayout'
 import { DEFAULT_ERROR, fmtDate, fmtDateTime, fmtPhone, fmtPoints } from '../customer/format'
+import { Photo } from '../admin/adminUi'
 
 // Màn "Quét QR / OTP" tại quầy (Boss + Staff), 21/12/2026.
 // - Quét QR bằng camera (thư viện qr-scanner, tải khi bấm "Bật camera") hoặc gõ tay mã.
@@ -209,12 +210,14 @@ const STEPS = [
 
 // ---------------- Kết quả: voucher ----------------
 
-function CustomerLine({ c }: { c: { fullName: string; customerCode: string; phone: string | null; customerTier: string } | null }) {
+function CustomerLine({ c }: { c: { id: string; fullName: string; customerCode: string; phone: string | null; customerTier: string } | null }) {
   if (!c) return null
   return (
     <div className="flex items-center gap-space-sm rounded-xl bg-surface-container-low p-space-sm">
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary-container text-on-secondary-container">
-        <Icon name="person" size={20} />
+        <Photo id={c.id}>
+          <Icon name="person" size={20} />
+        </Photo>
       </span>
       <div className="min-w-0 text-body-sm">
         <p className="truncate font-semibold text-on-surface">{c.fullName}</p>

@@ -7,6 +7,7 @@ import { Icon } from '../../components/Icon'
 import { isVnPhone } from '../../utils/validators'
 import { COMING_SOON, fmtPoints, tierLabel } from '../customer/format'
 import { CustomerLoginDialog, CustomerLoginInfo } from './CustomerDetailModals'
+import { Photo } from './adminUi'
 
 // Modal "Tạo khách tại quầy thu ngân POS" (Stitch 33f3dbbc…, UC-12, TC-M19-09..12).
 // 201 → hiện "Mã khách hàng mới cấp"; 200 (created = false) → SĐT đã có hồ sơ: hiện thẻ khách cũ, KHÔNG phải lỗi.
@@ -268,7 +269,7 @@ export default function CreateCustomerModal({ onClose, onCreated, onUseExisting,
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-container-lowest p-3 shadow-xs">
                 <div className="flex items-center gap-3">
                   <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#b8512f] text-body-sm font-bold text-white">
-                    {initials(existing.fullName)}
+                    <Photo id={existing.id}>{initials(existing.fullName)}</Photo>
                   </div>
                   <div>
                     <div className="flex items-center gap-2">

@@ -8,7 +8,7 @@ import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
 import { Pill, TaskSummary } from '../staff/taskUi'
 import { addDays, areaText, dayMonth, fmtVnd, shortText, weekdayOf } from '../staff/workFormat'
-import { Banner, CancelBtn, Modal } from './adminUi'
+import { Avatar, Banner, CancelBtn, Modal } from './adminUi'
 
 // Lịch tuần nhiệm vụ (tab đầu của Quản lý nhiệm vụ): 3 ca × 7 ngày (31/12/2026). Mỗi ô có:
 // - Mặc định: ngày nào cũng làm, gắn sẵn vào ca + khu vực; ai đứng khu đó thì tự có việc. Ngày chưa tới chỉ xem trước theo lịch làm.
@@ -323,6 +323,7 @@ function PeopleDialog({ ask: { h, where, people }, onClose, onPick }: { ask: Ask
           return (
             <label key={p.id} className={`flex min-h-12 cursor-pointer items-center gap-space-sm rounded-lg px-space-md text-body-sm font-semibold ${on ? 'bg-primary-container text-on-primary' : 'bg-surface-container text-on-surface hover:bg-surface-container-high'}`}>
               <input type={one ? 'radio' : 'checkbox'} name="nguoi-lam" checked={on} disabled={!one && !on && ids.length >= h.needed} onChange={() => setIds(one ? [p.id] : on ? ids.filter((x) => x !== p.id) : [...ids, p.id])} className="h-4 w-4" />
+              <Avatar id={p.id} name={p.fullName} size={28} />
               {p.fullName ?? 'Nhân viên'}
             </label>
           )
@@ -458,7 +459,8 @@ function TaskDetail({ t, onAssign, onMove, onDone, onLogout }: { t: WeekTask; on
         {!t.preview && t.takers.map((x) => {
           const who = x.fullName ?? 'Nhân viên'
           return (
-            <span key={x.id} className="inline-flex items-center gap-1 rounded-full bg-surface-container py-1 pr-1 pl-3 text-body-sm text-on-surface">
+            <span key={x.id} className="inline-flex items-center gap-1 rounded-full bg-surface-container py-1 pr-1 pl-1 text-body-sm text-on-surface">
+              <Avatar id={x.id} name={who} size={24} />
               {who}
               <Pill tone={x.status === 'APPROVED' ? 'good' : x.status === 'TAKEN' ? 'mute' : 'warn'}>{x.status === 'APPROVED' ? `${x.percent ?? 100}%` : x.status === 'REPORTED' ? 'Chờ đánh giá' : x.status === 'EXCUSE' ? 'Báo không kịp' : 'Đang làm'}</Pill>
               {open && (x.status === 'TAKEN' || x.status === 'REPORTED') && (

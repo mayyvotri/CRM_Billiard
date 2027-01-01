@@ -10,6 +10,7 @@ import { Icon } from '../../components/Icon'
 import { COMING_SOON, DEFAULT_ERROR, ERROR_MESSAGES, fmtDate, fmtPoints, txMeta } from '../customer/format'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
+import { Photo } from './adminUi'
 
 // Màn M21 "Nhật ký giao dịch điểm thưởng" (Stitch abff268544c944248955557b8098eef0), UC-29 phía quản trị + UC-57.
 // Sổ cái chỉ thêm: không có nút sửa / xoá giao dịch (TC-M21-09).
@@ -587,7 +588,7 @@ function Row({ t, onOpenCustomer }: { t: LedgerItem; onOpenCustomer: (id: string
       <td className="px-4 py-3">
         {c ? (
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-container text-caption font-bold text-on-primary">{initials(c.fullName)}</span>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-container text-caption font-bold text-on-primary"><Photo id={c.id}>{initials(c.fullName)}</Photo></span>
             <div className="min-w-0">
               <button type="button" onClick={() => onOpenCustomer(c.id)} className="cursor-pointer text-left text-body-sm font-semibold text-on-surface hover:underline">
                 {c.fullName}

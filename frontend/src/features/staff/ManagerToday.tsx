@@ -5,7 +5,7 @@ import type { DayRow } from '../../api/attendance'
 import { Icon } from '../../components/Icon'
 import { useLoad } from '../../hooks/useLoad'
 import { useSocketEvent } from '../../realtime/useSocketEvent'
-import { Banner, FilterChips, Tabs } from '../admin/adminUi'
+import { Avatar, Banner, FilterChips, Tabs } from '../admin/adminUi'
 import { fmtTime, vnDateKey } from '../customer/format'
 import { AttendanceReview, WalkoutDialog } from './AttendanceRequests'
 import { Ring } from './employeeCharts'
@@ -324,7 +324,8 @@ function StaffRow({ r, axis, onEnd }: { r: DayRow; axis: Axis; onEnd: () => void
   const st = DAY_STATUS[r.status]
   return (
     <li aria-label={name} className="flex flex-wrap items-center justify-between gap-space-sm rounded-xl bg-surface-container-low px-space-md py-space-sm">
-      <div className="min-w-0">
+      <Avatar id={r.staff.id} name={name} size={40} />
+      <div className="min-w-0 flex-1">
         <p className="text-body-sm font-semibold text-on-surface">
           {name}
           {(r.area ?? r.staff.position) && <span className="font-normal text-on-surface-variant"> · {r.area ?? r.staff.position}</span>}

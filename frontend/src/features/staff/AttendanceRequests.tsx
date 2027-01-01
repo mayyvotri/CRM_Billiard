@@ -146,6 +146,7 @@ export function AttendanceReview({ meId, onLogout, onPending, onChanged }: Revie
           {items.map((r) => (
             <ReviewCard
               key={r.id}
+              personId={r.staff?.id}
               name={r.staff?.fullName ?? 'Nhân viên'}
               label={`Xem chi tiết: Đơn của ${r.staff?.fullName ?? 'Nhân viên'}`}
               lines={[describe(r).title, describe(r).when]}
@@ -414,6 +415,7 @@ export function WalkoutReview({ month, onLogout, onPending }: { month?: string; 
           {items.map((x) => (
             <ReviewCard
               key={x.id}
+              personId={x.staff.id}
               name={x.staff.fullName ?? 'Nhân viên'}
               label={`Xem chi tiết: Bỏ ca của ${x.staff.fullName ?? 'Nhân viên'} ngày ${dayMonth(x.workDate)}`}
               lines={[`${weekdayOf(x.workDate)}, ${dayMonth(x.workDate)} · ${x.shiftName ?? 'Ngoài lịch'}`, `Rời đi ${x.leftAt ? fmtTime(x.leftAt) : '–'} · ${x.reason}`]}

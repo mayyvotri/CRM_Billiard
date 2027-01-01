@@ -1,15 +1,35 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ApiError } from '../../api/client'
 import { markNotificationRead } from '../../api/notifications'
 import type { AppNotification } from '../../api/notifications'
 import { approveAdjustment, rejectAdjustment } from '../../api/points'
+import { avatarOf, needAvatar, onAvatars } from '../../api/profile'
 import { Icon } from '../../components/Icon'
 import { fmtPoints } from '../customer/format'
 import type { AdminPage } from './AdminLayout'
 import { genericError } from './adminUiUtils'
 
 // Thành phần giao diện dùng chung cho hộp thoại quản trị (M20 chi tiết khách, M22–M24).
+
+/** Ảnh đại diện của nhân viên / khách theo id, lấp đầy khung bo góc bên ngoài. Chưa có ảnh hoặc ảnh lỗi → hiện children. */
+export function Photo({ id, children }: { id: string | null | undefined; children: ReactNode }) {
+  const url = useSyncExternalStore(onAvatars, () => avatarOf(id))
+  const [broken, setBroken] = useState<string | null>(null)
+  useEffect(() => needAvatar(id), [id])
+  return url && url !== broken ? <img src={url} alt="" loading="lazy" onError={() => setBroken(url)} className="h-full w-full rounded-[inherit] object-cover" /> : children
+}
+
+/** Ảnh tròn nhỏ đặt cạnh tên; chưa có ảnh → chữ cái đầu của tên */
+export function Avatar({ id, name, size = 32, className = '' }: { id: string | null | undefined; name: string | null | undefined; size?: number; className?: string }) {
+  const words = (name ?? '').trim().split(/\s+/)
+  const short = (words[0]?.[0] ?? '?') + (words.length > 1 ? (words[words.length - 1][0] ?? '') : '')
+  return (
+    <span aria-hidden="true" style={{ width: size, height: size, fontSize: size * 0.38 }} className={`inline-flex shrink-0 items-center justify-center rounded-full bg-primary-container leading-none font-bold text-on-primary ${className}`}>
+      <Photo id={id}>{short.toUpperCase()}</Photo>
+    </span>
+  )
+}
 
 // Khung hộp thoại dùng chung: Esc để đóng, nút X "Đóng hộp thoại"
 export function Modal({
@@ -100,12 +120,15 @@ export const CancelBtn = ({ onClose, label = 'Hủy bỏ' }: { onClose: () => vo
 )
 
 // Card gọn cho 1 đơn cần duyệt: tên, vài dòng chung, nhãn. Bấm vào mở chi tiết (nút xử lý nằm trong đó). Dùng trong <ul> lưới
-export function ReviewCard({ name, label, lines, tags, onOpen }: { name: string; label: string; lines: ReactNode[]; tags?: ReactNode; onOpen: () => void }) {
+export function ReviewCard({ personId, name, label, lines, tags, onOpen }: { personId?: string | null; name: string; label: string; lines: ReactNode[]; tags?: ReactNode; onOpen: () => void }) {
   return (
     <li>
       <button type="button" aria-label={label} onClick={onOpen} className="flex h-full w-full cursor-pointer flex-col gap-space-xs rounded-xl bg-surface-container-low p-space-md text-left hover:bg-surface-container-high">
         <span className="flex w-full items-center justify-between gap-space-sm">
-          <span className="min-w-0 truncate text-body-sm font-bold text-on-surface">{name}</span>
+          <span className="flex min-w-0 items-center gap-space-sm">
+            {personId && <Avatar id={personId} name={name} />}
+            <span className="min-w-0 truncate text-body-sm font-bold text-on-surface">{name}</span>
+          </span>
           <Icon name="chevron_right" size={18} className="shrink-0 text-on-surface-variant" />
         </span>
         {lines.map((line, i) => line && (

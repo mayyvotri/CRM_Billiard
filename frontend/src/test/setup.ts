@@ -22,6 +22,8 @@ const defaultHandlers = [
   http.get('/api/v1/me/profile', () =>
     HttpResponse.json({ success: false, error: { code: 'NOT_FOUND', message: 'Không có' } }, { status: 404 }),
   ),
+  // Ảnh đại diện của nhân viên / khách: mặc định chưa ai có ảnh
+  http.get('/api/v1/me/store/avatars', () => HttpResponse.json({ success: true, data: {} })),
   // Dashboard nhân viên hỏi lịch tuần này đang mở đăng ký chưa: mặc định chưa mở (ẩn thẻ nhắc)
   http.get('/api/v1/roster/signup', () =>
     HttpResponse.json({

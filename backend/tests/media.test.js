@@ -4,6 +4,7 @@ import request from 'supertest';
 import { startTestDB, stopTestDB, clearDB, signToken } from './setup.js';
 import app from '../src/app.js';
 import { User } from '../src/models/User.js';
+import { Customer } from '../src/models/Customer.js';
 import { Store } from '../src/models/Store.js';
 import { AuditLog } from '../src/models/AuditLog.js';
 import { setCloudinaryDeleterForTest, setCloudinaryUploaderForTest } from '../src/utils/cloudinary.js';
@@ -36,6 +37,29 @@ describe('Ảnh đại diện + logo quán', () => {
   afterEach(() => {
     setCloudinaryUploaderForTest(null);
     setCloudinaryDeleterForTest(null);
+  });
+
+  it('chủ quán / nhân viên xem ảnh của người cùng quán và khách của quán; không lộ quán khác, khách không gọi được', async () => {
+    const [s1, s2] = await Store.create([{ code: 'CH001', name: 'Quán 1' }, { code: 'CH002', name: 'Quán 2' }]);
+    const mk = (fullName, role, storeId, extra = {}) => User.create({ fullName, email: `${role}${Math.random()}@gmail.com`, role, status: 'ACTIVE', storeId, avatarUrl: `https://img/${fullName}.png`, ...extra });
+    const boss = await mk('boss', 'BOSS', s1._id);
+    const nv = await mk('nv', 'STAFF', s1._id, { staffType: 'EMPLOYEE' });
+    const plain = await mk('plain', 'STAFF', s1._id, { staffType: 'EMPLOYEE', avatarUrl: null });
+    const other = await mk('other', 'STAFF', s2._id);
+    const cu = await mk('khach', 'CUSTOMER', null);
+    const mine = await Customer.create({ customerCode: 'KH1', fullName: 'Khách', userId: cu._id, storeId: s1._id });
+    const theirs = await Customer.create({ customerCode: 'KH2', fullName: 'Khách', userId: cu._id, storeId: s2._id });
+    const ids = [boss, nv, plain, other, cu, mine, theirs].map((x) => x._id).join(',');
+    const get = (role, userId, q = ids) => request(app).get(`/api/v1/me/store/avatars?ids=${q}`).set('Authorization', `Bearer ${signToken({ role, userId })}`);
+
+    const r = await get('BOSS', boss._id);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.data, { [boss._id]: 'https://img/boss.png', [nv._id]: 'https://img/nv.png', [mine._id]: 'https://img/khach.png' });
+    // Tài khoản Nhân viên không có quyền xem khách → chỉ thấy đồng nghiệp
+    assert.deepEqual((await get('STAFF', nv._id)).body.data, { [boss._id]: 'https://img/boss.png', [nv._id]: 'https://img/nv.png' });
+    assert.equal((await get('CUSTOMER', cu._id)).status, 403);
+    assert.equal((await get('BOSS', boss._id, 'abc')).status, 400);
+    assert.equal((await get('BOSS', boss._id, '')).status, 400);
   });
 
   it('ảnh đại diện: tải lên → đổi (xoá ảnh cũ) → gỡ (xoá ảnh) ; nhật ký không ghi link ảnh; hiện trong hồ sơ', async () => {

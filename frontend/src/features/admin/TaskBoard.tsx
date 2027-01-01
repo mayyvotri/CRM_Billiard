@@ -12,7 +12,7 @@ import AdminLayout from './AdminLayout'
 import TaskStats from './TaskStats'
 import TaskWeek from './TaskWeek'
 import type { AdminPage } from './AdminLayout'
-import { Banner, CancelBtn, Modal, Tabs } from './adminUi'
+import { Avatar, Banner, CancelBtn, Modal, Tabs } from './adminUi'
 import { inputCls } from './adminUiUtils'
 
 // Màn "Quản lý nhiệm vụ" (28/12/2026): chủ quán + quản lý (shift.manage).
@@ -248,6 +248,7 @@ function SettingsDialog({ data, onClose, onDone, onLogout }: { data: Board; onCl
         {data.staff.map((s) => (
           <label key={s.id} className="flex min-h-10 cursor-pointer items-center gap-space-sm text-body-sm text-on-surface">
             <input type="checkbox" checked={!out.includes(s.id)} onChange={(e) => setOut(e.target.checked ? out.filter((id) => id !== s.id) : [...out, s.id])} className="h-4 w-4" />
+            <Avatar id={s.id} name={s.fullName} size={28} />
             {s.fullName ?? 'Nhân viên'}
           </label>
         ))}

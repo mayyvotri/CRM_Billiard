@@ -11,7 +11,7 @@ import { FOLDERS, deleteImageSafe, uploadImage, validateImageDataUrl } from '../
 import { sendPhoneChangeCodeMail } from '../utils/mailer.js';
 import { ROLES } from '../utils/permissions.js';
 import { maskPhone } from '../utils/phone.js';
-import { runWithStore } from '../utils/tenant.js';
+import { runWithStore, storeFilter } from '../utils/tenant.js';
 import { toMyCustomerDTO } from './me.service.js';
 import { updateStore } from './store.service.js';
 import { assertUniqueContact } from './user.service.js';
@@ -279,6 +279,25 @@ export function setAvatar(actor, dataUrl, { requestId } = {}) {
     }
     return toProfileDTO(await User.findById(user._id).select('+passwordHash'), actor);
   });
+}
+
+/**
+ * Ảnh đại diện của người khác trong quán, cho các màn của chủ quán / nhân viên: { [id]: url }, chỉ gồm người có ảnh.
+ * id = tài khoản nội bộ cùng quán, hoặc hồ sơ khách của quán (cần quyền customer.read). Id lạ / quán khác bị bỏ qua.
+ */
+export async function listAvatars(actor, ids) {
+  if (![ROLES.BOSS, ROLES.STAFF].includes(actor.role)) throw new AppError('FORBIDDEN', 'Bạn không có quyền xem');
+  const hasPhoto = { avatarUrl: { $type: 'string' } };
+  const [staff, customers] = await Promise.all([
+    User.find({ _id: { $in: ids }, ...storeFilter(), role: { $in: [ROLES.BOSS, ROLES.STAFF] }, ...hasPhoto }, { avatarUrl: 1 }).lean(),
+    actor.permissions.has('customer.read') ? Customer.find({ _id: { $in: ids }, status: { $in: LIVE }, userId: { $ne: null } }, { userId: 1 }).lean() : [],
+  ]);
+  const accounts = customers.length ? await User.find({ _id: { $in: customers.map((c) => c.userId) }, ...hasPhoto }, { avatarUrl: 1 }).lean() : [];
+  const urlOf = new Map(accounts.map((u) => [String(u._id), u.avatarUrl]));
+  return Object.fromEntries([
+    ...staff.map((u) => [String(u._id), u.avatarUrl]),
+    ...customers.filter((c) => urlOf.has(String(c.userId))).map((c) => [String(c._id), urlOf.get(String(c.userId))]),
+  ]);
 }
 
 /** Đổi / gỡ logo quán của chủ quán (quán của chính tài khoản BOSS). */

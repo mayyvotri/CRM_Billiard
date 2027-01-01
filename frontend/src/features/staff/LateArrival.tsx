@@ -277,6 +277,7 @@ function LateState({ r }: { r: LateReviewItem }) {
 function LateCard({ r, onOpen }: { r: LateReviewItem; onOpen: () => void }) {
   return (
     <ReviewCard
+      personId={r.user.id}
       name={nameOf(r.user)}
       label={`Xem đơn của ${nameOf(r.user)}`}
       lines={[`Đến lúc ${fmtTime(r.arriveAt)} · trễ ${fmtLate(r.lateMinutes)}`, `${r.shift.name} · ${dayOf(r.shift.startAt)}`]}

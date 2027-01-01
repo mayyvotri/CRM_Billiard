@@ -20,7 +20,7 @@ import { vnDateKey, fmtTime } from '../customer/format'
 import { addDays, DAY_STATUS, dayMonth, fmtDuration, fmtOvertime, fmtRange, mondayOf, penaltyLabel, reliefText, vnToIso, weekdayOf } from '../staff/workFormat'
 import AdminLayout from './AdminLayout'
 import type { AdminPage } from './AdminLayout'
-import { Banner, CancelBtn, FieldError, Modal } from './adminUi'
+import { Avatar, Banner, CancelBtn, FieldError, Modal } from './adminUi'
 import { genericError, inputCls } from './adminUiUtils'
 
 // Màn "Lịch & Chấm công": xếp ca theo tuần + bảng công theo ngày + duyệt công + máy chấm công.
@@ -531,6 +531,7 @@ function AssignDialog({ start, board, onClose, onDone, onLogout }: DialogProps &
               {people?.map((u) => (
                 <label key={u.id} className="flex cursor-pointer items-center gap-space-sm rounded-lg bg-surface-container-low px-space-sm py-2 text-body-sm text-on-surface">
                   <input type="radio" name="staff" checked={picked === u.id} onChange={() => setUserId(u.id)} />
+                  <Avatar id={u.id} name={u.fullName} size={28} />
                   {u.fullName}
                   {u.position && <span className="text-caption text-on-surface-variant">{u.position}</span>}
                 </label>
@@ -629,8 +630,13 @@ function DayAttendance({ onLogout }: { onLogout: () => void }) {
               {data.rows.map((r) => (
                 <tr key={`${r.staff.id}-${r.checkInAt ?? r.plannedStartAt}`} className="border-t border-surface-container text-on-surface">
                   <td className="px-space-md py-space-sm">
-                    <p className="font-semibold">{r.staff.fullName ?? 'Tài khoản đã xoá'}</p>
-                    <p className="text-caption text-on-surface-variant">{[r.staff.employeeCode, r.staff.position].filter(Boolean).join(' · ')}</p>
+                    <div className="flex items-center gap-space-sm">
+                      <Avatar id={r.staff.id} name={r.staff.fullName} />
+                      <div>
+                        <p className="font-semibold">{r.staff.fullName ?? 'Tài khoản đã xoá'}</p>
+                        <p className="text-caption text-on-surface-variant">{[r.staff.employeeCode, r.staff.position].filter(Boolean).join(' · ')}</p>
+                      </div>
+                    </div>
                   </td>
                   <td className="px-space-md py-space-sm">
                     {r.shiftName && <p>{[r.shiftName, r.area].filter(Boolean).join(' · ')}</p>}
@@ -730,7 +736,8 @@ function Devices({ meId, onLogout }: { meId?: string; onLogout: () => void }) {
         <ul className="divide-y divide-surface-container rounded-2xl bg-surface-container-lowest shadow-sm">
           {data.map((u) => (
             <li key={u.id} aria-label={u.fullName ?? 'Nhân viên'} className="flex flex-wrap items-center justify-between gap-space-sm px-space-md py-space-sm">
-              <div>
+              <Avatar id={u.id} name={u.fullName} size={40} />
+              <div className="min-w-0 flex-1">
                 <p className="text-body-sm font-semibold text-on-surface">
                   {u.fullName ?? 'Nhân viên'}
                   {u.isManager && <span className="ml-2 rounded-full bg-primary-container/20 px-2 py-0.5 text-caption text-primary">Quản lý</span>}

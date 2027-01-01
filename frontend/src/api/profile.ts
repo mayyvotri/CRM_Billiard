@@ -47,7 +47,40 @@ export async function verifyPhoneChange(phone: string, code: string) {
 
 // Ảnh đại diện (mọi vai trò): PUT /me/profile/avatar { dataUrl } · DELETE gỡ ảnh. Ảnh cũ bị xoá trên Cloudinary.
 export async function setAvatar(dataUrl: string | null) {
-  return (await apiRequest<Profile>('/me/profile/avatar', dataUrl ? { method: 'PUT', body: { dataUrl } } : { method: 'DELETE' })).body.data
+  const p = (await apiRequest<Profile>('/me/profile/avatar', dataUrl ? { method: 'PUT', body: { dataUrl } } : { method: 'DELETE' })).body.data
+  avatars.clear()
+  return p
+}
+
+// Ảnh của người khác (GET /me/store/avatars?ids=): gom mọi id cần trong cùng 1 lượt vẽ thành 1 lần gọi, nhớ 1 phút.
+// Lỗi thì bỏ qua: màn hình hiện chữ cái đầu của tên.
+const AVATAR_TTL_MS = 60_000
+const avatars = new Map<string, { url: string | null; at: number }>()
+const waiting = new Set<string>()
+const avatarListeners = new Set<() => void>()
+export const avatarOf = (id: string | null | undefined) => (id ? (avatars.get(id)?.url ?? null) : null)
+export function onAvatars(fn: () => void) {
+  avatarListeners.add(fn)
+  return () => void avatarListeners.delete(fn)
+}
+export function needAvatar(id: string | null | undefined) {
+  if (!id || !/^[a-f\d]{24}$/i.test(id) || waiting.has(id) || Date.now() - (avatars.get(id)?.at ?? 0) < AVATAR_TTL_MS) return
+  waiting.add(id)
+  if (waiting.size === 1) queueMicrotask(loadAvatars)
+}
+function loadAvatars() {
+  const all = [...waiting]
+  waiting.clear()
+  for (let i = 0; i < all.length; i += 100) {
+    const ids = all.slice(i, i + 100)
+    ids.forEach((id) => avatars.set(id, { url: avatarOf(id), at: Date.now() }))
+    apiRequest<Record<string, string>>(`/me/store/avatars?ids=${ids.join(',')}`)
+      .then(({ body }) => {
+        ids.forEach((id) => avatars.set(id, { url: body.data[id] ?? null, at: Date.now() }))
+        avatarListeners.forEach((fn) => fn())
+      })
+      .catch(() => {})
+  }
 }
 // PATCH /me/store: chủ quán sửa tên (2–100 ký tự) / địa chỉ (≤ 200, null = xoá) / SĐT quán (di động hoặc số bàn). meta.changed = có đổi thật
 export async function updateMyStore(input: { name?: string; address?: string | null; phone?: string | null }) {

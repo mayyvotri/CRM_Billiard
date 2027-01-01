@@ -5,7 +5,7 @@ import type { PayColumns, PayEntry, PayItem, PayPart, PayTable, Payroll, Payroll
 import { Icon } from '../../components/Icon'
 import { fmtTime } from '../customer/format'
 import { addDays, dayMonth, fmtDuration, fmtVnd } from '../staff/workFormat'
-import { CancelBtn, FieldError, Modal } from './adminUi'
+import { Avatar, CancelBtn, FieldError, Modal } from './adminUi'
 import { inputCls, parseWage, vnToday, wageFormOf } from './adminUiUtils'
 import type { WageForm } from './adminUiUtils'
 import { fromVnInput, toVnInput } from './campaignFormat'
@@ -52,8 +52,9 @@ export function TotalTable({ data, onOpen, onEdit }: { data: Payroll; onOpen: (r
           {data.rows.map((r) => (
             <tr key={r.id}>
               <th scope="row" className={`${cell} sticky left-0 bg-white text-left font-normal`}>
-                <span className="flex items-center justify-between gap-2">
-                  <button type="button" aria-label={`Bảng chi tiết ${nameOf(r)}`} onClick={() => onOpen(r)} className="cursor-pointer text-left font-semibold text-blue-700 underline">
+                <span className="flex items-center gap-2">
+                  <Avatar id={r.id} name={r.fullName} size={28} />
+                  <button type="button" aria-label={`Bảng chi tiết ${nameOf(r)}`} onClick={() => onOpen(r)} className="flex-1 cursor-pointer text-left font-semibold text-blue-700 underline">
                     {nameOf(r)}
                   </button>
                   {r.canEdit && (

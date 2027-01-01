@@ -202,6 +202,7 @@ export function PenaltyTab({ onLogout, onPending, focus }: { onLogout: () => voi
           {items.map((p) => (
             <ReviewCard
               key={p.id}
+              personId={p.staff.id}
               name={nameOf(p)}
               label={`Xem chi tiết: Phạt ${nameOf(p)} ngày ${dayMonth(p.date)}`}
               lines={[`${weekdayOf(p.date)}, ${dayMonth(p.date)}`, p.reason]}
